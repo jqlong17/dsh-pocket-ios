@@ -9,16 +9,17 @@ struct SettingsTailSections: View {
     @Bindable var model: ConnectionModel
     @Binding var showingPrivacy: Bool
     @Binding var languageRevision: Int
+    /// 设置里重看引导：在这个 sheet 内部全屏展示（从根视图弹会被设置页挡住）。
+    @State private var replayingOnboarding = false
 
     var body: some View {
         Group {
                     // 数据与隐私：Apple 要求「发送前有明确授权，且可撤回」。这里能看到状态、重看说明、撤回。
                     Section(L10n.t("介绍")) {
                     Button(L10n.t("重新查看功能介绍")) {
-                        OnboardingStore.reset()
-                        // 直接置为未看过，由根视图在下次进入时展示
-                        NotificationCenter.default.post(name: .replayOnboarding, object: nil)
+                        replayingOnboarding = true
                     }
+                    .accessibilityIdentifier("settings-replay-onboarding")
                 }
                 Section(L10n.t("数据与隐私")) {
                         HStack {
@@ -53,6 +54,9 @@ struct SettingsTailSections: View {
                             .foregroundStyle(.primary)
                         }
                     }
+        }
+        .fullScreenCover(isPresented: $replayingOnboarding) {
+            OnboardingView { _ in replayingOnboarding = false }
         }
     }
 }
