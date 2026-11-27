@@ -74,6 +74,15 @@ enum L10n {
         String(format: t(format), arguments: args)
     }
     static let en: [String: String] = [
+        "上一步": "Back",
+        "任务不中断": "Nothing stops",
+        "Mac 上那轮对话继续跑，手机只是另一个窗口。": "The session keeps running on your Mac; the phone is just another window.",
+        "随时切回": "Return anytime",
+        "换设备、换网络都不用重来。": "Switch devices or networks without starting over.",
+        "只连你自己的机器": "Only your own machine",
+        "不经过我们的服务器，内容只到你的 DSH。": "No relay of ours; content goes only to your DSH.",
+        "云服务器": "Cloud server",
+        "通过": "Pass",
         "你的数据怎么走": "How your data flows",
         "继续之前，请了解这一点：内容只发到你自己那台 DSH 主机。": "Before you continue: content goes only to the DSH host you run.",
         "发什么": "What is sent",
