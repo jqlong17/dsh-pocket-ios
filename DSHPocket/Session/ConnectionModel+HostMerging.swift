@@ -22,10 +22,14 @@ extension ConnectionModel {
             // 否则把 A 的机器名安到 B 的新地址上，两台不同 DSH 会被合并成一台
             // （2026-11-26 iPad 实测：Mac 与阿里云被并成「DSH 1」）。
             currentMachineName = nil
+            currentInstanceId = nil
             recordDiagnostic("配对响应没有机器名头，本次不归属任何已知机器")
             return
         }
         currentMachineName = name
+        // 实例 id 与机器名一起读：同机多实例必须靠它区分（Issue #1）。
+        currentInstanceId = (response as? HTTPURLResponse)
+            .flatMap { InstanceIdentity.normalize(header: $0.value(forHTTPHeaderField: "x-dsh-instance")) }
     }
 
     /// 把「同一台机器被拆成多台主机」的情况合回去。

@@ -74,6 +74,8 @@ enum L10n {
         String(format: t(format), arguments: args)
     }
     static let en: [String: String] = [
+        "连到了另一个 DSH 实例（可能端口被占用）。已断开，请重新选择主机。": "Connected to a different DSH instance (the port may be taken). Disconnected — please pick a host again.",
+        "端口": "port",
         "选择文本": "Select text",
         "复制全部": "Copy all",
         "复制表格（可粘到表格软件）": "Copy table (pastes into spreadsheets)",

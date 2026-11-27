@@ -29,6 +29,15 @@ struct HostRowView: View {
     var onSelectEndpoint: (SavedEndpoint) -> Void
 
     /// 勾选框列宽：主机行与地址子行共用，保证左边缘对齐。
+
+    /// 同机多实例时名称加「· 端口 NNNN」：这是唯一能分清「哪台是刚扫的那台」的线索。
+    private var displayName: String {
+        guard let port = host.port else { return host.name }
+        let hasSibling = model.hosts.contains {
+            $0.id != host.id && $0.machine == host.machine && $0.instanceId != host.instanceId
+        }
+        return hasSibling ? "\(host.name) · \(L10n.t("端口")) \(port)" : host.name
+    }
     private let checkColumn: CGFloat = 26
 
     var body: some View {
@@ -54,7 +63,7 @@ struct HostRowView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(host.name).font(.body.weight(.medium))
+                    Text(displayName).font(.body.weight(.medium))
                     if host.endpoints.count > 1 {
                         Text(L10n.tf("%d 条地址", host.endpoints.count))
                             .font(.caption2)

@@ -56,6 +56,9 @@ final class ConnectionModel {
     /// 当前连的那台 DSH 的机器名（插件报的 hostname）。
     /// 用来把「同一台机器的多个地址」在设置里归成一组；取不到就是 nil。
     @ObservationIgnored var currentMachineName: String?
+    /// 本次连接目标的实例 id（插件 x-dsh-instance 头）。
+    /// 与机器名同生命周期：连接开始前清空，只有本次响应能写入。
+    @ObservationIgnored var currentInstanceId: String?
     /// 连接失败时要回滚到的地址与连接状态。
     /// 扫码/输入地址会先把 serverAddress 改成新地址，失败不回滚就会出现
     /// 「已连接 + 新地址」的假状态（2026-11-25 用户要求：失败必须可见，不许静默降级）。

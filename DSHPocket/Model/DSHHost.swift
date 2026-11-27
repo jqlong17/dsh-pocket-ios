@@ -26,6 +26,8 @@ struct DSHHost: Codable, Identifiable, Hashable {
     /// 这个实例的稳定标识（插件落盘的 UUID）。同机多实例时靠它区分；
     /// 老插件/老数据没有，保持 nil（归组回退到 machine）。
     var instanceId: String? = nil
+    /// 该实例监听的端口（identity 端点返回）。同机多实例时用于名称后缀与排查。
+    var port: Int? = nil
 
     var displayName: String { name.isEmpty ? endpoints.first?.displayName ?? "DSH" : name }
 

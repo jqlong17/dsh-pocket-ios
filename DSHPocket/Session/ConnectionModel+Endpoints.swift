@@ -100,6 +100,7 @@ extension ConnectionModel {
         let normalized = DSHURL.baseAddress(url)
         let now = Date().timeIntervalSince1970
         let machine = currentMachineName
+        let instanceId = currentInstanceId
 
         if let hi = hosts.firstIndex(where: { $0.endpoints.contains { $0.address == normalized } }) {
             if let ei = hosts[hi].endpoints.firstIndex(where: { $0.address == normalized }) {

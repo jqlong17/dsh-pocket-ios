@@ -136,6 +136,7 @@ extension ConnectionModel {
         // 机器名是「本次连接的目标机器」的属性，连接开始前必须清掉上一台的值，
         // 否则新地址会带着旧机器名入库，进而被误合并（2026-11-26 iPad 实测）。
         currentMachineName = nil
+        currentInstanceId = nil
         // 扫码/输入地址会先把 serverAddress 改成新地址。失败时必须回滚，
         // 否则界面会出现「已连接 + 新地址」这种假状态，掩盖了没连上的事实。
         connectRollback = (connection.serverAddress, connection.isConnected)
@@ -430,6 +431,9 @@ extension ConnectionModel {
     /// 所以只允许从这一处写——两条成功路径（扫码配对 / 密码登录）都调它。
     @MainActor
     func persistConnectedState() {
+        // 连上后核对「是不是配对时那台实例」：同一台机器可能跑多个 DSH，
+        // 端口被占用时旧地址会指向另一个实例（Issue #1）。不阻断当前 UI，异步核对。
+        Task { @MainActor in await verifyInstanceIdentity() }
         UserDefaults.standard.set(connection.serverAddress, forKey: Self.savedServerAddressKey)
         // Keychain 供重装后恢复（沙盒会清，Keychain 不会）。
         ConnectionVault.saveAddress(connection.serverAddress)
