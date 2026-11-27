@@ -23,7 +23,7 @@ struct OnboardingView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .padding(.trailing, 18)
-                    .padding(.top, 8)
+                    .padding(.top, 18)
                     .accessibilityIdentifier("onboarding-skip")
             }
 
@@ -76,6 +76,10 @@ struct OnboardingView: View {
                 .accessibilityIdentifier("onboarding-next")
             }
         }
+        // 必须有不透明背景：fullScreenCover 默认是透明容器，
+        // 不加会直接看到下面的会话列表（2026-11-27 真机截图确认）。
+        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .tint(Color(red: 0.08, green: 0.48, blue: 0.37))
         .interactiveDismissDisabled()
     }
 
