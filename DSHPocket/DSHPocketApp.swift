@@ -26,6 +26,8 @@ struct DSHPocketApp: App {
         // 记录启动瞬间的内存，用来判断「空载高」是框架开销还是我们自己的问题。
         // 写到文件而不是 os.Logger：真机上只有文件能用 devicectl 直接拷出来。
         DiagFileLog.reset()
+        // 系统自带的崩溃/指标摘要（本机 diag.log，不上传、无第三方 SDK）
+        MetricKitReporter.start()
         DiagFileLog.log("boot-t0 footprint=\(Int(Diagnostics.memoryFootprintMB()))MB")
     }
 
