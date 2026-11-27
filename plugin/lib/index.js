@@ -135,6 +135,7 @@ const PERSISTED_PORT_FILE = join(LOG_DIR, 'proxy-port')
 
 // 实例身份（Issue #1）：跨重启稳定的 instanceId，供客户端归组与校验。
 import { validateNamed } from './cloudflare-named.js'
+import { mergeModeConfig, pickCloudflareConfig } from './mode-config.js'
 import { loadOrCreateInstance as loadInstance, recordPort as recordInstancePort,
   isDegraded as instanceIsDegraded, degradedReason as instanceDegradedReason } from './instance.js'
 
@@ -1004,11 +1005,20 @@ async function readMode() {
   return 'lan'
 }
 
-async function saveMode(mode) {
+async function readModeFile() {
+  try { return JSON.parse(await readFile(modeFile(), 'utf8')) ?? {} } catch { return {} }
+}
+
+async function writeModeFile(next) {
   try {
     await mkdir(LOG_DIR, { recursive: true })
-    await writeFile(modeFile(), JSON.stringify({ mode }), 'utf8')
+    await writeFile(modeFile(), JSON.stringify(next, null, 2), 'utf8')
   } catch { /* 存不了不影响本次使用 */ }
+}
+
+async function saveMode(mode) {
+  // 合并而不是覆盖：原来的 `{ mode }` 会把命名隧道配置一起抹掉（用户切一次模式就得重填）
+  await writeModeFile(mergeModeConfig(await readModeFile(), { mode }))
 }
 
 /** Cloudflare 隧道实例（端口取自 dsh web 的监听端口）。 */
@@ -1272,6 +1282,12 @@ async function modeStatus() {
       return { ...base, address: null, qr: null, state: 'error', error: '拿不到 dsh web 端口' }
     }
     const named = await readNamedConfig()
+    // 命名隧道的地址由配置决定：即使进程还在起，也可以先把固定地址给出去。
+    if (named) {
+      const fixed = `https://${named.hostname}`
+      const qr = await QRCode.toDataURL(fixed, { margin: 1, width: 360 })
+      return { ...base, address: fixed, qr, state: 'ready', error: null, phase: null, fixed: true }
+    }
     const tunnel = cloudflareFor(port, named)
     const snap = tunnel.status()
 
@@ -2366,6 +2382,25 @@ function guessProto(req, host) {
           return
         }
 
+        if (endpoint === 'cloudflare.config') {
+          // 面板保存命名隧道配置：只校验文件与域名（用户已定：不做连通性探测）
+          const args = body?.payload?.args ?? body?.payload ?? body?.args ?? body ?? {}
+          const next = pickCloudflareConfig(args)
+          if (next.mode === 'named') {
+            const check = validateNamed(next)
+            if (!check.ok) {
+              send(res, 200, { type: 'server-response', rpcId, result: { ok: false, error: { code: 'bad-config', message: check.reason } } })
+              return
+            }
+          }
+          await writeModeFile(mergeModeConfig(await readModeFile(), { cloudflare: next }))
+          // 配置变了就让隧道重建，避免继续用旧地址
+          try { void cloudflareFor(proxyPort, next.mode === 'named' ? next : null).stop() } catch { /* 忽略 */ }
+          await logLine(`cloudflare.config 已保存：${next.mode}${next.hostname ? ` ${next.hostname}` : ''}`)
+          const status = await modeStatus()
+          send(res, 200, { type: 'server-response', rpcId, result: { ok: true, value: status } })
+          return
+        }
         if (endpoint === 'mode.set') {
             // 分段计时：面板切连接方式慢的时候，靠这几行定位具体阶段。
             const modeSetStarted = Date.now()

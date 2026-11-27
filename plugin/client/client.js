@@ -251,6 +251,81 @@ window.__ModuleLoader__.load({
           ? makeT(currentLang())("高级选项：电脑跑 EasyTier 组网，手机用 Shadowrocket 这类代理 App 加载下方的订阅配置（必须是「配置」模式，不能是「全局代理」，否则会拦截 Apple 证书验证导致 App 打不开）。", "Advanced: EasyTier on the computer; load the subscription below in a proxy app like Shadowrocket. Use 「Config」 mode, not global proxy — global proxy blocks Apple cert verification and the app stops launching.")
           : makeT(currentLang())("手机和电脑都要装 Tailscale：App Store（海外区）可下载，免费；两端登录同一个账号即可。适合长期、多设备使用。", "Install Tailscale on both ends — free from an overseas App Store; sign in with the same account. Best for long-term, multi-device use.");
 
+        // —— 命名隧道（固定域名）——
+        // quick tunnel 地址每次重启都变（Issue #2）；命名隧道绑定域名后地址固定。
+        var namedState = React.useState(Boolean(status && status.cloudflare && status.cloudflare.mode === "named"));
+        var namedOn = namedState[0]; var setNamedOn = namedState[1];
+        var namedFields = React.useState({
+          hostname: (status && status.cloudflare && status.cloudflare.hostname) || "",
+          tunnelId: (status && status.cloudflare && status.cloudflare.tunnelId) || "",
+          credentialsFile: (status && status.cloudflare && status.cloudflare.credentialsFile) || ""
+        });
+        var namedValues = namedFields[0]; var setNamedValues = namedFields[1];
+        var namedMsgState = React.useState(null);
+        var namedMsg = namedMsgState[0]; var setNamedMsg = namedMsgState[1];
+
+        var fieldInput = function (key, placeholder) {
+          return React.createElement("input", {
+            key: key,
+            placeholder: placeholder,
+            value: namedValues[key],
+            onChange: function (e) {
+              var patch = {}; patch[key] = e.target.value;
+              setNamedValues(Object.assign({}, namedValues, patch));
+            },
+            style: { padding: 8, borderRadius: 8, border: "1px solid rgba(0,0,0,.12)", fontSize: 12 }
+          });
+        };
+
+        var saveNamed = function (turnOn) {
+          if (!props.rpcCall) return;
+          setBusy(true); setNamedMsg(null);
+          var payload = turnOn
+            ? { mode: "named", hostname: namedValues.hostname, tunnelId: namedValues.tunnelId, credentialsFile: namedValues.credentialsFile }
+            : { mode: "quick" };
+          Promise.resolve(props.rpcCall("cloudflare.config", payload)).then(unwrapRpc).then(function (st) {
+            setBusy(false); setStatus(st || null);
+            setNamedMsg({ ok: true, text: makeT(currentLang())("已保存", "Saved") });
+            if (typeof fastPoll === "function") fastPoll();
+            refreshStatus();
+          }).catch(function (e) {
+            setBusy(false);
+            setNamedMsg({ ok: false, text: String((e && e.message) || e) });
+          });
+        };
+
+        var namedBlock = null;
+        if (activeMode === "cloudflare") {
+          var namedChildren = [
+            React.createElement("label", { key: "toggle", style: { display: "flex", alignItems: "center", gap: 8, fontSize: 12 } },
+              React.createElement("input", {
+                type: "checkbox", checked: namedOn,
+                onChange: function (e) { setNamedOn(e.target.checked); saveNamed(e.target.checked); }
+              }),
+              makeT(currentLang())("使用固定域名（命名隧道）—— 重启后地址不变", "Use a fixed domain (named tunnel) — address survives restarts"))
+          ];
+          if (namedOn) {
+            namedChildren.push(React.createElement("div", { key: "form", style: { marginTop: 8, display: "grid", gap: 6 } },
+              fieldInput("hostname", "dsh.example.com"),
+              fieldInput("tunnelId", "tunnel id"),
+              fieldInput("credentialsFile", "/Users/you/.cloudflared/xxx.json"),
+              React.createElement("button", {
+                key: "save",
+                onClick: function () { saveNamed(true); },
+                disabled: busy,
+                style: { padding: "6px 10px", borderRadius: 8, fontSize: 12, cursor: "pointer" }
+              }, makeT(currentLang())("保存并校验", "Save and validate")),
+              namedMsg ? React.createElement("div", {
+                key: "msg",
+                style: { fontSize: 11, color: namedMsg.ok ? "#0a7f5a" : "#b3261e" }
+              }, namedMsg.text) : null,
+              React.createElement("div", { key: "hint", style: { fontSize: 11, opacity: 0.6, lineHeight: 1.5 } },
+                makeT(currentLang())("只校验域名格式、隧道 ID 与 credentials 文件是否存在；凭证只留在电脑上。", "Validates domain format, tunnel id and that the credentials file exists; credentials stay on this computer."))
+            ));
+          }
+          namedBlock = React.createElement("div", { style: { marginTop: 10, padding: 10, borderRadius: 10, background: "rgba(0,0,0,.03)" } }, ...namedChildren);
+        }
+
       return React.createElement("div", { style: { padding: 14, borderRadius: 12, border: "1px solid rgba(0,0,0,.08)" } },
         // 三种方式的差异说明（放在圆点上方，让用户先知道门槛再选）
         React.createElement("div", { style: { fontSize: 11, opacity: 0.65, lineHeight: 1.6, marginBottom: 8 } },
