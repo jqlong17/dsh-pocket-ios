@@ -13,13 +13,13 @@ struct OnboardingView: View {
     let onFinish: (Bool) -> Void
     @State private var page = 0
 
-    private let pageCount = 4
+    private let pageCount = 5
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Spacer()
-                Button(L10n.t("跳过")) { onFinish(false) }
+                Button(L10n.t("跳过")) { withAnimation { page = pageCount - 1 } }
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .padding(.trailing, 18)
@@ -32,6 +32,7 @@ struct OnboardingView: View {
                 conversationPage.tag(1)
                 workspacePage.tag(2)
                 connectPage.tag(3)
+                privacyPage.tag(4)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
 
@@ -45,7 +46,7 @@ struct OnboardingView: View {
             }
             .padding(.bottom, 14)
 
-            if page == pageCount - 1 {
+            if page >= pageCount - 2 {
                 VStack(spacing: 10) {
                     Button {
                         onFinish(true)
@@ -212,6 +213,49 @@ struct OnboardingView: View {
             Spacer()
         }
         .padding(.top, 10)
+    }
+
+
+    // MARK: - 第 5 页（数据与隐私 + 同意）
+
+    /// Apple 5.1.1(i)/5.1.2(i) 要求「发送前说清发什么、发给谁，并取得同意」。
+    /// 放在引导最后一页，而不是启动时单独弹一个墙 —— 用户先看到价值，再看到说明。
+    private var privacyPage: some View {
+        VStack(spacing: 14) {
+            pageTitle(L10n.t("你的数据怎么走"),
+                      subtitle: L10n.t("继续之前，请了解这一点：内容只发到你自己那台 DSH 主机。"))
+            VStack(alignment: .leading, spacing: 10) {
+                privacyRow(L10n.t("发什么"), L10n.t("消息文本、你选的图片、会话上下文（含你选的工作区内容）。不发通讯录、定位、相册全量。"))
+                privacyRow(L10n.t("发给谁"), L10n.t("只发到你自己运行、扫码配对的那台 DSH 主机；我们不运营中转，也不存你的内容。"))
+                privacyRow(L10n.t("之后的 AI"), L10n.t("那台主机上你配置的模型提供方处理内容（例如 DeepSeek），App 无法更改。"))
+            }
+            .padding(14)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 18)
+            Link(L10n.t("查看完整隐私政策"),
+                 destination: URL(string: "https://dsh-pocket.docs.notta.uk/privacy")!)
+                .font(.footnote)
+            Button {
+                PrivacyConsent.hasAccepted = true
+                onFinish(false)
+            } label: {
+                Text(L10n.t("同意并开始使用")).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .padding(.horizontal, 22)
+            .accessibilityIdentifier("onboarding-accept-privacy")
+            Text(L10n.t("你可以随时在「设置 → 数据与隐私」里撤回。"))
+                .font(.caption).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 6)
+    }
+
+    private func privacyRow(_ title: String, _ body: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.caption.weight(.semibold))
+            Text(body).font(.caption).foregroundStyle(.secondary)
+        }
     }
 
     // MARK: - 共用

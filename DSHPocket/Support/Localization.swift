@@ -74,6 +74,17 @@ enum L10n {
         String(format: t(format), arguments: args)
     }
     static let en: [String: String] = [
+        "你的数据怎么走": "How your data flows",
+        "继续之前，请了解这一点：内容只发到你自己那台 DSH 主机。": "Before you continue: content goes only to the DSH host you run.",
+        "发什么": "What is sent",
+        "消息文本、你选的图片、会话上下文（含你选的工作区内容）。不发通讯录、定位、相册全量。": "Message text, images you pick, and session context (including workspace content you selected). No contacts, location, or full photo library.",
+        "发给谁": "Who receives it",
+        "只发到你自己运行、扫码配对的那台 DSH 主机；我们不运营中转，也不存你的内容。": "Only the DSH host you run and paired by QR code. We run no relay and store nothing.",
+        "之后的 AI": "AI afterwards",
+        "那台主机上你配置的模型提供方处理内容（例如 DeepSeek），App 无法更改。": "The model provider you configured on that host (e.g. DeepSeek) processes it; the app cannot change that.",
+        "查看完整隐私政策": "Read the full privacy policy",
+        "同意并开始使用": "Agree and start",
+        "你可以随时在「设置 → 数据与隐私」里撤回。": "You can withdraw anytime in Settings → Data & Privacy.",
         "在手机上，接着用你电脑上的 DSH": "Pick up on your phone, from the DSH on your computer",
         "电脑继续跑任务、留在原工作区；你出门在外用手机看进度、发指令、收结果。": "Your computer keeps working in the same workspace. From anywhere, watch progress, send instructions and collect results.",
         "任务在电脑上跑，你在手机上看": "Tasks run on your computer — you watch from your phone",

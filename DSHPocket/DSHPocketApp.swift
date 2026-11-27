@@ -42,14 +42,9 @@ struct DSHPocketApp: App {
                     )
                 }
                 .onAppear {
-                    showingConsent = !PrivacyConsent.hasAccepted
-                    showingOnboarding = PrivacyConsent.hasAccepted && !OnboardingStore.hasSeen
-                }
-                .onChange(of: showingConsent) { _, isShowing in
-                    // 授权页关掉之后再弹引导（顺序：说明 → 能力介绍 → 连接）
-                    if !isShowing {
-                        showingOnboarding = !OnboardingStore.hasSeen
-                    }
+                    // 授权与介绍合并进引导最后一页：启动只判断「是否已完成引导」。
+                    // 已同意但没看过引导的人，也要看引导（介绍是新的）。
+                    showingOnboarding = !OnboardingStore.hasSeen
                 }
                 .fullScreenCover(isPresented: $showingOnboarding) {
                     OnboardingView { demo in
