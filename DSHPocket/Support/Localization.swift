@@ -74,6 +74,11 @@ enum L10n {
         String(format: t(format), arguments: args)
     }
     static let en: [String: String] = [
+        "你输入的消息文本、你主动选择的图片、以及会话上下文（含你选择的工作区路径与其中的文本）。不发送通讯录、定位、相册全量、设备标识或广告数据。": "The text you type, images you choose to send, and session context (including workspace paths you selected and text inside them). We never send contacts, location, your full photo library, device identifiers or advertising data.",
+        "只发送给你自己运行的 DSH 主机（扫码配对时你指定的那台电脑或服务器）。我们不运营任何中转服务器，也不收集你的内容。": "Only to the DSH host you run yourself — the computer or server you paired by scanning its QR code. We operate no relay server and do not collect your content.",
+        "那台 DSH 主机上配置的模型提供方（例如 DeepSeek）会处理这些内容。具体是哪一家，由你在自己的 DSH 里配置，App 无法更改。": "The model provider configured on that host (for example DeepSeek) processes this content. Which provider is used is decided by you in your own DSH; the app cannot change it.",
+        "账号、主机地址与设备凭证保存在你的设备钥匙串/本地；我们没有任何服务端存储你的对话内容。": "Host addresses and device credentials are stored locally on your device (Keychain). We keep no server-side copy of your conversations.",
+        "继续即表示你同意按上述方式处理数据。你可以随时在「设置 → 数据与隐私」里撤回。": "Continuing means you agree to this data flow. You can withdraw at any time in Settings → Data & Privacy.",
         "已同意数据说明": "Data notice accepted",
         "查看数据如何流动": "How your data flows",
         "撤回同意": "Withdraw consent",
