@@ -62,6 +62,10 @@ final class ConnectionModel {
 
     /// 单地址删除的撤销快照（3 秒后自动清空）。
     @ObservationIgnored var endpointUndo: EndpointUndoSnapshot?
+    /// 设置里点了「重新查看功能介绍」：由根视图关掉设置后统一弹引导。
+    /// 不在设置页里直接弹 fullScreenCover —— 那个 sheet 一收起，cover 会被立刻带走
+    /// （2026-11-27 真机实测：弹起来马上就关）。
+    var replayOnboardingRequested = false
     /// 连接失败时要回滚到的地址与连接状态。
     /// 扫码/输入地址会先把 serverAddress 改成新地址，失败不回滚就会出现
     /// 「已连接 + 新地址」的假状态（2026-11-25 用户要求：失败必须可见，不许静默降级）。

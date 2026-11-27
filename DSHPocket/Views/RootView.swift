@@ -22,6 +22,7 @@ struct RootView: View {
     @Bindable var sessionStore: SessionStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var languageRevision = 0
+    @State private var showingOnboarding = false
     @State private var showingAppSettings = false
     var body: some View {
         NavigationStack(path: $sessionStore.navigationPath) {
@@ -63,6 +64,23 @@ struct RootView: View {
                 }
             }
             .sheet(isPresented: $showingAppSettings) { AppSettingsSheet(model: model) }
+            // 重看引导：先关设置，再全屏弹引导（否则 cover 会被设置 sheet 带走）
+            .onChange(of: model.replayOnboardingRequested) { _, requested in
+                guard requested else { return }
+                model.replayOnboardingRequested = false
+                showingAppSettings = false
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(350))
+                    showingOnboarding = true
+                }
+            }
+            .fullScreenCover(isPresented: $showingOnboarding) {
+                OnboardingView { demo in
+                    OnboardingStore.hasSeen = true
+                    showingOnboarding = false
+                    if demo { model.startDemoMode() }
+                }
+            }
             .id(languageRevision)
         }
         .tint(Color(red: 0.08, green: 0.48, blue: 0.37))
