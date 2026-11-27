@@ -133,6 +133,18 @@ const LOG_DIR = join(homedir(), '.dsh', 'dsh-pocket-ios')
 /** 上次成功监听的端口（跨重启稳定用）。 */
 const PERSISTED_PORT_FILE = join(LOG_DIR, 'proxy-port')
 
+// 实例身份（Issue #1）：跨重启稳定的 instanceId，供客户端归组与校验。
+import { loadOrCreateInstance as loadInstance, recordPort as recordInstancePort,
+  isDegraded as instanceIsDegraded, degradedReason as instanceDegradedReason } from './instance.js'
+
+let instanceState = null
+function currentInstance() {
+  if (!instanceState) {
+    try { instanceState = loadInstance(LOG_DIR) } catch { instanceState = null }
+  }
+  return instanceState
+}
+
 // 一次性配对 token 有效期。10 分钟：手机端要经历「看到码 → 掏出手机 →
 // 从相册选图 / 对准扫码 → 等隧道冷启动」，实测 5 分钟在服务器 + 相册导入
 // 这种慢路径下经常刚好过期（用户反馈）。
@@ -1196,6 +1208,21 @@ async function modeStatus() {
     // 以前只在旧的 tailscaleStatus() 里返回，换到 modeStatus 后漏了 → App 拿不到机器名，
     // 每次新地址都建一台主机（2026-11-25 实测：同一台 Mac 出现 DSH 1/3/4）。
     machineName: osHostname(),
+    // 实例身份与端口：degraded 表示「请求端口被占用、已换端口」——必须让用户看见。
+    instanceId: (() => {
+      const state = currentInstance()
+      if (!state) return null
+      try {
+        const requested = proxyPortFallback?.from ?? proxyPort
+        if (state.actualPort !== proxyPort) {
+          instanceState = recordInstancePort(LOG_DIR, { requested, actual: proxyPort })
+        }
+        return instanceState?.id ?? state.id
+      } catch { return state.id }
+    })(),
+    port: proxyPort,
+    degraded: (() => { const state = currentInstance(); return state ? instanceIsDegraded(state) : false })(),
+    degradedReason: (() => { const state = currentInstance(); return state ? instanceDegradedReason(state) : null })(),
     mode: currentMode,
     label: MODE_LABELS[currentMode],
     modes,
@@ -1492,7 +1519,10 @@ function send(res, status, payload) {
   // 机器名：每个自有响应都带。App 在配对/换票那一刻就要读到它，
   // 否则会先建出一台新主机（2026-11-25 实测）。
   headers['x-dsh-machine'] = osHostname()
-  headers['access-control-expose-headers'] = 'x-dsh-machine'
+  // 实例 id：与机器名一起下发；同机多实例必须靠它区分（Issue #1）。
+  const inst = currentInstance()
+  if (inst?.id) headers['x-dsh-instance'] = inst.id
+  headers['access-control-expose-headers'] = inst?.id ? 'x-dsh-machine, x-dsh-instance' : 'x-dsh-machine'
   res.writeHead(status, headers)
   res.end(body)
 }
@@ -2093,6 +2123,28 @@ function guessProto(req, host) {
         // DSH 重启后原 cookie 失效，App 调这里拿新的，不必重新扫码。
           // App 端浏览 Mac 上的目录（新建工作区用，2026-11-26）。
           // 只列子目录、只读；鉴权走设备令牌。
+          if (endpoint === 'identity') {
+            if (req.method !== 'POST' && req.method !== 'GET') { send(res, 405, { ok: false }); return }
+            const deviceToken = deviceTokenFrom(req, urlObject)
+            const knownDevices = await readDevices()
+            if (!deviceToken || !knownDevices[deviceToken]) {
+              await logLine('identity rejected (unknown device)')
+              send(res, 401, { ok: false })
+              return
+            }
+            const status = await modeStatus()
+            send(res, 200, {
+              ok: true,
+              value: {
+                instanceId: status.instanceId,
+                machineName: status.machineName,
+                port: status.port,
+                mode: status.mode,
+                degraded: status.degraded,
+              },
+            })
+            return
+          }
           if (endpoint === 'dir.list') {
             if (req.method !== 'POST') { send(res, 405, { ok: false }); return }
             const deviceToken = deviceTokenFrom(req, urlObject)
