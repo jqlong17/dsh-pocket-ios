@@ -23,6 +23,9 @@ struct DSHHost: Codable, Identifiable, Hashable {
     /// 插件报出的 hostname。用来判断「这条新地址是不是同一台机器」。
     /// 拿不到就是 nil——那时新地址会自成一台主机，由用户决定要不要合并。
     var machine: String?
+    /// 这个实例的稳定标识（插件落盘的 UUID）。同机多实例时靠它区分；
+    /// 老插件/老数据没有，保持 nil（归组回退到 machine）。
+    var instanceId: String? = nil
 
     var displayName: String { name.isEmpty ? endpoints.first?.displayName ?? "DSH" : name }
 

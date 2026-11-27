@@ -39,6 +39,8 @@ struct SavedEndpoint: Codable, Identifiable, Hashable {
     /// 这台地址属于哪台 DSH（由插件报出的 hostname）。
     /// 同一台机器可能有多条地址（局域网 + Tailscale），靠它归组；老数据没有，保持 nil。
     var machine: String?
+    /// 该地址所属实例的稳定标识（插件 x-dsh-instance 头）。老数据为 nil。
+    var instanceId: String?
 
     var id: String { address }
     var displayName: String { label ?? kind.label }

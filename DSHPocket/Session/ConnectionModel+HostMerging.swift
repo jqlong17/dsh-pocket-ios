@@ -33,7 +33,9 @@ extension ConnectionModel {
     /// 触发场景：早于机器名机制创建的主机 `machine` 是 nil，新地址匹配不上就新建了一台；
     /// 之后两台都带上同一个机器名，这里把它们合成一台（保留当前连接那台）。
     func mergeDuplicateMachines() {
-        let groups = HostMerge.duplicateGroups(machines: hosts.map(\.machine))
+        let groups = HostMerge.duplicateGroups(keys: hosts.map {
+            InstanceIdentity.groupingKey(instanceId: $0.instanceId, machineName: $0.machine)
+        })
         guard !groups.isEmpty else { return }
         let currentIndex = hosts.firstIndex { $0.id == currentHostId }
         let lastUsed = hosts.map(\.lastUsedAt)

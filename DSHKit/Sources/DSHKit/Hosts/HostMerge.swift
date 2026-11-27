@@ -7,12 +7,13 @@ import Foundation
 /// 之后一旦两条主机都带上同一个机器名，就该把它们合回去（2026-11-25 实测：
 /// 同一台 Mac 因 Cloudflare 地址被拆成了「DSH 1 mac」和「DSH 2」）。
 public enum HostMerge {
-    /// 找出机器名相同的下标分组（只返回 ≥2 台的组）。
+    /// 找出「归组键」相同的下标分组（只返回 ≥2 台的组）。
+    /// 键由调用方给出：`InstanceIdentity.groupingKey(instanceId:machineName:)`。
     ///
     /// - 机器名为 nil/空串的不参与（宁可多一台，也不能把两台不同机器并掉）。
-    public static func duplicateGroups(machines: [String?]) -> [[Int]] {
+    public static func duplicateGroups(keys: [String?]) -> [[Int]] {
         var buckets: [String: [Int]] = [:]
-        for (index, machine) in machines.enumerated() {
+        for (index, machine) in keys.enumerated() {
             guard let machine, !machine.isEmpty else { continue }
             buckets[machine, default: []].append(index)
         }

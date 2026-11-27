@@ -3,16 +3,16 @@ import XCTest
 
 final class HostMergeTests: XCTestCase {
     func testNoDuplicates() {
-        XCTAssertTrue(HostMerge.duplicateGroups(machines: ["mac", nil, "aliyun"]).isEmpty)
+        XCTAssertTrue(HostMerge.duplicateGroups(keys: ["mac", nil, "aliyun"]).isEmpty)
     }
 
     func testFindsDuplicateMachine() {
-        let groups = HostMerge.duplicateGroups(machines: ["mac", "aliyun", "mac"])
+        let groups = HostMerge.duplicateGroups(keys: ["mac", "aliyun", "mac"])
         XCTAssertEqual(groups, [[0, 2]])
     }
 
     func testNilMachinesAreNeverMerged() {
-        XCTAssertTrue(HostMerge.duplicateGroups(machines: [nil, nil, ""]).isEmpty)
+        XCTAssertTrue(HostMerge.duplicateGroups(keys: [nil, nil, ""]).isEmpty)
     }
 
     func testKeeperPrefersCurrent() {

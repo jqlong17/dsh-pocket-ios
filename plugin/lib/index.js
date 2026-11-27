@@ -1532,7 +1532,40 @@ function attachStableProxy(ctx, handler) {
     delete copy['x-forwarded-proto']
     return copy
   }
+/**
+ * 访问日志：记录「手机到底请求了什么、拿到什么状态码」。
+ *
+ * 为什么需要：连不上时此前只能从插件自有端点的日志推断，代理给 DSH 的请求
+ * （/api/*）完全不落日志——出现「连接到了端口、但插件日志一片空白」的死角
+ * （2026-11-27 排查就卡在这里）。只记 method/path/status/host/是否带 cookie，
+ * 不记 body，不含凭证；每分钟上限 30 条，避免刷屏。
+ */
+let accessBudget = { windowStart: 0, count: 0 }
+function logAccess(req, res) {
+  try {
+    const path = String(req.url ?? '/').split('?')[0]
+    const interesting = path.startsWith('/api') || path.startsWith(CHANNEL) || path === '/'
+    if (!interesting) return
+    res.on('finish', () => {
+      const status = res.statusCode ?? 0
+      // 静态资源 200 不记；其余都记
+      if (status === 200 && !path.startsWith('/api')) return
+      const now = Date.now()
+      if (now - accessBudget.windowStart > 60000) accessBudget = { windowStart: now, count: 0 }
+      if (accessBudget.count >= 30) return
+      accessBudget.count += 1
+      const cookie = String(req.headers.cookie ?? '')
+      const hasAuth = /(?:^|;\s*)dsh-auth/.test(cookie) ? 1 : 0
+      const hasDevice = /(?:^|;\s*)dsh-pocket-device=/.test(cookie) ? 1 : 0
+      const host = String(req.headers.host ?? '').slice(0, 60)
+      const ua = String(req.headers['user-agent'] ?? '').slice(0, 24)
+      void logLine(`access ${req.method} ${path} ${status} host=${host} auth=${hasAuth} device=${hasDevice} ua=${ua}`)
+    })
+  } catch { /* 日志失败不影响请求 */ }
+}
+
   const server = createServer((req, res) => {
+    logAccess(req, res)
     try {
       if ((req.url ?? '').startsWith(`${CHANNEL}/`)) {
         handler(req, res)
@@ -1630,6 +1663,21 @@ function attachStableProxy(ctx, handler) {
         void logLine(`入口端口 ${start} 被占用，已自动改用 ${proxyPort}`)
       }
       void writePersistedPort(PERSISTED_PORT_FILE, proxyPort)
+      // 监听成功之后再对齐 serve。
+      // 为什么必须在这里：启动时的「启动对齐」可能跑在端口探测之前，
+      // 于是它拿到的还是旧端口，把 serve 指向一个没人监听的端口
+      // （2026-11-27 07:49 实测：serve 被指到 3091，实际监听 3095，手机直接 502）。
+      // 放在 listen 回调里，proxyPort 已经是内核分配的真实值。
+      void (async () => {
+        try {
+          if ((await readMode()) === 'tailscale') {
+            const serve = await ensureTailscaleServe(proxyPort)
+            await logLine(`监听后就绪对齐 serve: ${serve.ok ? serve.url : serve.error}（端口 ${proxyPort}）`)
+          }
+        } catch (error) {
+          await logLine(`监听后对齐 serve 失败: ${error?.message ?? error}`)
+        }
+      })()
       ctx?.logger?.info?.(`dsh-pocket-ios: 稳定入口 http://0.0.0.0:${proxyPort} → DSH 127.0.0.1:${dshPort}`)
     })
   })()
