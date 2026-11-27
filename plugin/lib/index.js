@@ -134,6 +134,7 @@ const LOG_DIR = join(homedir(), '.dsh', 'dsh-pocket-ios')
 const PERSISTED_PORT_FILE = join(LOG_DIR, 'proxy-port')
 
 // 实例身份（Issue #1）：跨重启稳定的 instanceId，供客户端归组与校验。
+import { validateNamed } from './cloudflare-named.js'
 import { loadOrCreateInstance as loadInstance, recordPort as recordInstancePort,
   isDegraded as instanceIsDegraded, degradedReason as instanceDegradedReason } from './instance.js'
 
@@ -1011,9 +1012,27 @@ async function saveMode(mode) {
 }
 
 /** Cloudflare 隧道实例（端口取自 dsh web 的监听端口）。 */
-function cloudflareFor(port) {
-  if (!cloudflareTunnel || cloudflareTunnel.port !== port) {
-    cloudflareTunnel = new CloudflareTunnel({ port, log: (line) => void logLine(line) })
+/** 读取命名隧道配置（mode.json 的 cloudflare 字段）；无效时返回 null 并记日志。 */
+async function readNamedConfig() {
+  try {
+    const raw = await readFile(modeFile(), 'utf8')
+    const cf = JSON.parse(raw)?.cloudflare
+    if (!cf || cf.mode !== 'named') return null
+    const result = validateNamed(cf)
+    if (!result.ok) {
+      await logLine(`cloudflare named 配置无效：${result.reason}`)
+      return null
+    }
+    return { tunnelId: cf.tunnelId, credentialsFile: cf.credentialsFile, hostname: cf.hostname }
+  } catch { return null }
+}
+
+function cloudflareFor(port, named = null) {
+  // 配置变化（quick ↔ named 或换域名）必须重建隧道，否则会复用旧地址。
+  const key = named ? `named:${named.hostname}` : 'quick'
+  if (!cloudflareTunnel || cloudflareTunnel.port !== port || cloudflareTunnel.key !== key) {
+    cloudflareTunnel = new CloudflareTunnel({ port, named, log: (line) => void logLine(line) })
+    cloudflareTunnel.key = key
   }
   return cloudflareTunnel
 }
@@ -1252,7 +1271,8 @@ async function modeStatus() {
     if (!port) {
       return { ...base, address: null, qr: null, state: 'error', error: '拿不到 dsh web 端口' }
     }
-    const tunnel = cloudflareFor(port)
+    const named = await readNamedConfig()
+    const tunnel = cloudflareFor(port, named)
     const snap = tunnel.status()
 
     // 已就绪 → 直接给地址
@@ -2560,7 +2580,8 @@ function guessProto(req, host) {
       try {
         currentMode = currentMode || await readMode()
         if (currentMode !== 'cloudflare' || !proxyPort) return
-        const tunnel = cloudflareFor(proxyPort)
+        const named = await readNamedConfig()
+        const tunnel = cloudflareFor(proxyPort, named)
         const snap = tunnel.status()
         if (snap.state === 'ready' && snap.url) return
         await logLine(`cloudflare 自愈（${reason}）：状态 ${snap.state}，重新拉起隧道`)
