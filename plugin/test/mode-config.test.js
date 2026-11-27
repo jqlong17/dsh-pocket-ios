@@ -22,6 +22,14 @@ test('pickCloudflareConfig normalizes fields', () => {
   assert.deepEqual(cf, { mode: 'named', hostname: 'c.example.com', tunnelId: 'id', credentialsFile: '/tmp/c.json' });
 });
 
-test('pickCloudflareConfig falls back to quick when mode unknown', () => {
-  assert.deepEqual(pickCloudflareConfig({ mode: 'weird' }), { mode: 'quick' });
+test('unknown mode falls back to quick but keeps fields', () => {
+  const cf = pickCloudflareConfig({ mode: 'weird', hostname: 'x.example.com', tunnelId: 'id', credentialsFile: '/tmp/c.json' });
+  assert.equal(cf.mode, 'quick');
+  assert.equal(cf.hostname, 'x.example.com');       // 保留：切回固定域名时不用重填
+  assert.equal(cf.tunnelId, 'id');
+});
+
+test('switching to quick keeps named fields for later', () => {
+  const cf = pickCloudflareConfig({ mode: 'quick', hostname: 'y.example.com', tunnelId: 'id2', credentialsFile: '/tmp/c.json' });
+  assert.deepEqual(cf, { mode: 'quick', hostname: 'y.example.com', tunnelId: 'id2', credentialsFile: '/tmp/c.json' });
 });

@@ -253,7 +253,7 @@ window.__ModuleLoader__.load({
 
         // —— 命名隧道（固定域名）——
         // quick tunnel 地址每次重启都变（Issue #2）；命名隧道绑定域名后地址固定。
-        var namedState = React.useState(Boolean(status && status.cloudflare && status.cloudflare.mode === "named"));
+        var namedState = React.useState((status && status.cloudflare && status.cloudflare.mode) === "named");
         var namedOn = namedState[0]; var setNamedOn = namedState[1];
         var namedFields = React.useState({
           hostname: (status && status.cloudflare && status.cloudflare.hostname) || "",
@@ -297,12 +297,26 @@ window.__ModuleLoader__.load({
         var namedBlock = null;
         if (activeMode === "cloudflare") {
           var namedChildren = [
-            React.createElement("label", { key: "toggle", style: { display: "flex", alignItems: "center", gap: 8, fontSize: 12 } },
-              React.createElement("input", {
-                type: "checkbox", checked: namedOn,
-                onChange: function (e) { setNamedOn(e.target.checked); saveNamed(e.target.checked); }
-              }),
-              makeT(currentLang())("使用固定域名（命名隧道）—— 重启后地址不变", "Use a fixed domain (named tunnel) — address survives restarts"))
+            React.createElement("div", { key: "seg", style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
+              makeT(currentLang())("地址类型：", "Address type:"),
+              React.createElement("button", {
+                key: "quick",
+                onClick: function () { setNamedOn(false); saveNamed(false); },
+                disabled: busy,
+                style: { padding: "4px 10px", borderRadius: 999, fontSize: 12, cursor: "pointer",
+                  border: "1px solid rgba(0,0,0,.14)",
+                  background: namedOn ? "transparent" : "rgba(10,127,90,.14)",
+                  fontWeight: namedOn ? 400 : 600 }
+              }, makeT(currentLang())("临时地址（重启会变）", "Temporary (changes on restart)")),
+              React.createElement("button", {
+                key: "named",
+                onClick: function () { setNamedOn(true); saveNamed(true); },
+                disabled: busy,
+                style: { padding: "4px 10px", borderRadius: 999, fontSize: 12, cursor: "pointer",
+                  border: "1px solid rgba(0,0,0,.14)",
+                  background: namedOn ? "rgba(10,127,90,.14)" : "transparent",
+                  fontWeight: namedOn ? 600 : 400 }
+              }, makeT(currentLang())("固定域名（重启不变）", "Fixed domain (survives restart)")))
           ];
           if (namedOn) {
             namedChildren.push(React.createElement("div", { key: "form", style: { marginTop: 8, display: "grid", gap: 6 } },
@@ -320,7 +334,7 @@ window.__ModuleLoader__.load({
                 style: { fontSize: 11, color: namedMsg.ok ? "#0a7f5a" : "#b3261e" }
               }, namedMsg.text) : null,
               React.createElement("div", { key: "hint", style: { fontSize: 11, opacity: 0.6, lineHeight: 1.5 } },
-                makeT(currentLang())("只校验域名格式、隧道 ID 与 credentials 文件是否存在；凭证只留在电脑上。", "Validates domain format, tunnel id and that the credentials file exists; credentials stay on this computer."))
+                makeT(currentLang())("临时地址：零配置，但重启即变、需重扫码。固定域名：需 Cloudflare 隧道，地址不变。只校验域名格式、隧道 ID 与 credentials 是否存在，凭证只留在电脑上。", "Temporary: zero setup, but changes on restart (re-scan needed). Fixed domain: needs a Cloudflare tunnel, address stays the same. Only validates domain format, tunnel id and that the credentials file exists; credentials stay on this computer."))
             ));
           }
           namedBlock = React.createElement("div", { style: { marginTop: 10, padding: 10, borderRadius: 10, background: "rgba(0,0,0,.03)" } }, ...namedChildren);

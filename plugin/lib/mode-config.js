@@ -17,8 +17,9 @@ export function mergeModeConfig(existing, patch) {
 export function pickCloudflareConfig(raw) {
   const source = (raw && typeof raw === 'object') ? raw : {};
   const mode = source.mode === 'named' ? 'named' : 'quick';
-  if (mode === 'quick') return { mode: 'quick' };
   const trim = (value) => (typeof value === 'string' ? value.trim() : '');
+  // 临时/固定都要支持、可来回切：切到 quick 也把域名等字段留下，
+  // 否则用户每切一次都得重填一遍（实测最容易劝退的一步）。
   return {
     mode,
     hostname: trim(source.hostname),

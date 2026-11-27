@@ -1242,7 +1242,10 @@ async function modeStatus() {
   // 访问密码与连接方式无关，所有分支都要带上。
   // 之前只在 tailscaleStatus 里返回，切到 modeStatus 后漏了 → 面板显示「—」（用户反馈）。
   const pin = await readPin()
+  const modeFileData = await readModeFile()
   const base = {
+    // 临时/固定两种地址都要可切换：把已保存的命名隧道配置一起返回，面板才能预填。
+    cloudflare: pickCloudflareConfig(modeFileData.cloudflare),
     // 机器身份：App 用它把同一台机器的局域网/Tailscale/Cloudflare 地址归成一台。
     // 以前只在旧的 tailscaleStatus() 里返回，换到 modeStatus 后漏了 → App 拿不到机器名，
     // 每次新地址都建一台主机（2026-11-25 实测：同一台 Mac 出现 DSH 1/3/4）。
