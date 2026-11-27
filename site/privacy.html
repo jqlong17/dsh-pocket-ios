@@ -6,53 +6,153 @@
 <title>DSH Pocket iOS — 隐私政策 / Privacy Policy</title>
 <style>
   :root { color-scheme: light dark; }
-  body { max-width: 720px; margin: 40px auto; padding: 0 20px; font: 16px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif; color: #1c1c1e; }
-  @media (prefers-color-scheme: dark) { body { background:#111; color:#eee } a { color:#6ea8ff } }
-  h1 { font-size: 24px; } h2 { font-size: 18px; margin-top: 28px; }
-  .muted { color: #888; font-size: 14px; }
-  hr { border: 0; border-top: 1px solid #8884; margin: 32px 0; }
+  body { max-width: 760px; margin: 40px auto; padding: 0 20px; font: 16px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif; }
+  @media (prefers-color-scheme: dark) { body { background:#111; color:#eee } a { color:#6ea8ff } table,th,td { border-color:#444 !important } }
+  h1 { font-size: 24px; margin-bottom: 4px } h2 { font-size: 18px; margin-top: 30px }
+  .muted { color: #888; font-size: 14px }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; margin: 10px 0 }
+  th, td { border: 1px solid #ddd; padding: 6px 8px; text-align: left; vertical-align: top }
+  hr { border: 0; border-top: 1px solid #8884; margin: 34px 0 }
+  code { background: #8881; padding: 1px 4px; border-radius: 4px }
 </style>
 </head>
 <body>
-<h1>DSH Pocket iOS — 隐私政策</h1>
-<p class="muted">最后更新：2026-11-09</p>
+<h1>DSH Pocket iOS — 隐私政策 / Privacy Policy</h1>
+<p class="muted">最后更新 / Last updated：2026-11-27 · bundle id <code>com.ruska.dsh-pocket-ios</code></p>
 
-<p>DSH Pocket iOS 是一个连接你自己电脑上 DeepSeek Harness（DSH）的客户端。本 App <strong>不运营任何服务器，不收集、不上传你的任何数据</strong>。</p>
+<p><strong>核心事实 / The short version：</strong>我们不运营任何服务器，也不收集你的对话内容；
+App 只把你输入的内容发送到<strong>你自己运行并扫码配对的 DSH 主机</strong>。
+<em>We operate no server and do not collect your conversations. The app only sends what you type
+to the DSH host you paired yourself.</em></p>
 
-<h2>我们不收集什么</h2>
+<div id="zh">
+<p>生效日期：2026-11-27</p>
+<p>适用产品：DSH Pocket（iOS），bundle ID <code>com.ruska.dsh-pocket-ios</code></p>
+
+<p>本政策说明 DSH Pocket 如何处理你的数据。<strong>核心事实：我们（开发者）不运营任何服务器，也不收集你的对话内容</strong>；App 只是把你输入的内容发送到<strong>你自己运行并扫码配对的那台 DSH 主机</strong>。</p>
+
+<h2>1. 我们收集什么、不收集什么</h2>
+
+<p><strong>我们不收集、不上传、不保存到我们控制的服务器：</strong></p>
 <ul>
-  <li>没有账号系统，不收集姓名、邮箱、手机号或任何身份信息；</li>
-  <li>没有分析、统计、广告或崩溃上报 SDK；</li>
-  <li>不读取你的照片，除非你主动选择图片并发送（见下文）；</li>
-  <li>不访问你的通讯录、位置、健康等其它数据。</li>
+<li>你的姓名、手机号、邮箱、通讯录、定位、设备标识（IDFA/IDFV 用于追踪的部分）、广告数据</li>
+<li>你的全部相册、麦克风录音、剪贴板内容（除非你主动粘贴）</li>
+<li>你的对话内容（这些只在你与你的 DSH 主机之间传输）</li>
 </ul>
 
-<h2>本地存储</h2>
-<p>服务器地址保存在设备本地的 UserDefaults 中；登录态由系统 cookie 存储维护；诊断日志保存在 App 沙盒的 Documents 目录，仅用于你自己排查问题，不会上传。你可以随时删除 App 清除这些数据。</p>
+<p><strong>App 在本地保存（仅存于你的设备）：</strong></p>
+<ul>
+<li>你添加的主机名称与连接地址</li>
+<li>访问你主机所需的设备凭证（保存在 iOS 钥匙串）</li>
+<li>你的界面偏好（例如连接方式、是否已同意本政策）</li>
+</ul>
 
-<h2>网络连接</h2>
-<p>App 只连接你填写的地址：局域网内你的电脑，或你通过 dsh-pocket 插件生成的公网隧道。连接使用你设置的访问密码（PIN）。PIN 不会被 App 保存。</p>
+<p><strong>以下数据会从你的设备发出：</strong></p>
+<table>
+<tr><th>数据</th><th>何时发出</th><th>发往哪里</th></tr>
+<tr><td>你输入的文本消息</td><td>你点发送时</td><td>你自己配对的 DSH 主机</td></tr>
+<tr><td>你主动选择的图片</td><td>你点发送时</td><td>同上</td></tr>
+<tr><td>会话上下文（含你选择的工作区路径与其中的文本）</td><td>你与主机交互时</td><td>同上</td></tr>
+<tr><td>连接状态与错误诊断（不含对话正文与凭证）</td><td>连接期间</td><td>同上（仅当该主机开启诊断）</td></tr>
 
-<h2>图片</h2>
-<p>只有你主动从相册选择或拍照并点击发送时，图片才会经过你指定的连接发送到你自己的电脑。相机与相册权限用途仅限此功能。</p>
+<h2>2. 谁接收这些数据</h2>
 
-<h2>儿童</h2>
-<p>本 App 不面向儿童，也不收集儿童数据。</p>
+</table>
+<p><strong>第一接收方：你自己运行的 DSH 主机。</strong> 这是你扫码配对的那台电脑或服务器——由你控制，我们无权访问。</p>
 
-<h2>联系</h2>
-<p>问题或建议请提 <a href="https://github.com/jqlong17/dsh-pocket-ios/issues">GitHub Issues</a>。</p>
+<p><strong>第二接收方：该主机上你配置的模型提供方。</strong> 你的 DSH 主机会把你的内容交给它配置的大模型服务（例如 DeepSeek）处理并返回结果。<strong>具体是哪一家、走什么接口，由你在自己的 DSH 中配置，DSH Pocket 无法更改、也未内置任何模型服务。</strong></p>
 
+<p>我们（App 开发者）<strong>不是</strong>上述任一环节的中转方：App 不经过我们的服务器，我们看不到、也不留存你的内容。</p>
+
+<h2>3. 用途</h2>
+
+<p>仅用于：把你在 App 里输入的内容送到你的 DSH 主机、并把结果显示给你；记住你的主机与偏好以便下次连接；在你遇到问题时根据你提供的诊断信息排查（仅在你主动提供时）。</p>
+
+<p><strong>不用于</strong>：广告、用户画像、出售或出租数据、跨 App 追踪。</p>
+
+<h2>4. 第三方分享与保护</h2>
+
+<ul>
+<li>我们<strong>不向任何第三方出售、出租或共享</strong>你的个人数据。</li>
+<li>你的内容只流向<strong>你自己指定的主机</strong>及其<strong>你自己配置的模型提供方</strong>。这些接收方由你选择，其处理规则由你与该提供方之间的条款约束；我们不做二次分发。</li>
+<li>我们建议你只连接自己控制的机器，并使用提供方公开的隐私条款评估其数据保护水平。</li>
+</ul>
+
+<h2>5. 保留与删除</h2>
+
+<ul>
+<li>我们没有任何服务端存储，因此<strong>不存在“我们保留你的对话”</strong>这一情形。</li>
+<li>本机数据：删除 App 即清除本地保存的主机与偏好；钥匙串中的设备凭证可通过删除 App 或重装清除。</li>
+<li>你可以在 App 的「设置 → 数据与隐私」中随时撤回同意；撤回后 App 将不再发送任何内容。</li>
+</ul>
+
+<h2>6. 儿童</h2>
+
+<p>本 App 不面向 13 岁（或你所在司法辖区的相应年龄）以下儿童，也不会有意收集其数据。</p>
+
+<h2>7. 安全</h2>
+
+<ul>
+<li>与主机的连接使用 HTTPS（你在 DSH 中启用证书时）或局域网直连；设备凭证存放于 iOS 钥匙串。</li>
+<li>你负责保护你的主机访问 PIN，以及你配置的模型提供方的密钥。</li>
+</ul>
+
+<h2>8. 你的权利</h2>
+
+<p>你可以随时：删除本机数据（删除 App）、撤回同意（设置 → 数据与隐私）、停止使用并断开连接。由于我们不留存你的内容，通常无需向我们行使访问/删除请求；如你仍希望联系，见第 10 节。</p>
+
+<h2>9. 变更</h2>
+
+<p>本政策更新时，我们会修改本页面的生效日期；涉及数据用途的重大变化会在 App 内再次征求同意。</p>
+
+<h2>10. 联系方式</h2>
+
+<p>开发者：Ruska（个人开发者）</p>
+<p>邮箱：jqlong@me.com</p>
+
+<p>---</p>
+
+
+</div>
 <hr>
+<div id="en">
+<h1>Privacy Policy</h1>
 
-<h1>Privacy Policy (English)</h1>
-<p>DSH Pocket iOS is a client that connects to DeepSeek Harness (DSH) running on your own computer. The app runs no server and <strong>does not collect or upload any of your data</strong>.</p>
-<ul>
-  <li>There is no account system; we never collect names, emails, phone numbers or identities.</li>
-  <li>There are no analytics, advertising or crash-reporting SDKs.</li>
-  <li>The app only connects to the address you enter — your computer on the LAN, or a tunnel you created with the dsh-pocket plugin — using the PIN you set. The PIN is not stored.</li>
-  <li>Your server address is stored locally via UserDefaults, session cookies are managed by the system, and diagnostics stay in the app sandbox. Deleting the app removes them.</li>
-  <li>Photos are sent only when you pick or capture one and tap send; that image goes to your own computer through your own connection.</li>
-</ul>
-<p>Contact: <a href="https://github.com/jqlong17/dsh-pocket-ios/issues">GitHub Issues</a></p>
+
+<p><strong>DSH Pocket Privacy Policy (effective 2026-11-27)</strong></p>
+
+<p>DSH Pocket is a client for DeepSeek Harness (DSH), an open-source AI agent <strong>that you run yourself</strong>. <strong>We operate no server and do not collect your conversations.</strong> The app sends what you type to <strong>the DSH host you paired by scanning its QR code</strong>.</p>
+
+<p><strong>We do not collect:</strong> your name, phone, email, contacts, location, advertising identifiers, your whole photo library, or your conversation content.</p>
+
+<p><strong>Stored only on your device:</strong> host names/addresses, device credentials (iOS Keychain), UI preferences, and your consent state.</p>
+
+<p><strong>Data that leaves your device and where it goes:</strong></p>
+
+<table>
+<tr><th>Data</th><th>When</th><th>Where</th></tr>
+<tr><td>Text messages you send</td><td>when you tap send</td><td>your own paired DSH host</td></tr>
+<tr><td>Images you pick</td><td>when you tap send</td><td>same</td></tr>
+<tr><td>Session context (including workspace paths/text you selected)</td><td>while interacting</td><td>same</td></tr>
+<tr><td>Connection status and error diagnostics (no message text, no credentials)</td><td>while connected</td><td>same host, only if diagnostics are enabled there</td></tr>
+
+</table>
+<p><strong>Who receives it:</strong> (1) the DSH host you run and control; (2) the model provider <strong>you configured on that host</strong> (for example DeepSeek). We are not an intermediary: the app does not route through our servers and we cannot see or retain your content.</p>
+
+<p><strong>Purposes:</strong> deliver your input to your host and show the reply; remember hosts and preferences; troubleshoot only with diagnostics you choose to share.</p>
+
+<p><strong>Not used for:</strong> advertising, profiling, selling data, cross-app tracking.</p>
+
+<p><strong>Third parties:</strong> we never sell, rent or share your personal data. Content flows only to the host you chose and the model provider you configured there. You are responsible for that provider's terms and protections.</p>
+
+<p><strong>Retention:</strong> no server-side storage on our side. Deleting the app removes local data; you can withdraw consent any time in Settings → Data & Privacy.</p>
+
+<p><strong>Children:</strong> not intended for children under 13 (or the applicable age in your jurisdiction).</p>
+
+<p><strong>Security:</strong> HTTPS when you enable it on your host, or direct LAN connection; credentials in the iOS Keychain.</p>
+
+<p><strong>Contact:</strong> jqlong@me.com</p>
+
+</div>
 </body>
 </html>

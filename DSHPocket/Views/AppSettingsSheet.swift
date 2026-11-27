@@ -23,6 +23,7 @@ struct AppSettingsSheet: View {
     /// 而「连不上」恰恰是最需要诊断的时候（2026-11-15 用户反馈）。
     @State private var diagnosticsCopied = false
     @State private var showingDisconnectConfirm = false
+    @State private var showingPrivacy = false
     @Environment(\.dismiss) private var dismiss
     @State private var languageRevision = 0
     /// 排序面板的上下文。用 item 而不是「bool + 数据」两个状态：
@@ -272,6 +273,24 @@ struct AppSettingsSheet: View {
                     }
                 }
 
+                // 数据与隐私：Apple 要求「发送前有明确授权，且可撤回」。这里能看到状态、重看说明、撤回。
+                Section(L10n.t("数据与隐私")) {
+                    HStack {
+                        Text(L10n.t("已同意数据说明"))
+                        Spacer()
+                        if PrivacyConsent.hasAccepted {
+                            Image(systemName: "checkmark.seal.fill")
+                                .foregroundStyle(Color(red: 0.08, green: 0.48, blue: 0.37))
+                        }
+                    }
+                    Button(L10n.t("查看数据如何流动")) { showingPrivacy = true }
+                    Button(L10n.t("撤回同意"), role: .destructive) {
+                        PrivacyConsent.revoke()
+                        model.disconnect()
+                        showingPrivacy = true
+                    }
+                    .accessibilityIdentifier("privacy-revoke")
+                }
                 Section(L10n.t("语言")) {
                     ForEach(AppLanguage.allCases) { language in
                         Button {
@@ -288,6 +307,10 @@ struct AppSettingsSheet: View {
                         .foregroundStyle(.primary)
                     }
                 }
+            }
+            .sheet(isPresented: $showingPrivacy) {
+                PrivacyConsentSheet(onAccept: { PrivacyConsent.hasAccepted = true },
+                                    onDecline: { PrivacyConsent.hasAccepted = false })
             }
             .alert(L10n.t("断开与电脑的连接？"), isPresented: $showingDisconnectConfirm) {
                 Button(L10n.t("断开连接"), role: .destructive) {

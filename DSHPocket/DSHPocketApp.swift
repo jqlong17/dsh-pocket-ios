@@ -17,6 +17,7 @@ import UserNotifications
 
 @main
 struct DSHPocketApp: App {
+    @State private var showingConsent = false
     @State private var model = ConnectionModel()
 
     init() {
@@ -31,6 +32,13 @@ struct DSHPocketApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(model: model, sessionStore: model.sessionStore)
+                .sheet(isPresented: $showingConsent) {
+                    PrivacyConsentSheet(
+                        onAccept: { PrivacyConsent.hasAccepted = true },
+                        onDecline: { PrivacyConsent.hasAccepted = false }
+                    )
+                }
+                .onAppear { showingConsent = !PrivacyConsent.hasAccepted }
                 .preferredColorScheme(.light)
                 .task {
                     // DEBUG 自动化：地址和密码都从环境变量来，启动即连，

@@ -74,6 +74,17 @@ enum L10n {
         String(format: t(format), arguments: args)
     }
     static let en: [String: String] = [
+        "已同意数据说明": "Data notice accepted",
+        "查看数据如何流动": "How your data flows",
+        "撤回同意": "Withdraw consent",
+        "在你开始使用前，请了解数据如何流动": "Before you start, here is how your data flows",
+        "会发送哪些数据": "What data is sent",
+        "发送给谁": "Who it is sent to",
+        "之后的 AI 处理": "AI processing afterwards",
+        "我们保存什么": "What we store",
+        "数据与隐私": "Data & Privacy",
+        "同意并继续": "Agree and continue",
+        "暂不同意": "Not now",
         "已删除一条地址": "Removed one address",
         "端口被占用，已换端口": "Port in use — using another port",
         "连到了另一个 DSH 实例（可能端口被占用）。已断开，请重新选择主机。": "Connected to a different DSH instance (the port may be taken). Disconnected — please pick a host again.",
