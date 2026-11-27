@@ -64,6 +64,11 @@ struct HostRowView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(displayName).font(.body.weight(.medium))
+                    if host.degraded {
+                        Label(L10n.t("端口被占用，已换端口"), systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                    }
                     if host.endpoints.count > 1 {
                         Text(L10n.tf("%d 条地址", host.endpoints.count))
                             .font(.caption2)

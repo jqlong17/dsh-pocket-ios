@@ -28,6 +28,9 @@ struct DSHHost: Codable, Identifiable, Hashable {
     var instanceId: String? = nil
     /// 该实例监听的端口（identity 端点返回）。同机多实例时用于名称后缀与排查。
     var port: Int? = nil
+    /// 实例自报「端口被占用、已换端口」。UI 必须显示，扫码前要二次确认（Issue #1）。
+    var degraded: Bool = false
+    var degradedReason: String? = nil
 
     var displayName: String { name.isEmpty ? endpoints.first?.displayName ?? "DSH" : name }
 

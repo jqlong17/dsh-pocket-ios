@@ -100,7 +100,23 @@ struct ConnectView: View {
                         }
                     }
                 }
-                    .navigationTitle(L10n.t("扫描二维码"))
+                    .safeAreaInset(edge: .bottom) {
+            if model.endpointUndo != nil {
+                HStack(spacing: 10) {
+                    Image(systemName: "trash").font(.caption)
+                    Text(L10n.t("已删除一条地址")).font(.footnote)
+                    Spacer()
+                    Button(L10n.t("撤销")) { model.undoRemoveEndpoint() }
+                        .font(.footnote.weight(.semibold))
+                        .accessibilityIdentifier("undo-remove-endpoint")
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(.thinMaterial, in: Capsule())
+                .padding(.horizontal)
+                .padding(.bottom, 8)
+            }
+        }
+        .navigationTitle(L10n.t("扫描二维码"))
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(L10n.t("完成")) { showingScanner = false } } }
             }
@@ -206,7 +222,7 @@ struct ConnectView: View {
                         renameText = host.name
                     },
                     onDeleteHost: { deletingHost = host },
-                    onDeleteEndpoint: { endpoint in pendingEndpointDelete = endpoint },
+                    onDeleteEndpoint: { endpoint in model.removeEndpointWithUndo(endpoint.address) },
                     onSelectEndpoint: { endpoint in
                         Task { await model.switchToEndpoint(endpoint) }
                     }

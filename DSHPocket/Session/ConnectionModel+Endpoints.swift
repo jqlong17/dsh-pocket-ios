@@ -247,6 +247,50 @@ extension ConnectionModel {
     /// 给已保存地址设置/清除自定义标签（如「公司」「家」）。
     /// 删除一条已保存的连接（只删记录，不影响当前正在使用的地址）。
     @MainActor
+    /// 单地址删除的可撤销快照（3 秒内可还原）。删整台不给撤销（风险高）。
+    struct EndpointUndoSnapshot {
+        let hostId: String
+        let hostMachine: String?
+        let hostInstanceId: String?
+        let endpoint: SavedEndpoint
+    }
+
+    /// 删除一条地址并给 3 秒撤销窗口。
+    func removeEndpointWithUndo(_ address: String) {
+        if let hi = hosts.firstIndex(where: { $0.endpoints.contains { $0.address == address } }),
+           let endpoint = hosts[hi].endpoints.first(where: { $0.address == address }) {
+            endpointUndo = EndpointUndoSnapshot(hostId: hosts[hi].id,
+                                                hostMachine: hosts[hi].machine,
+                                                hostInstanceId: hosts[hi].instanceId,
+                                                endpoint: endpoint)
+            let hostId = hosts[hi].id
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(3))
+                if endpointUndo?.hostId == hostId { endpointUndo = nil }
+            }
+        }
+        removeEndpoint(address)
+    }
+
+    /// 撤销上一次单地址删除：地址不在原主机时补回去（原主机可能已被清空移除）。
+    func undoRemoveEndpoint() {
+        guard let snapshot = endpointUndo else { return }
+        endpointUndo = nil
+        if let hi = hosts.firstIndex(where: { $0.id == snapshot.hostId }) {
+            if !hosts[hi].endpoints.contains(where: { $0.address == snapshot.endpoint.address }) {
+                hosts[hi].endpoints.append(snapshot.endpoint)
+            }
+        } else {
+            hosts.append(DSHHost(id: snapshot.hostId,
+                                 name: Self.nextHostName(hosts),
+                                 endpoints: [snapshot.endpoint],
+                                 lastUsedAt: snapshot.endpoint.lastUsedAt,
+                                 machine: snapshot.hostMachine,
+                                 instanceId: snapshot.hostInstanceId))
+        }
+        persistHosts()
+    }
+
     func removeEndpoint(_ address: String) {
         if let hi = hosts.firstIndex(where: { $0.endpoints.contains { $0.address == address } }) {
             hosts[hi].endpoints.removeAll { $0.address == address }

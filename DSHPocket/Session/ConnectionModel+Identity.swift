@@ -50,6 +50,7 @@ extension ConnectionModel {
         if let index = hosts.firstIndex(where: { $0.id == currentHostId }) {
             if hosts[index].instanceId == nil, let actualId { hosts[index].instanceId = actualId }
             if let actualPort { hosts[index].port = actualPort }
+            hosts[index].degraded = (value["degraded"] as? Bool) ?? false
             persistHosts()
         }
     }

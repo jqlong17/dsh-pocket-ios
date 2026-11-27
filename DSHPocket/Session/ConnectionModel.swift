@@ -59,6 +59,9 @@ final class ConnectionModel {
     /// 本次连接目标的实例 id（插件 x-dsh-instance 头）。
     /// 与机器名同生命周期：连接开始前清空，只有本次响应能写入。
     @ObservationIgnored var currentInstanceId: String?
+
+    /// 单地址删除的撤销快照（3 秒后自动清空）。
+    @ObservationIgnored var endpointUndo: EndpointUndoSnapshot?
     /// 连接失败时要回滚到的地址与连接状态。
     /// 扫码/输入地址会先把 serverAddress 改成新地址，失败不回滚就会出现
     /// 「已连接 + 新地址」的假状态（2026-11-25 用户要求：失败必须可见，不许静默降级）。

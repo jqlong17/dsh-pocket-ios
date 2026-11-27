@@ -74,6 +74,8 @@ enum L10n {
         String(format: t(format), arguments: args)
     }
     static let en: [String: String] = [
+        "已删除一条地址": "Removed one address",
+        "端口被占用，已换端口": "Port in use — using another port",
         "连到了另一个 DSH 实例（可能端口被占用）。已断开，请重新选择主机。": "Connected to a different DSH instance (the port may be taken). Disconnected — please pick a host again.",
         "端口": "port",
         "选择文本": "Select text",
