@@ -114,7 +114,7 @@
   README 需要展示的界面图放在 `assets/screenshots/`（不在 docs 下），改图时同步该目录。
 - **spec 目录**：`spec/NN-主题.md`（已有 01–10，编号递增）。
 - **测试**：`cd DSHKit && swift test`；App 编译走模拟器（真机锁屏常不可达）：
-  `xcodebuild build -scheme DSHPocket -destination 'platform=iOS Simulator,id=2BD221E6-CFAA-4E90-8BEB-E7392ACCCB19'`
+  `xcodebuild build -scheme DSHPocket -destination 'platform=iOS Simulator,id=60A51C38-4435-4056-8BE3-0F85B671BA8B'`
 - **功能验证**：`ios_sim_boot` → `simctl install/launch` → 演示模式走会话列表与对话视图。
 - **检查点**：大改动前后各打一次，记录只追加。
 
