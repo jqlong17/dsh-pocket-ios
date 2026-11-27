@@ -76,6 +76,12 @@ else
 fi
 
 step 'iOS：架构检查'
+if python3 scripts/check-trap-surface.py >/tmp/preflight-trap.log 2>&1; then
+  ok 'check-trap-surface 通过（无 try!/as!/裸 assumeIsolated）'
+else
+  bad 'check-trap-surface 失败（见 /tmp/preflight-trap.log）'
+fi
+
 if ./scripts/check-architecture.sh >/tmp/preflight-arch.log 2>&1; then
   ok 'check-architecture 通过'
 else
