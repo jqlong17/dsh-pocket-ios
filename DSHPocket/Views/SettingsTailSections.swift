@@ -13,7 +13,14 @@ struct SettingsTailSections: View {
     var body: some View {
         Group {
                     // 数据与隐私：Apple 要求「发送前有明确授权，且可撤回」。这里能看到状态、重看说明、撤回。
-                    Section(L10n.t("数据与隐私")) {
+                    Section(L10n.t("介绍")) {
+                    Button(L10n.t("重新查看功能介绍")) {
+                        OnboardingStore.reset()
+                        // 直接置为未看过，由根视图在下次进入时展示
+                        NotificationCenter.default.post(name: .replayOnboarding, object: nil)
+                    }
+                }
+                Section(L10n.t("数据与隐私")) {
                         HStack {
                             Text(L10n.t("已同意数据说明"))
                             Spacer()

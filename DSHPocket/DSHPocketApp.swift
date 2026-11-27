@@ -18,6 +18,7 @@ import UserNotifications
 @main
 struct DSHPocketApp: App {
     @State private var showingConsent = false
+    @State private var showingOnboarding = false
     @State private var model = ConnectionModel()
 
     init() {
@@ -40,7 +41,23 @@ struct DSHPocketApp: App {
                         onDecline: { PrivacyConsent.hasAccepted = false }
                     )
                 }
-                .onAppear { showingConsent = !PrivacyConsent.hasAccepted }
+                .onAppear {
+                    showingConsent = !PrivacyConsent.hasAccepted
+                    showingOnboarding = PrivacyConsent.hasAccepted && !OnboardingStore.hasSeen
+                }
+                .onChange(of: showingConsent) { _, isShowing in
+                    // 授权页关掉之后再弹引导（顺序：说明 → 能力介绍 → 连接）
+                    if !isShowing {
+                        showingOnboarding = !OnboardingStore.hasSeen
+                    }
+                }
+                .fullScreenCover(isPresented: $showingOnboarding) {
+                    OnboardingView { demo in
+                        OnboardingStore.hasSeen = true
+                        showingOnboarding = false
+                        if demo { model.startDemoMode() }
+                    }
+                }
                 .preferredColorScheme(.light)
                 .task {
                     // DEBUG 自动化：地址和密码都从环境变量来，启动即连，

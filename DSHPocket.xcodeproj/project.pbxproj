@@ -74,6 +74,7 @@
 		D1CFA11E000000000000004E /* RenameSessionSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E000000000000004D /* RenameSessionSheet.swift */; };
 		22CEEF6086235C79AF9AFB38 /* ConnectionModel+Demo.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC99A85848E67A75443E856D /* ConnectionModel+Demo.swift */; };
 		CD7E0C3CD0CBAE04D3964B67 /* ConnectionModel+Endpoints.swift in Sources */ = {isa = PBXBuildFile; fileRef = 242403103FB8583539EEB2D7 /* ConnectionModel+Endpoints.swift */; };
+		92DA97E13258E82377C0946D /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ECBAA07D63C1C0961D0CDAD /* OnboardingView.swift */; };
 		9BDCD100737709BA71E4C9D0 /* MetricKitReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74FBB63C899FFEA7AF48D0C8 /* MetricKitReporter.swift */; };
 		F35BE702AC3119F62269BDAE /* SettingsTailSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6D3CCC23FE5366F411218B7 /* SettingsTailSections.swift */; };
 		CF879C2AB8910A7C409131B8 /* PrivacyConsentSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20AEB6DBB9B187DF47A77C2 /* PrivacyConsentSheet.swift */; };
@@ -203,6 +204,7 @@
 		D1CFA11E000000000000004D /* RenameSessionSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenameSessionSheet.swift; sourceTree = "<group>"; };
 		DC99A85848E67A75443E856D /* ConnectionModel+Demo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ConnectionModel+Demo.swift"; sourceTree = "<group>"; };
 		242403103FB8583539EEB2D7 /* ConnectionModel+Endpoints.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ConnectionModel+Endpoints.swift"; sourceTree = "<group>"; };
+		2ECBAA07D63C1C0961D0CDAD /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Views/OnboardingView.swift"; sourceTree = "<group>"; };
 		74FBB63C899FFEA7AF48D0C8 /* MetricKitReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Support/MetricKitReporter.swift"; sourceTree = "<group>"; };
 		A6D3CCC23FE5366F411218B7 /* SettingsTailSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Views/SettingsTailSections.swift"; sourceTree = "<group>"; };
 		F20AEB6DBB9B187DF47A77C2 /* PrivacyConsentSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Views/PrivacyConsentSheet.swift"; sourceTree = "<group>"; };
@@ -368,6 +370,7 @@
 				D1CFA11E0000000000000017 /* DiagnosticSamples.swift */,
 				DC99A85848E67A75443E856D /* ConnectionModel+Demo.swift */,
 				242403103FB8583539EEB2D7 /* ConnectionModel+Endpoints.swift */,
+				2ECBAA07D63C1C0961D0CDAD /* OnboardingView.swift */,
 				74FBB63C899FFEA7AF48D0C8 /* MetricKitReporter.swift */,
 				A6D3CCC23FE5366F411218B7 /* SettingsTailSections.swift */,
 				F20AEB6DBB9B187DF47A77C2 /* PrivacyConsentSheet.swift */,
@@ -661,6 +664,7 @@
 				D1CFA11E000000000000001C /* ConnectHeaderCard.swift in Sources */,
 				22CEEF6086235C79AF9AFB38 /* ConnectionModel+Demo.swift in Sources */,
 				CD7E0C3CD0CBAE04D3964B67 /* ConnectionModel+Endpoints.swift in Sources */,
+				92DA97E13258E82377C0946D /* OnboardingView.swift in Sources */,
 				9BDCD100737709BA71E4C9D0 /* MetricKitReporter.swift in Sources */,
 				F35BE702AC3119F62269BDAE /* SettingsTailSections.swift in Sources */,
 				CF879C2AB8910A7C409131B8 /* PrivacyConsentSheet.swift in Sources */,
