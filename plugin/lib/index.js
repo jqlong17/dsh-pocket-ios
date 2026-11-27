@@ -138,9 +138,19 @@ import { loadOrCreateInstance as loadInstance, recordPort as recordInstancePort,
   isDegraded as instanceIsDegraded, degradedReason as instanceDegradedReason } from './instance.js'
 
 let instanceState = null
+let instanceStateDir = null
+// 状态目录按 DSH 端口分实例：同机跑两个 DSH 时各有一份 instance.json，
+// 否则两个实例会共用同一个 instanceId，客户端又分不开了（Issue #1）。
+function instanceDir() {
+  const key = dshWebPortRef ?? ctx?.webServer?.port ?? 'default'
+  return join(LOG_DIR, 'instances', String(key))
+}
 function currentInstance() {
   if (!instanceState) {
-    try { instanceState = loadInstance(LOG_DIR) } catch { instanceState = null }
+    try {
+      instanceStateDir = instanceDir()
+      instanceState = loadInstance(instanceStateDir)
+    } catch { instanceState = null }
   }
   return instanceState
 }
@@ -1215,7 +1225,7 @@ async function modeStatus() {
       try {
         const requested = proxyPortFallback?.from ?? proxyPort
         if (state.actualPort !== proxyPort) {
-          instanceState = recordInstancePort(LOG_DIR, { requested, actual: proxyPort })
+          instanceState = recordInstancePort(instanceDir(), { requested, actual: proxyPort })
         }
         return instanceState?.id ?? state.id
       } catch { return state.id }
