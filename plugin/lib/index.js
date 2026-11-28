@@ -136,6 +136,7 @@ const PERSISTED_PORT_FILE = join(LOG_DIR, 'proxy-port')
 // 实例身份（Issue #1）：跨重启稳定的 instanceId，供客户端归组与校验。
 import { validateNamed } from './cloudflare-named.js'
 import { mergeModeConfig, pickCloudflareConfig } from './mode-config.js'
+import { normalizeDNSName, resolvedUrl } from './tailscale-url.js'
 import { loadOrCreateInstance as loadInstance, recordPort as recordInstancePort,
   isDegraded as instanceIsDegraded, degradedReason as instanceDegradedReason } from './instance.js'
 
@@ -1433,13 +1434,27 @@ export async function tailscaleStatus() {
 
   const configuredUrl = await readConfiguredUrl()
   if (configuredUrl) {
+    // 关键：缓存不是权威。Tailscale 重装/迁移后设备名会变（-1 → 无后缀），
+    // 只信缓存会让二维码永远指向已失效的域名（2026-11-28 真实故障）。
     httpsUrl = configuredUrl
     source = 'config'
     try {
       const json = JSON.parse(await tailscale(['status', '--json']))
-      dnsName = json?.Self?.DNSName ? String(json.Self.DNSName).replace(/\.$/, '') : null
-    } catch { /* 只用于展示；配置了 URL 就够用 */ }
-    if (!dnsName) dnsName = new URL(configuredUrl).hostname
+      dnsName = normalizeDNSName(json?.Self?.DNSName)
+    } catch { /* CLI 不可用时退回缓存 */ }
+    const resolved = resolvedUrl({ cached: configuredUrl, dnsName })
+    if (resolved.changed && resolved.url) {
+      httpsUrl = resolved.url
+      try {
+        await mkdir(LOG_DIR, { recursive: true })
+        await writeFile(join(LOG_DIR, 'tailscale.json'),
+          JSON.stringify({ url: resolved.url }, null, 2) + '\n', 'utf8')
+        await logLine(`tailscale 域名变化：${resolved.previousHost} → ${new URL(resolved.url).hostname}（已自动更新）`)
+      } catch (error) {
+        await logLine(`tailscale 域名回写失败: ${error?.message ?? error}`)
+      }
+    }
+    if (!dnsName) dnsName = new URL(httpsUrl).hostname
   }
 
   if (!httpsUrl) {
