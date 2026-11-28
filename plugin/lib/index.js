@@ -2597,19 +2597,10 @@ function guessProto(req, host) {
     webServer.register(route)
     ctx?.logger?.info?.('dsh-pocket-ios: Tailscale RPC 已挂载 /dsh-pocket-ios/tailscale.status')
 
-    // 启动对齐：如果上次用的是 Tailscale，确认 serve 指向当前端口。
-    // 否则 DSH 重启后端口变了（3091→3093），serve 还指旧端口，二维码必然连不上。
-    void (async () => {
-      try {
-        const saved = await readMode()
-        if (saved === 'tailscale' && proxyPort) {
-          const serve = await ensureTailscaleServe(proxyPort)
-          await logLine(`启动对齐 serve: ${serve.ok ? serve.url : serve.error}`)
-        }
-      } catch (error) {
-        await logLine(`启动对齐 serve 失败: ${error?.message ?? error}`)
-      }
-    })()
+    // 说明：这里**不再**做「启动对齐 serve」。
+    // 原因（2026-11-28 实测）：本段跑在端口探测之前，proxyPort 还是旧值（3091），
+    // 会把 serve 从正确的 3096 重新指回 3091 → 手机 502。
+    // serve 对齐只在 listen 回调里做一次（那里 proxyPort 已是内核分配的真实端口）。
   } catch (error) {
     ctx?.logger?.warn?.(`dsh-pocket-ios: 挂载 RPC 失败：${String(error?.message ?? error)}`)
   }

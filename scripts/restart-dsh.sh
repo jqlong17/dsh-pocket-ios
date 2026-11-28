@@ -92,20 +92,20 @@ if [ "$WAIT_SECONDS" -gt 0 ]; then
   sleep "$WAIT_SECONDS"
 fi
 
-# 1) 优雅退出（走 AppleScript，让 Electron 有机会落盘）
-if pgrep -f "DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" >/dev/null 2>&1; then
-  echo "  → 退出现有实例"
-  osascript -e "tell application \"${APP_NAME}\" to quit" >/dev/null 2>&1 || true
-  for _ in $(seq 1 20); do
+# 1) 退出：SIGTERM（无 GUI 弹窗；osascript 会触发「Terminal 想控制 App」授权窗）
+if [ -n "$(dsh_pid)" ]; then
+  echo "  → 退出现有实例（SIGTERM）"
+  kill -TERM "$(dsh_pid)" 2>/dev/null || true
+  for _ in $(seq 1 40); do
     [ -n "$(dsh_pid)" ] || break
     sleep 0.5
   done
-  # 还没退就强制收掉（避免僵尸进程占着端口）
   if [ -n "$(dsh_pid)" ]; then
-    echo "  → 优雅退出超时，强制结束"
-    pkill -f "DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" 2>/dev/null || true
+    echo "  → 15 秒内没退出，强制结束"
+    kill -KILL "$(dsh_pid)" 2>/dev/null || true
     sleep 1
   fi
+fi
 fi
 
 # 2) 启动
