@@ -42,3 +42,16 @@ export function resolvedUrl({ cached, dnsName }) {
   const url = `https://${actual}`
   return { url, changed: Boolean(previousHost && previousHost !== actual), previousHost }
 }
+
+/**
+ * serve 配置是否指向本实例的代理端口。
+ * 为什么需要：插件只在启动时对齐一次 serve；之后端口变了（换端口/多实例）就没人再管，
+ * 二维码里的域名会指向一个已经空掉的端口（2026-11-28 事故的另一半）。
+ */
+export function servePointsToPort(serveStatusText, port) {
+  if (typeof serveStatusText !== 'string' || !port) return false
+  const target = `127.0.0.1:${port}`
+  return serveStatusText
+    .split('\n')
+    .some((line) => line.includes('proxy') && line.includes(target))
+}

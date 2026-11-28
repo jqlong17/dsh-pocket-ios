@@ -41,3 +41,19 @@ test('resolvedUrl falls back to DNS name when no cache', () => {
   assert.equal(r.url, 'https://b.ts.net');
   assert.equal(r.changed, false);
 });
+
+// ---- serve 指向核对（同一事故的另一半）----
+import { servePointsToPort } from '../lib/tailscale-url.js';
+
+test('servePointsToPort detects matching and mismatching proxy targets', () => {
+  const ok = 'https://a.ts.net (tailnet only)\n|-- / proxy http://127.0.0.1:3096';
+  assert.equal(servePointsToPort(ok, 3096), true);
+  assert.equal(servePointsToPort(ok, 3099), false);
+  assert.equal(servePointsToPort('No serve config', 3096), false);
+  assert.equal(servePointsToPort('', 3096), false);
+});
+
+test('servePointsToPort tolerates /path mappings and trailing slashes', () => {
+  const text = '|-- /dsh proxy http://127.0.0.1:3096/';
+  assert.equal(servePointsToPort(text, 3096), true);
+});

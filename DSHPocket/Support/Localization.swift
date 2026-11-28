@@ -74,6 +74,7 @@ enum L10n {
         String(format: t(format), arguments: args)
     }
     static let en: [String: String] = [
+        "找不到这台电脑（地址解析失败）。多半是这台电脑的地址变了（重装、换网络或换了隧道），回电脑重新生成二维码再扫一次。": "Cannot find this computer (DNS lookup failed). Its address probably changed (reinstall, network, or tunnel) — regenerate the QR code on the computer and scan again.",
         "上一步": "Back",
         "任务不中断": "Nothing stops",
         "Mac 上那轮对话继续跑，手机只是另一个窗口。": "The session keeps running on your Mac; the phone is just another window.",

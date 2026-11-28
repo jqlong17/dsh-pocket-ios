@@ -195,8 +195,11 @@ private extension ConnectFailureMessage {
                         L10n.t("连不上这台电脑。确认电脑还开着 DSH、手机和电脑在同一个网络，再点「连接」；不用重新配对。"),
                         needsRescan: false)
         case .cannotFindHost, .dnsLookupFailed:
-            return Self(.transient,
-                        L10n.t("找不到这台电脑（地址解析失败）。检查地址有没有写错、电脑是否在线，再点「连接」；不用重新配对。"),
+            // P0 事故（2026-11-28）：Tailscale 重装后设备名从 xxx-1 变成 xxx，
+            // 旧地址解析不到 —— 这时「不用重新配对」是**错误建议**，必须重新扫码。
+            return Self(.invalidAddress,
+                        L10n.t("找不到这台电脑（地址解析失败）。多半是这台电脑的地址变了（重装、换网络或换了隧道），回电脑重新生成二维码再扫一次。"),
+                        needsRescan: true)
                         needsRescan: false)
         case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
              .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot, .clientCertificateRejected:

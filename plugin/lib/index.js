@@ -136,7 +136,7 @@ const PERSISTED_PORT_FILE = join(LOG_DIR, 'proxy-port')
 // 实例身份（Issue #1）：跨重启稳定的 instanceId，供客户端归组与校验。
 import { validateNamed } from './cloudflare-named.js'
 import { mergeModeConfig, pickCloudflareConfig } from './mode-config.js'
-import { normalizeDNSName, resolvedUrl } from './tailscale-url.js'
+import { normalizeDNSName, resolvedUrl, servePointsToPort } from './tailscale-url.js'
 import { loadOrCreateInstance as loadInstance, recordPort as recordInstancePort,
   isDegraded as instanceIsDegraded, degradedReason as instanceDegradedReason } from './instance.js'
 
@@ -1431,6 +1431,20 @@ export async function tailscaleStatus() {
   let httpsUrl = null
   let serveRaw = null
   let source = null
+
+  // serve 指向核对（同一事故的另一半）：只在启动时对齐一次不够，
+  // 端口变了以后域名会指向空端口 —— 出码前再核一次，不一致就重新指向。
+  if (proxyPort) {
+    try {
+      const serveText = await tailscale(['serve', 'status'])
+      if (!servePointsToPort(serveText, proxyPort)) {
+        await tailscale(['serve', '--bg', '--https=443', `http://127.0.0.1:${proxyPort}`])
+        await logLine(`serve 指向已纠正 → 127.0.0.1:${proxyPort}`)
+      }
+    } catch (error) {
+      await logLine(`serve 核对失败（不影响出码）: ${error?.message ?? error}`)
+    }
+  }
 
   const configuredUrl = await readConfiguredUrl()
   if (configuredUrl) {
