@@ -51,6 +51,21 @@
 
 **接手旧 spec 先校验格式**：按七段对照，缺段先补（历史 spec 多缺「参考实现」与「预估工时」），测试计划要标 target。
 
+## 1.4 重启 DSH：用脚本，不要手工 kill
+
+重启是高频操作（改插件、换连接方式、端口冲突）。手工做容易踩三个坑：只 kill 不启动、
+起了没等端口、忘了 serve 还指向旧端口。
+
+```bash
+./scripts/restart-dsh.sh            # 立即重启（会等到进程与插件端口真的起来）
+./scripts/restart-dsh.sh 20         # 延迟 20 秒
+./scripts/restart-dsh.sh --check    # 只检查环境，不重启
+```
+
+- **单一真源**：`scripts/restart-dsh.sh`
+- **桌面入口**：`~/Desktop/DSH工具箱/重启DSH.command`（薄包装，调用上面这个）
+- 日志：`~/.dsh/logs/restart-dsh.log`
+
 ## 1.5 提交前必跑的检查
 
 ```bash
