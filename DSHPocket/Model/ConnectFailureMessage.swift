@@ -200,7 +200,6 @@ private extension ConnectFailureMessage {
             return Self(.invalidAddress,
                         L10n.t("找不到这台电脑（地址解析失败）。多半是这台电脑的地址变了（重装、换网络或换了隧道），回电脑重新生成二维码再扫一次。"),
                         needsRescan: true)
-                        needsRescan: false)
         case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
              .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot, .clientCertificateRejected:
             return Self(.invalidAddress,
