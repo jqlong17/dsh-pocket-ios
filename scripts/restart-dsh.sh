@@ -68,7 +68,6 @@ check_env() {
     else
       echo "  ⚠️  Tailscale serve 没有映射（重启后插件会自动对齐）"
     fi
-  fi
   echo "  日志：$LOG_FILE"
   return "$ok"
 }
