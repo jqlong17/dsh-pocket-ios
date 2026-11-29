@@ -848,7 +848,14 @@ async function ensureTailscaleServe(port) {
     }
     if (parsed.url) {
       await logLine(`serve 指向 ${parsed.port}，当前端口是 ${port}，重新指向`)
-        await logLine(`serve 重指向: ${parsed.port} → ${port}`)
+      // 先 reset 再 --bg：已存在的 443 配置会让 --bg 变成「追加」，
+      // 表现为「命令执行成功但地址没变」（2026-11-28 排查确认）。
+      try {
+        await tailscale(['serve', 'reset'])
+        await logLine(`serve 已 reset（原指向 ${parsed.port}）`)
+      } catch (error) {
+        await logLine(`serve reset 失败（继续尝试 --bg）: ${error?.message ?? error}`)
+      }
     }
   } catch (error) {
     await logLine(`serve status 读取失败: ${error?.message ?? error}`)
@@ -881,6 +888,43 @@ async function ensureTailscaleServe(port) {
     } catch { /* 下一轮 */ }
   }
   return { ok: false, error: 'serve 已执行但没拿到 HTTPS 地址，证书可能还在签发，稍后重试' }
+}
+
+// serve 对齐失败后的重试调度。
+// 为什么需要：证书签发经常超过 ensureTailscaleServe 内部 3 秒的轮询窗口，
+// 函数会返回「稍后重试」，但之前没有任何地方真的安排重试 —— serve 就永久停在
+// 旧状态，用户表现为「重启后 App 一直连不上」（2026-11-28 实测）。
+const SERVE_RETRY_DELAYS = [3000, 8000, 20000, 45000, 90000]
+let serveRetryTimer = null
+let serveRetryAttempt = 0
+
+function scheduleServeRetry(port, reason) {
+  if (serveRetryTimer) return
+  if (serveRetryAttempt >= SERVE_RETRY_DELAYS.length) {
+    void logLine(`serve 重试次数用尽（${serveRetryAttempt} 次），放弃；下次 DSH 启动时会再试`)
+    return
+  }
+  const delay = SERVE_RETRY_DELAYS[serveRetryAttempt]
+  serveRetryAttempt += 1
+  void logLine(`serve 对齐失败（${reason}），${Math.round(delay / 1000)}s 后重试（第 ${serveRetryAttempt} 次）`)
+  serveRetryTimer = setTimeout(() => {
+    serveRetryTimer = null
+    void (async () => {
+      try {
+        const result = await ensureTailscaleServe(port)
+        if (result.ok) {
+          serveRetryAttempt = 0
+          await logLine(`serve 重试成功: ${result.url}`)
+        } else {
+          scheduleServeRetry(port, result.error)
+        }
+      } catch (error) {
+        await logLine(`serve 重试异常: ${error?.message ?? error}`)
+        scheduleServeRetry(port, error?.message ?? String(error))
+      }
+    })()
+  }, delay)
+  if (typeof serveRetryTimer?.unref === 'function') serveRetryTimer.unref()
 }
 
 const PIN_FILE = join(LOG_DIR, 'pin')
@@ -1781,6 +1825,8 @@ function logAccess(req, res) {
           if ((await readMode()) === 'tailscale') {
             const serve = await ensureTailscaleServe(proxyPort)
             await logLine(`监听后就绪对齐 serve: ${serve.ok ? serve.url : serve.error}（端口 ${proxyPort}）`)
+            // 证书未就绪/未登录时不放弃：按退避节奏重试，直到成功或用尽次数。
+            if (!serve.ok) scheduleServeRetry(proxyPort, serve.error)
           }
         } catch (error) {
           await logLine(`监听后对齐 serve 失败: ${error?.message ?? error}`)
@@ -2219,6 +2265,13 @@ function guessProto(req, host) {
                 port: status.port,
                 mode: status.mode,
                 degraded: status.degraded,
+                // 局域网入口：端口是插件代理端口（App 连的是它，不是 dsh web）。
+                // 有了它，App 每次连上后能把「旧的局域网地址」自动更新成当前值；
+                // 否则 DSH 重启换端口后 LAN 地址必然失效（2026-11-30 用户实测）。
+                lan: (() => {
+                  const ip = selectLanIPv4()
+                  return ip && proxyPort ? { ip, port: proxyPort } : null
+                })(),
               },
             })
             return

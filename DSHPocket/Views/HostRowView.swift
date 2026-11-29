@@ -20,9 +20,11 @@ struct HostRowView: View {
     let isCurrent: Bool
     /// 正在切换到这台（显示转圈 + 文案）。
     let isSwitching: Bool
-    /// 是否铺开地址子行（目前只给当前主机铺）。
+    /// 是否铺开地址子行（任意主机都能展开，用户点箭头控制）。
     let showsAddresses: Bool
     var onTap: () -> Void
+    /// 展开/收起自己的地址列表。
+    var onToggleAddresses: () -> Void
     var onRename: () -> Void
     var onDeleteHost: () -> Void
     var onDeleteEndpoint: (SavedEndpoint) -> Void
@@ -43,7 +45,7 @@ struct HostRowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             mainRow
-            if showsAddresses, isCurrent, host.endpoints.count > 1 {
+            if showsAddresses, host.endpoints.count > 1 {
                 ForEach(host.endpoints) { endpoint in
                     addressRow(endpoint, isActive: endpoint.address == model.connection.serverAddress)
                         .padding(.leading, checkColumn + 10)
@@ -95,6 +97,19 @@ struct HostRowView: View {
                 Text(model.connection.isConnected ? L10n.t("已连接") : L10n.t("未连接"))
                     .font(.caption)
                     .foregroundStyle(model.connection.isConnected ? Color.accentColor : Color.secondary)
+            }
+
+            if host.endpoints.count > 1 {
+                Button(action: onToggleAddresses) {
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .rotationEffect(.degrees(showsAddresses ? 180 : 0))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(showsAddresses ? L10n.t("收起地址") : L10n.t("展开地址"))
+                .accessibilityIdentifier("host-expand-\(host.name)")
             }
 
             Button(action: onRename) {

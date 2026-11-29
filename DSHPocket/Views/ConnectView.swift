@@ -27,6 +27,8 @@ struct ConnectView: View {
     @State private var deletingHost: DSHHost?
     /// 正在切换的主机（行内显示「正在切换…」）。
     @State private var switchingHostId: String?
+    /// 已手动展开地址列表的主机（空 = 只有当前主机默认展开）。
+    @State private var expandedHostIds: Set<String> = []
     /// 待确认删除的单条地址（与设置页行为一致）。
     @State private var pendingEndpointDelete: SavedEndpoint?
     @State private var scanHint: String?
@@ -215,8 +217,16 @@ struct ConnectView: View {
                     host: host,
                     isCurrent: host.id == model.connectedHost?.id,
                     isSwitching: host.id == switchingHostId,
-                    showsAddresses: host.id == model.connectedHost?.id,
+                    showsAddresses: expandedHostIds.contains(host.id)
+                        || (expandedHostIds.isEmpty && host.id == model.connectedHost?.id),
                     onTap: { connect(to: host) },
+                    onToggleAddresses: {
+                        if expandedHostIds.contains(host.id) {
+                            expandedHostIds.remove(host.id)
+                        } else {
+                            expandedHostIds = [host.id]
+                        }
+                    },
                     onRename: {
                         renamingHost = host
                         renameText = host.name
@@ -230,7 +240,7 @@ struct ConnectView: View {
                 .padding(.horizontal, 14)
             }
 
-              Text(L10n.t("一台机器的多个地址会自动挑最优（局域网优先）。扫码可新增主机。"))
+              Text(L10n.t("点箭头可展开这台机器的所有地址，直接选一条连；不选时自动挑最优（局域网优先）。"))
                   .font(.caption2)
                   .foregroundStyle(.secondary)
                   .frame(maxWidth: .infinity, alignment: .leading)

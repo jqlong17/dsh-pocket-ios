@@ -35,6 +35,8 @@ struct AppSettingsSheet: View {
     /// 正在重命名的主机（nil 表示没有弹窗）。
     @State var renamingHostId: String?
     @State var renameHostText = ""
+    /// 已手动展开地址列表的主机（空 = 只有当前主机默认展开）。
+    @State var expandedHostIds: Set<String> = []
     /// 正在切换的目标地址（nil 表示没在切）。
     @State var switchingTo: String?
     /// 切换失败的说明。失败时**不关闭设置、不动当前连接**，只把原因摆出来。
@@ -71,7 +73,7 @@ struct AppSettingsSheet: View {
                 } header: {
                     Text(L10n.t("主机"))
                 } footer: {
-                    Text(L10n.t("点一行即切换；左滑可重命名或删除整台。当前主机的多条地址会列在它下面。"))
+                    Text(L10n.t("点一行即切换；点右侧箭头可展开这台机器的地址，直接选一条连。左滑可重命名或删除整台。"))
                 }
 
                 Section {

@@ -46,6 +46,31 @@ extension ConnectionModel {
             return
         }
 
+        // 局域网入口自纠正：DSH 重启后插件端口会变，旧的 LAN 地址（如 :3096）必然失效，
+        // 用户点那个地址只会「切不过去」。这里用当前实例上报的 ip:port 把它更新掉。
+        // 只在「同一实例」且「确实有 LAN 入口」时改，避免把别的机器写进来。
+        if let lan = value["lan"] as? [String: Any],
+           let ip = lan["ip"] as? String,
+           let lanPort = lan["port"] as? Int,
+           let index = hosts.firstIndex(where: { $0.id == currentHostId }) {
+            let newAddress = "http://\(ip):\(lanPort)"
+            if let ei = hosts[index].endpoints.firstIndex(where: { $0.kind == .lan || $0.address.contains("://192.168.") || $0.address.contains("://10.") }) {
+                let old = hosts[index].endpoints[ei].address
+                if old != newAddress {
+                    let endpoint = hosts[index].endpoints[ei]
+                    hosts[index].endpoints[ei] = SavedEndpoint(
+                        address: newAddress,
+                        kind: .lan,
+                        lastUsedAt: endpoint.lastUsedAt,
+                        label: endpoint.label,
+                        machine: endpoint.machine,
+                        instanceId: endpoint.instanceId
+                    )
+                    recordDiagnostic("局域网地址已更新：\(old) → \(newAddress)")
+                }
+            }
+        }
+
         // 回填实例 id 与端口：老数据（nil）在这里被补齐，不要求用户重扫。
         if let index = hosts.firstIndex(where: { $0.id == currentHostId }) {
             if hosts[index].instanceId == nil, let actualId { hosts[index].instanceId = actualId }

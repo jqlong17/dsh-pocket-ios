@@ -27,8 +27,9 @@ extension AppSettingsSheet {
             host: host,
             isCurrent: isCurrent,
             isSwitching: switchingTo == host.id,
-            showsAddresses: isCurrent,
+            showsAddresses: showsAddresses(for: host),
             onTap: { switchTo(host) },
+            onToggleAddresses: { toggleAddresses(for: host) },
             onRename: {
                 renamingHostId = host.id
                 renameHostText = host.name
@@ -52,6 +53,26 @@ extension AppSettingsSheet {
                 Label(L10n.t("重命名"), systemImage: "pencil")
             }
             .tint(.blue)
+        }
+    }
+
+    /// 当前主机的地址默认铺开；其它主机由用户点箭头展开。
+    private func showsAddresses(for host: DSHHost) -> Bool {
+        if expandedHostIds.contains(host.id) { return true }
+        // 没手动展开过任何主机时，当前主机默认展开（保持原来的默认视图）。
+        return expandedHostIds.isEmpty && isCurrentHost(host)
+    }
+
+    private func isCurrentHost(_ host: DSHHost) -> Bool {
+        host.id == model.connectedHost?.id
+    }
+
+    /// 展开/收起：一台主机展开时把别的收起来，避免列表被地址撑得太长。
+    private func toggleAddresses(for host: DSHHost) {
+        if expandedHostIds.contains(host.id) {
+            expandedHostIds.remove(host.id)
+        } else {
+            expandedHostIds = [host.id]
         }
     }
 
