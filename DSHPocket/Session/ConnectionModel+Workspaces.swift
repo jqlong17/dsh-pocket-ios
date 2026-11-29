@@ -144,7 +144,13 @@ extension ConnectionModel {
         request.setValue(token, forHTTPHeaderField: "x-dsh-pocket-device")
         request.httpShouldHandleCookies = true
         var payload: [String: Any] = [:]
-        if let path, !path.isEmpty { payload["path"] = path }
+        // 首次进入选择器时 path 为空：显式用主目录，别指望插件的默认值
+        // （插件旧版本会直接报「缺少 path 参数」，2026-11-30 实测）。
+        let effectivePath = (path?.isEmpty == false) ? path! : "~"
+        payload["path"] = effectivePath
+        if components?.queryItems == nil {
+            components?.queryItems = [URLQueryItem(name: "path", value: effectivePath)]
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         let (data, response) = try await URLSession.shared.data(for: request)
