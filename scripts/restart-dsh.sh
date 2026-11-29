@@ -44,6 +44,12 @@ plugin_port() {
 check_env() {
   local rc=0
   if [ -d "$APP_PATH" ]; then echo "  ✅ App：$APP_PATH"; else echo "  ❌ 找不到 $APP_PATH"; rc=1; fi
+  if xattr -l "$APP_PATH" 2>/dev/null | grep -q quarantine; then
+    echo "  ⚠️  App 带 com.apple.quarantine：会从 AppTranslocation 临时路径运行（路径每次变、重启易丢）"
+    echo "      修复：xattr -d com.apple.quarantine \"$APP_PATH\""
+  else
+    echo "  ✅ 无隔离属性（从 /Applications 直接运行）"
+  fi
   local pid; pid="$(dsh_pid)"
   if [ -n "$pid" ]; then echo "  ✅ 运行中：pid $pid"; else echo "  ⚠️  当前没在运行"; fi
   local port; port="$(plugin_port)"
@@ -100,7 +106,15 @@ if [ -n "$OLD_PID" ]; then
 fi
 
 echo "  → 启动 $APP_NAME"
-open -a "$APP_PATH" || { log "open failed"; echo "  ❌ 启动失败"; exit 1; }
+# 关键：不能直接在本进程里 open。本脚本的祖先进程就是 DSH，
+# DSH 一旦被 SIGTERM 收掉，脚本自己也被带走 —— 表现就是「关掉了但没起来」
+# （2026-11-28 用户实测）。用 launchctl 提交一个独立作业去 open，脱离进程树。
+LAUNCH_LABEL="com.ruska.dsh-relaunch"
+launchctl remove "$LAUNCH_LABEL" >/dev/null 2>&1 || true
+if ! launchctl submit -l "$LAUNCH_LABEL" -- /usr/bin/open -a "$APP_PATH" 2>>"$LOG_FILE"; then
+  # launchctl submit 在部分系统上不可用：退回 nohup setsid 风格的后台 open
+  ( nohup /usr/bin/open -a "$APP_PATH" >/dev/null 2>&1 & ) || { log "open failed"; echo "  ❌ 启动失败"; exit 1; }
+fi
 
 NEW_PID=""
 for _ in $(seq 1 120); do
@@ -120,6 +134,11 @@ for _ in $(seq 1 120); do
   [ -n "$NEW_PORT" ] && break
   sleep 0.5
 done
+
+# 关键：把自己从 launchctl 里移除。否则 launchd 会把作业当成需要常驻的任务，
+# 脚本一退出就再跑一遍 —— 表现就是「DSH 反复自己重启」（2026-11-30 用户实测）。
+launchctl remove com.ruska.dsh-restart-once >/dev/null 2>&1 || true
+launchctl remove com.ruska.dsh-relaunch >/dev/null 2>&1 || true
 
 log "restart done new_pid=${NEW_PID} new_port=${NEW_PORT:-none}"
 echo "  ✅ 已重启：pid ${NEW_PID}，插件端口 ${NEW_PORT:-（暂未监听，稍等几秒）}"

@@ -90,6 +90,12 @@ struct RootView: View {
 
         .task {
             await model.restoreConnection()
+            // 恢复连接不走 persistConnectedState（那条路径只覆盖“扫码/切换”），
+            // 于是 identity 核对从未发生、局域网地址永远停在旧端口（2026-11-30 实测）。
+            // 这里补一次：连上之后核对实例、并用插件上报的 lan 更新局域网地址。
+            if model.connection.isConnected {
+                await model.verifyInstanceIdentity()
+            }
             // 恢复完成后再打一次：这是「停在连接页」或「停在会话列表」的稳定态
             DiagFileLog.log("restore-done footprint=\(Int(Diagnostics.memoryFootprintMB()))MB connected=\(model.connection.isConnected)")
         }
