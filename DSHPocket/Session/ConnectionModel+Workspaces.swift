@@ -123,10 +123,21 @@ extension ConnectionModel {
         guard let base = try? Self.serverURL(from: connection.serverAddress) else {
             throw DirectoryError(message: L10n.t("还没连上电脑"))
         }
-        guard let token = ConnectionVault.loadDeviceToken(for: connection.serverAddress) else {
+        let token = ConnectionVault.loadDeviceToken(for: connection.serverAddress)
+            ?? hosts.first(where: { $0.id == currentHostId })?.endpoints
+                .compactMap { ConnectionVault.loadDeviceToken(for: $0.address) }.first
+        guard let token else {
             throw DirectoryError(message: L10n.t("设备凭证失效，请重新扫码"))
         }
-        var request = URLRequest(url: base.appending(path: "dsh-pocket-ios/dir.list"))
+        // path 放进 query：宿主（DSH web）会先消费请求体，插件再读 body 会得到空串
+        // → JSON.parse 抛错 → 选目录页永远「读取目录失败」（2026-11-30 实测）。
+        // body 仍然带上，兼容旧插件。
+        var components = URLComponents(url: base.appending(path: "dsh-pocket-ios/dir.list"),
+                                       resolvingAgainstBaseURL: false)
+        if let path, !path.isEmpty {
+            components?.queryItems = [URLQueryItem(name: "path", value: path)]
+        }
+        var request = URLRequest(url: components?.url ?? base.appending(path: "dsh-pocket-ios/dir.list"))
         request.httpMethod = "POST"
         request.timeoutInterval = 10
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
