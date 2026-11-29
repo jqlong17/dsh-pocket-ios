@@ -27,7 +27,7 @@ extension ConnectionModel {
             ?? hosts.first(where: { $0.id == currentHostId })?.endpoints
                 .compactMap { ConnectionVault.loadDeviceToken(for: $0.address) }.first
         guard let token else {
-            recordDiagnostic("identity 跳过：没有可用的设备令牌（地址 \(address)）")
+            DiagFileLog.log("identity 跳过：没有可用的设备令牌（地址 \(address)）")
             return
         }
 
@@ -40,17 +40,17 @@ extension ConnectionModel {
 
         // 网络失败视为「未知」：不阻断连接，只记诊断（宁可少一次保护，不能误伤）。
         guard let (data, response) = try? await URLSession.shared.data(for: request) else {
-            recordDiagnostic("identity 核对跳过（网络不可用）")
+            DiagFileLog.log("identity 核对跳过（网络不可用）")
             return
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard status == 200,
               let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let value = payload["value"] as? [String: Any] else {
-            recordDiagnostic("identity 核对跳过（HTTP \(status)）")
+            DiagFileLog.log("identity 核对跳过（HTTP \(status)）")
             return
         }
-        recordDiagnostic("identity 返回 lan=\(value["lan"] != nil)")
+        DiagFileLog.log("identity 返回 lan=\(value["lan"] != nil)")
 
         let actualId = InstanceIdentity.normalize(header: value["instanceId"] as? String)
         let actualPort = value["port"] as? Int
@@ -58,7 +58,7 @@ extension ConnectionModel {
             ?? hosts.first { $0.endpoints.contains { $0.address == DSHURL.baseAddress(base) } }?.instanceId
 
         if let expectedId, let actualId, expectedId != actualId {
-            recordDiagnostic("实例不匹配：期望 \(expectedId.prefix(8))，实际 \(actualId.prefix(8))")
+            DiagFileLog.log("实例不匹配：期望 \(expectedId.prefix(8))，实际 \(actualId.prefix(8))")
             connection.isConnected = false
             connection.errorMessage = L10n.t("连到了另一个 DSH 实例（可能端口被占用）。已断开，请重新选择主机。")
             return
@@ -84,7 +84,7 @@ extension ConnectionModel {
                         machine: endpoint.machine,
                         instanceId: endpoint.instanceId
                     )
-                    recordDiagnostic("局域网地址已更新：\(old) → \(newAddress)")
+                    DiagFileLog.log("局域网地址已更新：\(old) → \(newAddress)")
                 }
             }
         }

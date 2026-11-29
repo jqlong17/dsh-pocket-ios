@@ -1880,6 +1880,9 @@ export function apply(ctx) {
           || rawPath === `${CHANNEL}/refresh`
           // dir.list 用设备令牌（与 refresh 同一套），不依赖浏览器 cookie。
           || rawPath === `${CHANNEL}/dir.list`
+          // identity 也自带设备令牌校验。漏了它 → DSH 层直接 401，
+          // App 的实例核对永远失败，局域网地址也就永远不更新（2026-11-30 实测）。
+          || rawPath === `${CHANNEL}/identity`
           // easytier.conf 免认证：代理客户端下载它时没有 DSH cookie。
           // 内容只有局域网 IP + SOCKS5 端口 + 网段，不含任何凭证。
           || rawPath === `${CHANNEL}/easytier.conf`
