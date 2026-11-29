@@ -20,15 +20,9 @@ struct MessageRow: View {
     @Bindable var model: ConnectionModel
     /// 精简模式：只渲染纯文本摘要，不跑 Markdown。
     ///
-    /// 用户明确说「只关心最近 3 条，更早的不关注」（2026-11-21）。
-    /// Markdown 富文本是滚动掉帧的主要成本（实测滚动时 20ms/帧 = 50fps），
-    /// 把更早的消息降级成纯文本能把「同时参与绘制的富文本行数」压到常数级。
     var isCompact: Bool = false
     /// 气泡宽度上限：由列表容器量出来的行宽减去 44（气泡左侧的最小留白）。
     ///
-    /// 为什么必须显式传进来：消息行是 `HStack { Spacer(minLength: 44); 气泡 }`，
-    /// 气泡拿不到"自己可以用多宽"。以前缩略图是固定 88pt 的 `HStack`，5 张合计 464pt，
-    /// 直接把整页撑开、发送按钮被推出屏幕（2026-11-24 真机反馈）。
     var maxBubbleWidth: CGFloat = 340
     @State private var previewItem: PreviewImageItem?
     @State private var copied = false
@@ -111,9 +105,6 @@ struct MessageRow: View {
 
     /// 精简模式的内容块。
     ///
-    /// 为什么按块而不是一整段纯文本：表格压成纯文本后变成满屏 `|` 和 `---`，
-    /// 完全读不了（2026-11-22 截图反馈）。所以保留「表格」这个结构，
-    /// 但用一个**极简渲染器**（VStack + HStack + Text），不走 `Textual`。
     enum CompactBlock: Equatable {
         case text(String)
         case table(header: [String], rows: [[String]])
@@ -160,7 +151,6 @@ struct MessageRow: View {
 
     /// 解析成块：连续的表格行合成一个表格块，其余按段落合并成文本块。
     ///
-    /// 只做「行级」判断，不解析语法树——这是精简模式省成本的关键。
     static func compactBlocks(_ raw: String) -> [CompactBlock] {
         var blocks: [CompactBlock] = []
         var textLines: [String] = []
@@ -227,7 +217,6 @@ struct MessageRow: View {
             if trimmed.isEmpty {
                 // 空行 = 段落分隔。
                 // 之前这里直接 continue，把所有行用空格拼成一整段，
-                // 合并后的回复（多段拼接）读起来就是一大坨（2026-11-22 反馈「换行都没了」）。
                 flushText()
                 continue
             }
@@ -251,8 +240,6 @@ struct MessageRow: View {
 
     /// 整行只有一张图片时返回 (destination, alt)，否则 nil。
     ///
-    /// 只认「独占一行」的图片：行内混排的图如果也抽出来，会把所在的句子切断，
-    /// 而精简模式本来就不排版，句子被切开只会更难读。
     static func imageLine(_ line: String) -> (destination: String, alt: String)? {
         guard line.hasPrefix("!["), line.hasSuffix(")") else { return nil }
         guard let close = line.range(of: "](") else { return nil }
@@ -274,8 +261,6 @@ struct MessageRow: View {
 
     /// 把 Markdown 压成适合「一行行读」的纯文本。
     ///
-    /// 只处理**最常见**的记号（粗体、行内代码、标题、引用、列表）。
-    /// 不走完整 Markdown 解析：那是我们要省掉的开销，精简模式的意义就在这里。
     static func plainPreview(_ raw: String) -> String {
         var inCode = false
         var kept: [String] = []
@@ -313,7 +298,6 @@ struct MessageRow: View {
                         .textSelection(.enabled)
                         // 绿色气泡里选区高亮默认取全局绿色 tint → 选中几乎看不出来。
                         // 保持同一绿色色系，用更浅的薄荷绿做选区高亮，和深绿气泡形成明暗对比；
-                        // 助手气泡保持默认主题色。
                         .tint(message.isUser ? Color(red: 0.66, green: 0.95, blue: 0.84) : nil)
                 case .image(let url, let caption):
                     RemoteMarkdownImage(url: url, caption: caption,
@@ -337,8 +321,6 @@ struct MessageRow: View {
 
     /// 用户消息的图片缩略图（气泡内左下角，小尺寸）。
     ///
-    /// 按可用宽度换行：5 张 88pt 的图在 iPhone 上排成 3 + 2 两行，
-    /// 而不是排成一条 464pt 的长行把整页撑爆（见 `ThumbnailWrapLayout` 的注释）。
     @ViewBuilder
     private func userImageThumbnails(large: Bool) -> some View {
         // 单图大图：上限 240pt（720 宽内既能看清又不占满屏）；多图仍走网格。
@@ -426,7 +408,6 @@ struct MessageRow: View {
                             .animation(PocketMotion.animation(.spring(response: 0.22, dampingFraction: 0.6)), value: copied)
                             // 图标本身 14pt，补到 44pt 的可点区域，手抖也能点中。
                             // 44 → 32：可点区仍然够（HIG 建议 44，但这里图标很小、
-                            // 相邻按钮之间还有间距），视觉高度能明显收紧。
                             .frame(minWidth: 32, minHeight: 32)
                             .contentShape(Rectangle())
                     }
@@ -474,7 +455,6 @@ struct MessageRow: View {
                     if message.isUser, hasUserImages {
                         // 纯图片消息（无文字）：大图、右对齐、不套气泡底 ——
                         // 小缩略图塞在气泡里会像一张卡片贴在会话中段（2026-11-29 用户反馈）。
-                        // 带文字的消息仍用小缩略图，保持气泡形态紧凑。
                         VStack(alignment: message.text.isEmpty ? .trailing : .leading, spacing: 8) {
                             if !message.text.isEmpty { markdownContent }
                             userImageThumbnails(large: message.text.isEmpty)
@@ -517,7 +497,6 @@ struct MessageRow: View {
                 }
                 // 兜底：气泡内容再宽也不能超过「行宽 - 44」，否则会把整页撑宽、
                 // 把底部输入栏的发送按钮推出屏幕（2026-11-24）。这里只封顶、不强制撑满，
-                // 所以短消息的气泡仍然贴着内容收紧。
                 .frame(maxWidth: maxBubbleWidth, alignment: .leading)
                 if !message.isUser { Spacer(minLength: 44) }
             }
@@ -534,8 +513,6 @@ struct MessageRow: View {
 
 /// 精简模式下的极简表格：等宽字体 + 细边框，纯 Text 拼装。
 ///
-/// 刻意不依赖 `Textual`：历史消息只需要「看清表格内容」，
-/// 不需要富文本排版、也不需要它的解析开销（这是精简模式存在的理由）。
 private struct CompactTable: View {
     let header: [String]
     let rows: [[String]]
@@ -584,8 +561,6 @@ private struct CompactTable: View {
 
 /// 精简模式下的代码块：等宽 + 淡背景 + 可横向滚动，不做语法高亮。
 ///
-/// 以前精简模式把代码块整段丢弃，用户往上翻历史时「代码直接没了」——
-/// 那是信息丢失，不是排版简化。这里用纯 Text 渲染，成本仍远低于 Textual。
 private struct CompactCode: View {
     let code: String
     var tint: Color
