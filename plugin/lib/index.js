@@ -2288,8 +2288,21 @@ function guessProto(req, host) {
               send(res, 401, { ok: false })
               return
             }
-            const body = await readBody(req)
-            const requestedPath = body?.path ?? body?.args?.path ?? ''
+            // 路径优先走 query：宿主（DSH web）可能已经读过请求体，
+            // 这里再 readBody 会拿到空串 → JSON.parse 抛 "Unexpected end of JSON input"
+            // （2026-11-30 实测：App 与 curl 都失败，选目录页永远「读取目录失败」）。
+            let requestedPath = urlObject.searchParams.get('path') ?? ''
+            if (!requestedPath) {
+              try {
+                const body = await readBody(req)
+                requestedPath = body?.path ?? body?.args?.path ?? ''
+              } catch { /* 上游已消费 body：忽略，下面按缺参处理 */ }
+            }
+            if (!requestedPath) {
+              await logLine('dir.list 缺少 path（body 可能已被上游读取）')
+              send(res, 200, { ok: false, error: { code: 'bad-request', message: '缺少 path 参数' } })
+              return
+            }
             try {
               const value = await listSubdirectories(requestedPath)
               send(res, 200, { ok: true, value })
