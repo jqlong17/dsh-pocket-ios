@@ -15,8 +15,17 @@ extension ConnectionModel {
     func verifyInstanceIdentity() async {
         guard !isDemoMode, connection.isConnected else { return }
         let address = connection.serverAddress
-        guard let base = try? Self.serverURL(from: address),
-              let token = ConnectionVault.loadDeviceToken(for: address) else { return }
+        guard let base = try? Self.serverURL(from: address) else { return }
+        // 设备令牌可能只存在别的地址上（例如恢复连接时用的是 Tailscale 地址，
+        // 而令牌是在扫码时按 LAN 地址存的）——以前这里直接 return，导致核对从未发生，
+        // 局域网地址也就永远不会被纠正（2026-11-30 实测：diag 里连一行 identity 都没有）。
+        let token = ConnectionVault.loadDeviceToken(for: address)
+            ?? hosts.first(where: { $0.id == currentHostId })?.endpoints
+                .compactMap { ConnectionVault.loadDeviceToken(for: $0.address) }.first
+        guard let token else {
+            recordDiagnostic("identity 跳过：没有可用的设备令牌（地址 \(address)）")
+            return
+        }
 
         var request = URLRequest(url: base.appending(path: "dsh-pocket-ios/identity"))
         request.httpMethod = "POST"
