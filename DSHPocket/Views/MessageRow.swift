@@ -457,9 +457,12 @@ struct MessageRow: View {
                         // 小缩略图塞在气泡里会像一张卡片贴在会话中段（2026-11-29 用户反馈）。
                         VStack(alignment: message.text.isEmpty ? .trailing : .leading, spacing: 8) {
                             if !message.text.isEmpty { markdownContent }
-                            userImageThumbnails(large: message.text.isEmpty)
+                            userImageThumbnails(large: false)
                                 .layoutDebug("C5")
                         }
+                        // 尺寸沿用 88pt 缩略图（用户确认没问题）；这里只解决「位置」：
+                        // 显式撑满并靠右，避免只靠外层 Spacer 时被布局挤到左侧。
+                        .frame(maxWidth: .infinity, alignment: message.text.isEmpty ? .trailing : .leading)
                         .padding(.horizontal, message.text.isEmpty ? 0 : 13)
                         .padding(.vertical, message.text.isEmpty ? 0 : 10)
                         .background(message.text.isEmpty ? Color.clear : Color(red: 0.08, green: 0.48, blue: 0.37),
