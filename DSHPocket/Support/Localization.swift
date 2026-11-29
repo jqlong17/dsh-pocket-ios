@@ -74,6 +74,10 @@ enum L10n {
         String(format: t(format), arguments: args)
     }
     static let en: [String: String] = [
+        "展开地址": "Show addresses",
+        "收起地址": "Hide addresses",
+        "点一行即切换；点右侧箭头可展开这台机器的地址，直接选一条连。左滑可重命名或删除整台。": "Tap a row to switch; tap the arrow to reveal this machine's addresses and pick one directly. Swipe to rename or delete the whole machine.",
+        "点箭头可展开这台机器的所有地址，直接选一条连；不选时自动挑最优（局域网优先）。": "Tap the arrow to reveal all addresses for this machine and pick one; otherwise the best path is chosen automatically (LAN first).",
         "找不到这台电脑（地址解析失败）。多半是这台电脑的地址变了（重装、换网络或换了隧道），回电脑重新生成二维码再扫一次。": "Cannot find this computer (DNS lookup failed). Its address probably changed (reinstall, network, or tunnel) — regenerate the QR code on the computer and scan again.",
         "上一步": "Back",
         "任务不中断": "Nothing stops",
