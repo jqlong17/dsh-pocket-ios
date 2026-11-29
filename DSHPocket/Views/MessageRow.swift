@@ -340,19 +340,32 @@ struct MessageRow: View {
     /// 按可用宽度换行：5 张 88pt 的图在 iPhone 上排成 3 + 2 两行，
     /// 而不是排成一条 464pt 的长行把整页撑爆（见 `ThumbnailWrapLayout` 的注释）。
     @ViewBuilder
-    private var userImageThumbnails: some View {
-        if !message.localImages.isEmpty {
-            wrappedThumbnailRows(count: message.localImages.count) { index in
-                let image = message.localImages[index]
-                Image(uiImage: image).resizable().scaledToFill()
-                    .frame(width: Self.thumbnailSize, height: Self.thumbnailSize)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .contentShape(Rectangle())
-                    .onTapGesture { previewItem = PreviewImageItem(image: image) }
-            }
-        } else if !message.images.isEmpty {
-            wrappedThumbnailRows(count: message.images.count) { index in
-                AttachmentThumbnail(ref: message.images[index], model: model, size: Self.thumbnailSize)
+    private func userImageThumbnails(large: Bool) -> some View {
+        // 单图大图：上限 240pt（720 宽内既能看清又不占满屏）；多图仍走网格。
+        let side: CGFloat = large ? min(240, thumbnailAvailableWidth) : Self.thumbnailSize
+        let single = message.localImages.count + message.images.count == 1
+        return Group {
+            if !message.localImages.isEmpty {
+                if large && single, let image = message.localImages.first {
+                    Image(uiImage: image).resizable().scaledToFit()
+                        .frame(maxWidth: side, maxHeight: side)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .contentShape(Rectangle())
+                        .onTapGesture { previewItem = PreviewImageItem(image: image) }
+                } else {
+                    wrappedThumbnailRows(count: message.localImages.count, itemSize: side) { index in
+                        let image = message.localImages[index]
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .frame(width: side, height: side)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .contentShape(Rectangle())
+                            .onTapGesture { previewItem = PreviewImageItem(image: image) }
+                    }
+                }
+            } else if !message.images.isEmpty {
+                wrappedThumbnailRows(count: message.images.count, itemSize: side) { index in
+                    AttachmentThumbnail(ref: message.images[index], model: model, size: side)
+                }
             }
         }
     }
@@ -361,6 +374,7 @@ struct MessageRow: View {
     @ViewBuilder
     private func wrappedThumbnailRows<Content: View>(
         count: Int,
+        itemSize: CGFloat = MessageRow.thumbnailSize,
         @ViewBuilder content: @escaping (Int) -> Content
     ) -> some View {
         // 行数在渲染前一次算清；用 `Array(0..<count)` 而不是下标切片，
@@ -458,14 +472,17 @@ struct MessageRow: View {
                 if message.isUser { Spacer(minLength: 44) }
                 VStack(alignment: .leading, spacing: 8) {
                     if message.isUser, hasUserImages {
-                        // 用户发送的图片：作为小缩略图放在气泡内的左下角。
-                        VStack(alignment: .leading, spacing: 8) {
+                        // 纯图片消息（无文字）：大图、右对齐、不套气泡底 ——
+                        // 小缩略图塞在气泡里会像一张卡片贴在会话中段（2026-11-29 用户反馈）。
+                        // 带文字的消息仍用小缩略图，保持气泡形态紧凑。
+                        VStack(alignment: message.text.isEmpty ? .trailing : .leading, spacing: 8) {
                             if !message.text.isEmpty { markdownContent }
-                            userImageThumbnails
+                            userImageThumbnails(large: message.text.isEmpty)
                                 .layoutDebug("C5")
                         }
-                        .padding(.horizontal, 13).padding(.vertical, 10)
-                        .background(Color(red: 0.08, green: 0.48, blue: 0.37),
+                        .padding(.horizontal, message.text.isEmpty ? 0 : 13)
+                        .padding(.vertical, message.text.isEmpty ? 0 : 10)
+                        .background(message.text.isEmpty ? Color.clear : Color(red: 0.08, green: 0.48, blue: 0.37),
                                     in: RoundedRectangle(cornerRadius: 17, style: .continuous))
                         .layoutDebug("C3", text: LayoutDebug.font(.body))
                         .foregroundStyle(.white)
