@@ -66,6 +66,47 @@
 - **桌面入口**：`~/Desktop/DSH工具箱/重启DSH.command`（薄包装，调用上面这个）
 - 日志：`~/.dsh/logs/restart-dsh.log`
 
+## 1.45 插件自有端点：三件必查（2026-11-30 一天踩全）
+
+新增/修改 `/dsh-pocket-ios/<endpoint>` 时，**三个坑必须同时确认**，缺一个就是静默失败：
+
+1. **必须加进免 cookie 白名单**（`isLogin` 那串 `|| rawPath === ...`）。
+   漏了它 → 请求在 DSH 层就被 401，插件的设备令牌校验根本没机会执行。
+   实测：`identity` 漏加，App 的实例核对与地址自愈全部失效，**没有任何日志**。
+2. **参数优先走 query**，body 只作兜底。
+   宿主（DSH web）会先消费请求体，插件再 `readBody` 得到空串 →
+   `JSON.parse('')` 抛 `Unexpected end of JSON input`。
+   实测：`dir.list` 因此让「选择文件夹」第一屏永远「读取目录失败」。
+3. **日志要落盘**：`recordDiagnostic` 只进内存缓冲区，排查时等于没有；
+   永久线索一律用 `DiagFileLog.log`。
+
+自测方式（别等真机）：
+```bash
+TOK=$(python3 -c "import json,pathlib;print(next(iter(json.loads((pathlib.Path.home()/'.dsh/dsh-pocket-ios/devices.json').read_text()).keys())))")
+curl -sS -X POST "http://127.0.0.1:<插件端口>/dsh-pocket-ios/<endpoint>?path=~" \
+  -H 'content-type: application/json' -H "x-dsh-pocket-device: $TOK" -d '{}'
+```
+
+## 1.46 发布：Xcode 没登录账号也能发（用 ASC API 建描述文件）
+
+`xcodebuild -exportArchive` 报 `No Accounts / No profiles` 时**不要等账号登录**：
+
+1. 兼容性账号在 ASC 里仍可用，直接用 API：
+   - `GET /v1/bundleIds` 找 bundle（本项目 `WMY7L2T3WD`）
+   - `GET /v1/certificates` 找分发证书，**按 serial 与钥匙串匹配**
+     （`security find-certificate -c "Apple Distribution: …" -p | openssl x509 -noout -serial`）
+   - `POST /v1/profiles`（`profileType: IOS_APP_STORE`）+ 下载 `profileContent`
+   - base64 写入 `~/Library/MobileDevice/Provisioning Profiles/<id>.mobileprovision`
+2. `ExportOptions.plist` 改 `signingStyle=manual` + `provisioningProfiles` 映射，
+   再 `xcodebuild -exportArchive`。
+
+## 1.47 地址类状态：缓存必须与环境核对（P0 教训）
+
+见 `spec/2026-11-28-p0-stale-cache.md`。一句话：
+**地址/端口/域名/凭据，用于网络动作前必须与真实环境对一次**（`tailscale status`、
+`serve status`、`identity`），不一致就改缓存并写 old → new 日志。
+2026-11-28 的 502/「未连接」就是缓存到死造成的。
+
 ## 1.5 提交前必跑的检查
 
 ```bash

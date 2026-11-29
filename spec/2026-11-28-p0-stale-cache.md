@@ -152,3 +152,16 @@ Mac 重装/迁移 Tailscale 后设备名变化：ruskamacbook-pro-1 → ruskamac
 1. reconcile 的触发频率：只在出码/连接时，还是加 60 秒后台核对（Cloudflare 已有）？
 2. 错误分类是否要展示「技术详情」（agent=DNS 失败）给高级用户？
 3. 清单脚本是否进 preflight（先清单后门禁）？
+
+## 追加教训（2026-11-30，同族问题第二批）
+
+| 现象 | 根因 | 修法 | 提交 |
+| --- | --- | --- | --- |
+| App 实例核对永不生效、LAN 地址不更新 | `/identity` 没进免 cookie 白名单，被 DSH 层 401 拦掉 | 加入 `isLogin` 白名单 | `6ade82b` |
+| 选择文件夹第一屏「读取目录失败」 | 宿主先消费请求体，插件 `readBody` 得空串 | `path` 改走 query，body 兜底；缺省 `~` | `69d73fd`、`402b2c2`、`11eb862` |
+| 排查时看不到任何身份核对日志 | `recordDiagnostic` 只进内存 | 永久线索改 `DiagFileLog.log` | `6ade82b` |
+| 恢复连接后 LAN 仍是旧端口 | 核对只挂在扫码/切换路径 | `restoreConnection` 后延迟触发 | `36c030a`、`e99a44f` |
+| 设备令牌取不到就静默 return | 令牌按旧地址存 | 同主机其它地址回退 + 缺令牌写日志 | `e99a44f` |
+| DSH 反复自己重启 | `launchctl submit` 的一次性作业被 launchd 反复拉起 | 脚本结束 `launchctl remove` 自身 | `36c030a` |
+| 重启时弹「Terminal 想控制 App」 | 用 `osascript` 退出 | 改 `SIGTERM` | `767521c` |
+| 导出报 `No Accounts / No profiles` | Xcode 未登录 | ASC API 建 profile + manual 签名 | 见 AGENTS 1.46 |
