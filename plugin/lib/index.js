@@ -2299,9 +2299,9 @@ function guessProto(req, host) {
               } catch { /* 上游已消费 body：忽略，下面按缺参处理 */ }
             }
             if (!requestedPath) {
-              await logLine('dir.list 缺少 path（body 可能已被上游读取）')
-              send(res, 200, { ok: false, error: { code: 'bad-request', message: '缺少 path 参数' } })
-              return
+              // 首次打开选目录页时 App 不带 path —— 默认给用户主目录，
+              // 而不是报错（否则「选择文件夹」第一屏永远是错误页，2026-11-30 实测）。
+              requestedPath = '~'
             }
             try {
               const value = await listSubdirectories(requestedPath)
