@@ -15,7 +15,11 @@ extension ConnectionModel {
     func verifyInstanceIdentity() async {
         guard !isDemoMode, connection.isConnected else { return }
         let address = connection.serverAddress
-        guard let base = try? Self.serverURL(from: address) else { return }
+        DiagFileLog.log("identity start address=\(address) demo=\(isDemoMode)")
+        guard let base = try? Self.serverURL(from: address) else {
+            DiagFileLog.log("identity 跳过：地址无法解析 \(address)")
+            return
+        }
         // 设备令牌可能只存在别的地址上（例如恢复连接时用的是 Tailscale 地址，
         // 而令牌是在扫码时按 LAN 地址存的）——以前这里直接 return，导致核对从未发生，
         // 局域网地址也就永远不会被纠正（2026-11-30 实测：diag 里连一行 identity 都没有）。
@@ -35,13 +39,18 @@ extension ConnectionModel {
         request.timeoutInterval = 8
 
         // 网络失败视为「未知」：不阻断连接，只记诊断（宁可少一次保护，不能误伤）。
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let value = payload["value"] as? [String: Any] else {
-            recordDiagnostic("identity 核对跳过（网络或格式不可用）")
+        guard let (data, response) = try? await URLSession.shared.data(for: request) else {
+            recordDiagnostic("identity 核对跳过（网络不可用）")
             return
         }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        guard status == 200,
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let value = payload["value"] as? [String: Any] else {
+            recordDiagnostic("identity 核对跳过（HTTP \(status)）")
+            return
+        }
+        recordDiagnostic("identity 返回 lan=\(value["lan"] != nil)")
 
         let actualId = InstanceIdentity.normalize(header: value["instanceId"] as? String)
         let actualPort = value["port"] as? Int
