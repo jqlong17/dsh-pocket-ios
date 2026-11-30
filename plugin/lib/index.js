@@ -122,7 +122,17 @@ const BODY_MAX = 64 * 1024
  * （见 lib/proxy-port.js）。以前这个常量被当成唯一事实散落到十几处，
  * 一旦回落就没人知道，用户只看到「二维码不可用」。
  */
-const DEFAULT_PROXY_PORT = 3091
+// 稳定入口端口：**固定，不追着 DSH 的端口跑**。
+//
+// DSH 的 web 端口由宿主自己从 3090-3099 里扫空位，我们控制不了；如果入口端口
+// 也跟着变，tailscale serve 就得跟着改，而 serve 配置存在 tailscaled 里——
+// 于是每层都要「对齐」，漏一层手机就连不上（2026-11-28、11-30 两次实测）。
+//
+// 34900 刻意远离 DSH 的扫描区间，冲突概率极低；万一冲突也**不换端口**，
+// 而是原地重试（见下方 bindOnce），保证 serve 配一次永不改。
+const DEFAULT_PROXY_PORT = 34900
+const PORT_BIND_ATTEMPTS = 3
+const PORT_BIND_RETRY_MS = 1000
 const ENV_PROXY_PORT = Number(process.env.DSH_POCKET_IOS_PROXY_PORT ?? 0) || null
 /** 本次运行实际使用的端口：启动探测后确定，之后所有地址/隧道都用它。 */
 let proxyPort = ENV_PROXY_PORT ?? DEFAULT_PROXY_PORT
@@ -1796,44 +1806,79 @@ function logAccess(req, res) {
   // 端口探测后再监听：默认端口被占用时自动往下找，并把结果落到磁盘，
   // 下次启动优先复用（跨重启稳定，tailscale serve 的持久配置才不会指向空端口）。
   void (async () => {
-    const persisted = await readPersistedPort(PERSISTED_PORT_FILE)
-    const start = preferredPort({ envPort: ENV_PROXY_PORT, persistedPort: persisted, defaultPort: DEFAULT_PROXY_PORT })
-    const probe = (candidate) => new Promise((resolve) => {
-      const tester = createServer()
-      tester.once('error', () => { try { tester.close() } catch { /* 已关闭 */ } resolve(false) })
-      tester.once('listening', () => { try { tester.close() } catch { /* 已关闭 */ } resolve(true) })
-      try { tester.listen(candidate, '0.0.0.0') } catch { resolve(false) }
-    })
-    const picked = await selectProxyPort({ candidates: portCandidates(start, 10), isFree: probe, ephemeral: 0 })
-    proxyPort = picked.port
-    server.listen(proxyPort, '0.0.0.0', () => {
-      const actual = server.address()
-      if (actual && typeof actual === 'object') proxyPort = actual.port
-      if (picked.fallback) {
-        proxyPortFallback = { from: start, to: proxyPort }
-        // 回落是「软件之间的事」，用户不该被问，但日志和面板要能看见。
-        void logLine(`入口端口 ${start} 被占用，已自动改用 ${proxyPort}`)
+    // 稳定入口 = 固定端口 + 上游可变。变化在垫片内部消化，不向 serve/客户端扩散。
+    const desired = ENV_PROXY_PORT ?? DEFAULT_PROXY_PORT
+
+    /** 尝试在 server 上绑定 port。冲突返回 code 而不是抛出，便于原地重试。 */
+    const bindOnce = (port) => new Promise((resolve) => {
+      const onError = (error) => { cleanup(); resolve({ ok: false, code: error?.code ?? 'UNKNOWN' }) }
+      const onListening = () => { cleanup(); resolve({ ok: true }) }
+      const cleanup = () => {
+        server.removeListener('error', onError)
+        server.removeListener('listening', onListening)
       }
-      void writePersistedPort(PERSISTED_PORT_FILE, proxyPort)
-      // 监听成功之后再对齐 serve。
-      // 为什么必须在这里：启动时的「启动对齐」可能跑在端口探测之前，
-      // 于是它拿到的还是旧端口，把 serve 指向一个没人监听的端口
-      // （2026-11-27 07:49 实测：serve 被指到 3091，实际监听 3095，手机直接 502）。
-      // 放在 listen 回调里，proxyPort 已经是内核分配的真实值。
-      void (async () => {
-        try {
-          if ((await readMode()) === 'tailscale') {
-            const serve = await ensureTailscaleServe(proxyPort)
-            await logLine(`监听后就绪对齐 serve: ${serve.ok ? serve.url : serve.error}（端口 ${proxyPort}）`)
-            // 证书未就绪/未登录时不放弃：按退避节奏重试，直到成功或用尽次数。
-            if (!serve.ok) scheduleServeRetry(proxyPort, serve.error)
-          }
-        } catch (error) {
-          await logLine(`监听后对齐 serve 失败: ${error?.message ?? error}`)
-        }
-      })()
-      ctx?.logger?.info?.(`dsh-pocket-ios: 稳定入口 http://0.0.0.0:${proxyPort} → DSH 127.0.0.1:${dshPort}`)
+      server.once('error', onError)
+      server.once('listening', onListening)
+      try {
+        server.listen(port, '0.0.0.0')
+      } catch (error) {
+        cleanup()
+        resolve({ ok: false, code: error?.code ?? 'THROWN' })
+      }
     })
+
+    let bound = false
+    for (let attempt = 1; attempt <= PORT_BIND_ATTEMPTS; attempt += 1) {
+      const result = await bindOnce(desired)
+      if (result.ok) { bound = true; break }
+      if (result.code !== 'EADDRINUSE') {
+        await logLine(`稳定入口 ${desired} 绑定失败（${result.code}），本次不提供入口`)
+        return
+      }
+      // 关键：一冲突就换端口会让 serve 跟着改，回到老问题。等一会儿**重试同一个端口**。
+      await logLine(`稳定入口 ${desired} 被占用（第 ${attempt}/${PORT_BIND_ATTEMPTS} 次），${PORT_BIND_RETRY_MS}ms 后重试同一端口`)
+      await new Promise((resolve) => setTimeout(resolve, PORT_BIND_RETRY_MS))
+    }
+
+    if (!bound) {
+      // 走到这里基本是「第二个 DSH 实例」。它不是异常，但必须说清楚，不能静默。
+      const next = desired + 1
+      const retry = await bindOnce(next)
+      if (!retry.ok) {
+        await logLine(`稳定入口 ${desired} 与 ${next} 都不可用，放弃入口（检查是否有残留进程）`)
+        return
+      }
+      proxyPortFallback = { from: desired, to: next }
+      await logLine(`稳定入口被别的实例占用，本次退让到 ${next}。若手机连不上，先确认是不是有两个 DSH 在跑`)
+    }
+
+    const address = server.address()
+    proxyPort = address && typeof address === 'object' ? address.port : desired
+    await logLine(`稳定入口 0.0.0.0:${proxyPort} → DSH 127.0.0.1:${dshPort}`)
+
+    // 端口固定后，serve 只需**确认一次**（不匹配才改），不再需要周期性追。
+    //
+    // 注意：这里**不再判断 mode**。mode 只决定「二维码给哪个地址」，
+    // 而「手机从外网能不能连上」取决于 serve 是否指向当前端口 —— 两件事无关。
+    // 旧逻辑只在 tailscale 模式下维护 serve，用户出差异地（5G）而恰好是 lan
+    // 模式时，serve 就一直指向死端口，表现为「DSH 明明在跑，手机就是连不上」
+    // （2026-11-30 实测）。
+    try {
+      const serve = await ensureTailscaleServe(proxyPort)
+      if (serve.ok) {
+        await logLine(`入口就绪，serve: ${serve.url}（端口 ${proxyPort}）`)
+      } else if (/未登录|not logged in|logged out|no state/i.test(String(serve.error))) {
+        // 没装/没登录 Tailscale：这是正常状态，不该刷重试日志。
+        await logLine(`跳过 serve 维护：Tailscale 未登录（不影响局域网）`)
+      } else {
+        await logLine(`入口就绪，serve 暂未就绪: ${serve.error}（端口 ${proxyPort}）`)
+        // 证书签发慢于首轮轮询属于正常，值得按退避重试几次。
+        scheduleServeRetry(proxyPort, serve.error)
+      }
+    } catch (error) {
+      await logLine(`入口就绪后对齐 serve 失败: ${error?.message ?? error}`)
+    }
+    ctx?.logger?.info?.(`dsh-pocket-ios: 稳定入口 http://0.0.0.0:${proxyPort} → DSH 127.0.0.1:${dshPort}`)
   })()
   return () => {
     try { server.close() } catch { /* 已关闭 */ }
