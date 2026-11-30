@@ -114,6 +114,7 @@ enum L10n {
         "onto": "onto",
         "投资分析": "Investing",
         "当前": "Current",
+        "更多操作": "More actions",
         "一台手机，连多台电脑": "One phone, many computers",
         "Mac、服务器都能加；局域网、Tailscale、Cloudflare 自动挑最快的一条。": "Add Macs and servers; LAN, Tailscale and Cloudflare — the fastest path wins automatically.",
         "Macbook": "MacBook",
