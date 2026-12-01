@@ -111,5 +111,34 @@ if [ "$LIVE" -eq 1 ]; then
   fi
 fi
 
+# ── 4. 非阻断提示：Swift 架构扫描（swift-arch）────────────────────
+# 用户还没批准把它作为阻断门禁：这里只打印违规/环数，失败也不改退出码。
+step 'Swift 架构：swift-arch（非阻断提示）'
+ARCH_BIN="${SWIFT_ARCH_BIN:-}"
+if [ -z "$ARCH_BIN" ] && command -v swift-arch >/dev/null 2>&1; then
+  ARCH_BIN="$(command -v swift-arch)"
+fi
+if [ -z "$ARCH_BIN" ] && [ -f "$HOME/projects/30-platforms/cli/swift-arch/bin/swift-arch.mjs" ]; then
+  ARCH_BIN="$HOME/projects/30-platforms/cli/swift-arch/bin/swift-arch.mjs"
+fi
+if [ -n "$ARCH_BIN" ]; then
+  ARCH_LOG=/tmp/preflight-swift-arch.log
+  if [ "${ARCH_BIN##*.}" = "mjs" ] || [ "${ARCH_BIN##*.}" = "js" ]; then
+    node "$ARCH_BIN" scan . --out .archify/swift-arch >"$ARCH_LOG" 2>&1
+    ARCH_STATUS=$?
+  else
+    "$ARCH_BIN" scan . --out .archify/swift-arch >"$ARCH_LOG" 2>&1
+    ARCH_STATUS=$?
+  fi
+  if [ "$ARCH_STATUS" -eq 0 ]; then
+    ARCH_COUNTS=$(grep -E '"(violations|cycles)"' "$ARCH_LOG" | tr -d ' ,"' | tr '\n' ' ')
+    printf '  ℹ️  swift-arch 扫描完成（%s），仅提示，不影响退出码\n' "${ARCH_COUNTS}"
+  else
+    printf '  ℹ️  swift-arch 扫描失败（详情 %s），仅提示，不影响退出码\n' "${ARCH_LOG}"
+  fi
+else
+  printf '  ℹ️  未找到 swift-arch（可用 SWIFT_ARCH_BIN 指定），跳过\n'
+fi
+
 printf '\n结果：%d 通过 / %d 失败\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1
