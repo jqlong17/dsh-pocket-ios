@@ -74,6 +74,7 @@ enum L10n {
         String(format: t(format), arguments: args)
     }
     static let en: [String: String] = [
+        "全部": "All",
         "机器": "Hosts",
         "已配对的电脑": "Paired computers",
         "点一下即切换；会话与发送都跟随当前机器。": "Tap to switch. Sessions and sending follow the current computer.",

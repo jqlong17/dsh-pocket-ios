@@ -18,6 +18,8 @@ import UserNotifications
 struct ConnectedView: View {
     @Bindable var model: ConnectionModel
     @AppStorage("dsh-pocket.session-list-mode") private var sessionListModeRaw = SessionListMode.grouped.rawValue
+    /// 1.2.0：多机过滤（默认全部）。hosts 只有一台时不显示胶囊。
+    @State private var sessionFilter: SessionFilter = .all
     @AppStorage("dsh-pocket.collapsed-groups") private var collapsedGroupsRaw = ""
     @State private var renamingSession: PocketSession?
     @State private var didAutoOpen = false
@@ -91,9 +93,56 @@ struct ConnectedView: View {
     private var displayGroups: [ConnectionModel.SessionGroup] {
         if sessionListModeRaw == SessionListMode.timeline.rawValue {
             return [ConnectionModel.SessionGroup(id: "__timeline__", title: "",
-                                                 sessions: model.displaySessions, isPinned: false)]
+                                                 sessions: visibleSessions, isPinned: false)]
         }
-        return model.sessionGroups
+        let groups = model.sessionGroups
+        guard sessionFilter.hostId != nil else { return groups }
+        return groups.compactMap { group in
+            let hits = group.sessions.filter { sessionFilter.matches(hostIdOf: $0.hostId) }
+            return hits.isEmpty ? nil : ConnectionModel.SessionGroup(id: group.id, title: group.title,
+                                                                    sessions: hits, isPinned: group.isPinned)
+        }
+    }
+
+    /// 当前机器的会话（直接读状态对象，按架构规则不在 View 里转发 model 方法）。
+    private var visibleSessions: [PocketSession] {
+        model.sessionStore.sessions.map { session in
+            var copy = session
+            if copy.hostId == nil { copy.hostId = model.currentHostId }
+            return copy
+        }.filter { sessionFilter.matches(hostIdOf: $0.hostId) }
+    }
+
+    /// 顶部的机器胶囊：全部 / 各机器。只在有多台机器时出现。
+    @ViewBuilder
+    private var hostChips: some View {
+        if model.hosts.count > 1 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    chip(title: L10n.t("全部"), isOn: sessionFilter == .all) { sessionFilter = .all }
+                    ForEach(model.hosts) { host in
+                        chip(title: host.name, isOn: sessionFilter == .host(host.id)) {
+                            sessionFilter = .host(host.id)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+            }
+            .scrollClipDisabled()
+        }
+    }
+
+    private func chip(title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.footnote.weight(isOn ? .semibold : .regular))
+                .foregroundStyle(isOn ? Color.white : Color.primary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(isOn ? PocketChrome.brandText : Color.secondary.opacity(0.12), in: Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     /// 搜索词只筛标题，不跳过分组；整组没命中就整组不显示。
@@ -178,6 +227,8 @@ struct ConnectedView: View {
                     .layoutDebug("S10")
                     .listRowSeparator(.hidden)
             }
+            hostChips
+            .listRowSeparator(.hidden)
             ForEach(filteredGroups) { group in
                 if !group.title.isEmpty {
                     // 必须用 Button：onTapGesture 会吃掉 contextMenu 的长按（实测菜单不弹）。

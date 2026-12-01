@@ -24,6 +24,8 @@ struct PocketSession: Identifiable, Hashable {
     let cwd: String?
     let origin: String?
     let parentSessionId: String?
+    /// 会话归属的机器（客户端侧标注，服务端不返回）。1.2.0 多机过滤用。
+    var hostId: String?
     var id: String { sessionId }
 
     init(sessionId: String, updatedAt: TimeInterval, running: Bool, blank: Bool, title: String? = nil, cwd: String? = nil, origin: String? = nil, parentSessionId: String? = nil) {
