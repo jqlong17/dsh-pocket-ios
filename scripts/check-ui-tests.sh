@@ -12,7 +12,25 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
-SIM="${DSH_UI_SIM:-2BD221E6-CFAA-4E90-8BEB-E7392ACCCB19}"
+# 自动挑一台可用的 iPhone 模拟器。
+# 写死 UDID 的话，换机器 / 抹盘重装 / 删掉那个模拟器，整条发版门禁就直接变红
+# （2026-11-30：默认 UDID 在重装后已不存在，门禁报「找不到设备」）。
+SIM="${DSH_UI_SIM:-}"
+if [[ -z "${SIM}" ]]; then
+  SIM=$(xcrun simctl list devices available -j 2>/dev/null | python3 -c '
+import json, sys
+data = json.load(sys.stdin).get("devices", {})
+for runtime in sorted(data, reverse=True):
+    for device in data[runtime]:
+        if device.get("isAvailable") and device.get("name", "").startswith("iPhone"):
+            print(device["udid"])
+            raise SystemExit
+')
+fi
+if [[ -z "${SIM}" ]]; then
+  echo "没有可用的 iPhone 模拟器：先装 iOS runtime 或 xcrun simctl create" >&2
+  exit 1
+fi
 LOG=/tmp/ui-gate.log
 echo "  模拟器: $SIM"
 
