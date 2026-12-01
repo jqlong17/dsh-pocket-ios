@@ -179,7 +179,7 @@ struct ConversationView: View {
                     )
                 }
                 .onPreferenceChange(ConversationHeightKey.self) { _ in
-                    // 布局回路探针：高度变化会写回滚动位置，若又引起高度变化就是回路。
+                    // 回路探针：高度写回会触发滚动，若又改高度即回路
                     LayoutLoopProbe.tick("conversation-height")
                     // 行高异步变化（Markdown 表格/图片晚渲染）会让内容变高；只要仍在跟随最新，
                     // 就补一次贴底，避免"最后一条消息下方留出空白"。
