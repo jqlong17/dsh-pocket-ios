@@ -48,9 +48,20 @@ struct PluginToolbarButton: View {
 
 enum PocketChrome {
     /// 品牌绿：用于填充、徽标等大面积。
-    static let brand = Color(red: 0.08, green: 0.48, blue: 0.37)
-    /// 品牌绿的文字版：压深一档，保证在浅色底上小字也够 4.5:1。
-    static let brandText = Color(red: 0.05, green: 0.36, blue: 0.28)
+    ///
+    /// **深浅色两套值**：固定 RGB 在深色模式下对比度会掉（同一个绿放在黑底上显得发闷）。
+    /// 借鉴 `GlucoseAssistant/Support/Theme.swift` 的做法——按 trait 取值，深色提亮、浅色压深。
+    static let brand = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 0.20, green: 0.62, blue: 0.48, alpha: 1)
+            : UIColor(red: 0.08, green: 0.48, blue: 0.37, alpha: 1)
+    })
+    /// 品牌绿的文字版：浅色底上压深保证小字也够 4.5:1；深色底上反过来要提亮。
+    static let brandText = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 0.42, green: 0.85, blue: 0.68, alpha: 1)
+            : UIColor(red: 0.05, green: 0.36, blue: 0.28, alpha: 1)
+    })
 }
 
 extension View {

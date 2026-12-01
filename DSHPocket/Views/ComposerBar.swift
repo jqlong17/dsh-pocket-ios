@@ -19,7 +19,11 @@ struct ComposerBar: View {
     var focused: FocusState<Bool>.Binding
 
     /// 加号、输入框、发送三者统一高度。
+    /// 圆形按钮的**视觉**直径（保持观感不变）。
     static let controlHeight: CGFloat = 36
+    /// 圆形按钮的**触控**热区。HIG 要求 ≥44pt：视觉还是 36 的圆，
+    /// 但把可点范围补到 44×44，手指略偏也能命中。
+    static let hitTarget: CGFloat = 44
 
     private var canSend: Bool {
         !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.draftImages.isEmpty
@@ -93,7 +97,8 @@ struct ComposerBar: View {
     }
 
     private var inputRow: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        // 间距 4：两个圆形按钮各被热区外扩 4pt，视觉间距仍等于原来的 8。
+        HStack(alignment: .bottom, spacing: 4) {
             Menu {
                 Button { showingPhotoPicker = true } label: {
                     Label(L10n.t("相册"), systemImage: "photo")
@@ -105,6 +110,9 @@ struct ComposerBar: View {
                 Image(systemName: "plus")
                     .font(.body.weight(.semibold))
                     .pocketSystemGlassCircle(size: Self.controlHeight)
+                    // 固定 44 热区且不参与布局计算：输入框长高时按钮尺寸不变、位置不抖。
+                    .frame(width: Self.hitTarget, height: Self.hitTarget)
+                    .contentShape(Circle())
             }
             .accessibilityLabel(L10n.t("添加图片或拍照"))
             TextField(L10n.t("发送消息"), text: $model.draft, axis: .vertical).lineLimit(1...5)
@@ -134,7 +142,12 @@ struct ComposerBar: View {
                 Image(systemName: "arrow.up")
                     .font(.subheadline.weight(.bold))
                     .pocketSystemGlassCircle(size: Self.controlHeight)
+                    .frame(width: Self.hitTarget, height: Self.hitTarget)
+                    .contentShape(Circle())
             }
+            // 固定热区 + 高布局优先级：输入框从 1 行长到 5 行时，
+            // 发送键不会被挤压、也不会参与行高计算（否则会看到按钮上下跳）。
+            .layoutPriority(1)
             .disabled(!canSend)
             .accessibilityLabel(L10n.t("发送消息"))
             .accessibilityIdentifier("send-button")

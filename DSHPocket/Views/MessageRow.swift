@@ -292,13 +292,23 @@ struct MessageRow: View {
             ForEach(Array(model.markdownSegments(message.text).enumerated()), id: \.offset) { _, segment in
                 switch segment {
                 case .text(let markdown):
-                    MarkdownBody(text: markdown, foreground: message.isUser ? .white : .primary)
-                .equatable()
-                .layoutDebug("C4", text: LayoutDebug.font(.body))
-                        .textSelection(.enabled)
-                        // 绿色气泡里选区高亮默认取全局绿色 tint → 选中几乎看不出来。
-                        // 保持同一绿色色系，用更浅的薄荷绿做选区高亮，和深绿气泡形成明暗对比；
-                        .tint(message.isUser ? Color(red: 0.66, green: 0.95, blue: 0.84) : nil)
+                    // 用户自己的话保持**纯文本**：他打出来的 * 或 # 是字面意思，
+                    // 不该被渲染成斜体/标题（借鉴 GlucoseAssistant 的 MessageBubble：
+                    // 只有助手回复走 Markdown）。
+                    if message.isUser {
+                        Text(markdown)
+                            .foregroundStyle(.white)
+                            .layoutDebug("C4", text: LayoutDebug.font(.body))
+                            .textSelection(.enabled)
+                            // 绿色气泡里选区高亮默认取全局绿色 tint → 选中几乎看不出来。
+                            // 保持同一绿色色系，用更浅的薄荷绿做选区高亮，和深绿气泡形成明暗对比。
+                            .tint(Color(red: 0.66, green: 0.95, blue: 0.84))
+                    } else {
+                        MarkdownBody(text: markdown, foreground: .primary)
+                            .equatable()
+                            .layoutDebug("C4", text: LayoutDebug.font(.body))
+                            .textSelection(.enabled)
+                    }
                 case .image(let url, let caption):
                     RemoteMarkdownImage(url: url, caption: caption,
                                         allImageURLs: model.conversationMarkdownImageURLs)
@@ -381,7 +391,7 @@ struct MessageRow: View {
     var body: some View {
         VStack(alignment: message.isUser ? .trailing : .leading, spacing: 8) {
             // 8 → 4：真机反馈消息头里图标之间偏散。
-            HStack(spacing: 4) {
+            HStack(spacing: 2) {
                 if !message.isUser {
                     Image(systemName: "sparkle").foregroundStyle(PocketChrome.brandText)
                         .layoutDebug("C6", gap: "8pt", text: LayoutDebug.font(.caption2))
@@ -408,7 +418,7 @@ struct MessageRow: View {
                             .animation(PocketMotion.animation(.spring(response: 0.22, dampingFraction: 0.6)), value: copied)
                             // 图标本身 14pt，补到 44pt 的可点区域，手抖也能点中。
                             // 44 → 32：可点区仍然够（HIG 建议 44，但这里图标很小、
-                            .frame(minWidth: 32, minHeight: 32)
+                            .frame(width: 26, height: 26)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -422,7 +432,7 @@ struct MessageRow: View {
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(.secondary)
                             .frame(width: 14, height: 14)
-                            .frame(minWidth: 32, minHeight: 32)
+                            .frame(width: 26, height: 26)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -440,13 +450,15 @@ struct MessageRow: View {
                             .foregroundStyle(.secondary)
                             // 44 → 32：可点区仍然够（HIG 建议 44，但这里图标很小、
                             // 相邻按钮之间还有间距），视觉高度能明显收紧。
-                            .frame(minWidth: 32, minHeight: 32)
+                            .frame(width: 26, height: 26)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(L10n.t("引用这条消息"))
                 }
             }
+            // 整行按用户/助手对齐：图标统一 26pt 视觉框 + 2pt 间距，避免“散”
+            .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
             .font(.caption2.weight(.semibold))
             .layoutDebug("C2", gap: "8pt", text: LayoutDebug.font(.caption2))
             HStack {
