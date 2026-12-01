@@ -37,6 +37,52 @@ struct RootView: View {
                 .tag(AppTab.settings)
         }
         .tint(Color(red: 0.08, green: 0.48, blue: 0.37))
+        .tint(Color(red: 0.08, green: 0.48, blue: 0.37))
+        .onReceive(NotificationCenter.default.publisher(for: .appLanguageChanged)) { _ in
+            languageRevision &+= 1
+        }
+
+        .task {
+            await model.restoreConnection()
+            // 恢复连接不走 persistConnectedState（那条路径只覆盖“扫码/切换”），
+            // 于是 identity 核对从未发生、局域网地址永远停在旧端口（2026-11-30 实测）。
+            // 这里补一次：连上之后核对实例、并用插件上报的 lan 更新局域网地址。
+            // 用延迟 + 独立 Task：restore 之后连接状态可能在下一个 runloop 才稳定。
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                DiagFileLog.log("identity 触发（connected=\(model.connection.isConnected)）")
+                await model.verifyInstanceIdentity()
+            }
+            // 恢复完成后再打一次：这是「停在连接页」或「停在会话列表」的稳定态
+            DiagFileLog.log("restore-done footprint=\(Int(Diagnostics.memoryFootprintMB()))MB connected=\(model.connection.isConnected)")
+        }
+        .onChange(of: scenePhase) { _, phase in
+            model.isAppActive = (phase == .active)
+            // 探测随前后台起停：后台跑定时器和网络请求既费电又没意义。
+            if phase == .active {
+                model.probeRunner.start(addresses: model.savedEndpoints.map(\.address))
+                // 回到前台时网络可能已经变了（从公司回到家/离家），重新选一次路。
+                Task { await model.autoRouteIfEnabled() }
+            } else {
+                model.probeRunner.stop()
+            }
+            // 回到前台只静默刷新列表，不自动切换网络，避免打断当前会话。
+            guard phase == .active, model.connection.isConnected else { return }
+            Task { await model.loadSessions(silently: true) }
+        }
+        .task(id: model.connection.isConnected) {
+            // 周期刷新会话列表，识别"其他会话跑完了"（完成提醒的红点/通知）。
+            guard model.connection.isConnected, !model.isDemoMode else { return }
+            // 已连接即启动健康探测。
+            // 不能只靠 onChange(of: scenePhase)：App 冷启动时 phase 本来就是 active，
+            // onChange 不触发，探测会一直 pending（实测踩过）。
+            model.probeRunner.start(addresses: model.savedEndpoints.map(\.address))
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                if Task.isCancelled { break }
+                await model.loadSessions(silently: true)
+            }
+        }
     }
 
     /// 会话 tab：保留原有三态与导航栈（1.2.0 只换外壳，不动内部逻辑）。
