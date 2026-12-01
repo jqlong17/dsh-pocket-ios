@@ -391,7 +391,7 @@ struct MessageRow: View {
     var body: some View {
         VStack(alignment: message.isUser ? .trailing : .leading, spacing: 8) {
             // 8 → 4：真机反馈消息头里图标之间偏散。
-            HStack(spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
                 if !message.isUser {
                     Image(systemName: "sparkle").foregroundStyle(PocketChrome.brandText)
                         .layoutDebug("C6", gap: "8pt", text: LayoutDebug.font(.caption2))
@@ -410,7 +410,8 @@ struct MessageRow: View {
                         }
                     } label: {
                         Image(systemName: copied ? "checkmark.circle.fill" : "doc.on.doc")
-                            .font(.caption2.weight(.medium))
+                            .font(.caption2)
+                                .imageScale(.small)
                             .layoutDebug("C8", text: "14pt 图标")
                             .foregroundStyle(copied ? PocketChrome.brandText : .secondary)
                             .frame(width: 14, height: 14)
@@ -418,7 +419,7 @@ struct MessageRow: View {
                             .animation(PocketMotion.animation(.spring(response: 0.22, dampingFraction: 0.6)), value: copied)
                             // 图标本身 14pt，补到 44pt 的可点区域，手抖也能点中。
                             // 44 → 32：可点区仍然够（HIG 建议 44，但这里图标很小、
-                            .frame(width: 26, height: 26)
+                            .frame(width: 22, height: 22)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -429,10 +430,11 @@ struct MessageRow: View {
                         showingSelectableText = true
                     } label: {
                         Image(systemName: "text.cursor")
-                            .font(.caption2.weight(.medium))
+                            .font(.caption2)
+                                .imageScale(.small)
                             .foregroundStyle(.secondary)
                             .frame(width: 14, height: 14)
-                            .frame(width: 26, height: 26)
+                            .frame(width: 22, height: 22)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -445,12 +447,13 @@ struct MessageRow: View {
                         model.beginQuote(message)
                     } label: {
                         Image(systemName: "quote.bubble")
-                            .font(.caption2.weight(.medium))
+                            .font(.caption2)
+                                .imageScale(.small)
                             .layoutDebug("C9", text: "14pt 图标")
                             .foregroundStyle(.secondary)
                             // 44 → 32：可点区仍然够（HIG 建议 44，但这里图标很小、
                             // 相邻按钮之间还有间距），视觉高度能明显收紧。
-                            .frame(width: 26, height: 26)
+                            .frame(width: 22, height: 22)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
