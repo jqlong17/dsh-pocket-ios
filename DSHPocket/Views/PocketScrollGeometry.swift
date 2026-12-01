@@ -39,6 +39,7 @@ private struct ScrollProbe: UIViewRepresentable {
     func updateUIView(_ uiView: ProbeView, context: Context) {
         context.coordinator.metrics = metrics
         context.coordinator.onChange = onChange
+            LayoutLoopProbe.tick("scroll-metrics")
         // 尺寸变化后可能需要重新绑定（例如列表重建）
         if let scrollView = uiView.enclosingScrollView() {
             context.coordinator.attach(to: scrollView, metrics: metrics, onChange: onChange)
