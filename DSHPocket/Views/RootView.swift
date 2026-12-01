@@ -22,14 +22,28 @@ struct RootView: View {
     @Bindable var sessionStore: SessionStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var languageRevision = 0
+    @State private var selectedTab: AppTab = .sessions
     @State private var showingOnboarding = false
-    @State private var showingAppSettings = false
     var body: some View {
+        TabView(selection: $selectedTab) {
+            sessionsTab
+                .tabItem { Label(AppTab.sessions.title, systemImage: AppTab.sessions.symbol) }
+                .tag(AppTab.sessions)
+            HostsTabView(model: model)
+                .tabItem { Label(AppTab.hosts.title, systemImage: AppTab.hosts.symbol) }
+                .tag(AppTab.hosts)
+            SettingsTabView(model: model)
+                .tabItem { Label(AppTab.settings.title, systemImage: AppTab.settings.symbol) }
+                .tag(AppTab.settings)
+        }
+        .tint(Color(red: 0.08, green: 0.48, blue: 0.37))
+    }
+
+    /// 会话 tab：保留原有三态与导航栈（1.2.0 只换外壳，不动内部逻辑）。
+    @ViewBuilder
+    private var sessionsTab: some View {
         NavigationStack(path: $sessionStore.navigationPath) {
             Group {
-                // 三态：还没确定（占位）→ 已连接（列表）→ 确定未连接（连接页）。
-                // 中间态不可省：直接用 isConnected 会在启动瞬间渲染完整连接页（含扫码引导），
-                // 恢复完成后才切走，用户看到「闪一下连接页」。
                 if !model.connection.hasFinishedRestore {
                     LaunchPlaceholder()
                 } else if model.connection.isConnected {
@@ -40,101 +54,9 @@ struct RootView: View {
             }
             .navigationTitle("DSH Pocket")
             .navigationBarTitleDisplayMode(.inline)
-            // 系统「减少动态效果」写入统一门闸，模型层的 withAnimation 也跟着关。
-            .onAppear {
-                PocketMotion.reduceMotion = reduceMotion
-                // 诊断数据源装配一次（幂等）：诊断不反向依赖模型，只能由入口注入。
-                model.installDiagnosticsProviders()
-                model.installQuestionProviders()
-                model.installSessionAPIProviders()
-                model.installNetworkWatcher()
-                startRestoreWatchdog()
-                // 界面刚出现时的内存（此时还是 LaunchPlaceholder，没有真实页面）
-                DiagFileLog.log("root-appear footprint=\(Int(Diagnostics.memoryFootprintMB()))MB")
-            }
-            .onChange(of: reduceMotion) { _, value in PocketMotion.reduceMotion = value }
-            .toolbar {
-                // 设置从右上角移到左上角；图标用三条横线（用户指定的样式）。
-                // 语义仍是「设置」，所以无障碍标签照旧，不读成「菜单」。
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { showingAppSettings = true } label: {
-                        HamburgerGlyph()
-                    }
-                    .accessibilityLabel(L10n.t("设置"))
-                }
-            }
-            .sheet(isPresented: $showingAppSettings) { AppSettingsSheet(model: model) }
-            // 重看引导：先关设置，再全屏弹引导（否则 cover 会被设置 sheet 带走）
-            .onChange(of: model.replayOnboardingRequested) { _, requested in
-                guard requested else { return }
-                model.replayOnboardingRequested = false
-                showingAppSettings = false
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(350))
-                    showingOnboarding = true
-                }
-            }
-            .fullScreenCover(isPresented: $showingOnboarding) {
-                OnboardingView { demo in
-                    OnboardingStore.hasSeen = true
-                    showingOnboarding = false
-                    if demo { model.startDemoMode() }
-                }
-            }
-            .id(languageRevision)
-        }
-        .tint(Color(red: 0.08, green: 0.48, blue: 0.37))
-        .onReceive(NotificationCenter.default.publisher(for: .appLanguageChanged)) { _ in
-            languageRevision &+= 1
-        }
-
-        .task {
-            await model.restoreConnection()
-            // 恢复连接不走 persistConnectedState（那条路径只覆盖“扫码/切换”），
-            // 于是 identity 核对从未发生、局域网地址永远停在旧端口（2026-11-30 实测）。
-            // 这里补一次：连上之后核对实例、并用插件上报的 lan 更新局域网地址。
-            // 用延迟 + 独立 Task：restore 之后连接状态可能在下一个 runloop 才稳定。
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(1.5))
-                DiagFileLog.log("identity 触发（connected=\(model.connection.isConnected)）")
-                await model.verifyInstanceIdentity()
-            }
-            // 恢复完成后再打一次：这是「停在连接页」或「停在会话列表」的稳定态
-            DiagFileLog.log("restore-done footprint=\(Int(Diagnostics.memoryFootprintMB()))MB connected=\(model.connection.isConnected)")
-        }
-        .onAppear {
-#if DEBUG
-            if DebugLaunch.showSettings { showingAppSettings = true }
-#endif
-        }
-        .onChange(of: scenePhase) { _, phase in
-            model.isAppActive = (phase == .active)
-            // 探测随前后台起停：后台跑定时器和网络请求既费电又没意义。
-            if phase == .active {
-                model.probeRunner.start(addresses: model.savedEndpoints.map(\.address))
-                // 回到前台时网络可能已经变了（从公司回到家/离家），重新选一次路。
-                Task { await model.autoRouteIfEnabled() }
-            } else {
-                model.probeRunner.stop()
-            }
-            // 回到前台只静默刷新列表，不自动切换网络，避免打断当前会话。
-            guard phase == .active, model.connection.isConnected else { return }
-            Task { await model.loadSessions(silently: true) }
-        }
-        .task(id: model.connection.isConnected) {
-            // 周期刷新会话列表，识别"其他会话跑完了"（完成提醒的红点/通知）。
-            guard model.connection.isConnected, !model.isDemoMode else { return }
-            // 已连接即启动健康探测。
-            // 不能只靠 onChange(of: scenePhase)：App 冷启动时 phase 本来就是 active，
-            // onChange 不触发，探测会一直 pending（实测踩过）。
-            model.probeRunner.start(addresses: model.savedEndpoints.map(\.address))
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(10))
-                if Task.isCancelled { break }
-                await model.loadSessions(silently: true)
-            }
         }
     }
+
 
     /// 恢复超时兜底：`fetchSessions` 可能因网络问题长时间挂起，
     /// 没有兜底就会停在没有任何文字与转圈的占位页——用户只会觉得 App 死了。

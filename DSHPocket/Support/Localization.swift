@@ -74,6 +74,11 @@ enum L10n {
         String(format: t(format), arguments: args)
     }
     static let en: [String: String] = [
+        "机器": "Hosts",
+        "已配对的电脑": "Paired computers",
+        "点一下即切换；会话与发送都跟随当前机器。": "Tap to switch. Sessions and sending follow the current computer.",
+        "添加机器": "Add computer",
+        "当前使用": "In use",
         "展开地址": "Show addresses",
         "收起地址": "Hide addresses",
         "点一行即切换；点右侧箭头可展开这台机器的地址，直接选一条连。左滑可重命名或删除整台。": "Tap a row to switch; tap the arrow to reveal this machine's addresses and pick one directly. Swipe to rename or delete the whole machine.",

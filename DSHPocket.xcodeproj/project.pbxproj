@@ -71,6 +71,10 @@
 		D1CFA11E0000000000000048 /* WorkspaceDragModifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E0000000000000047 /* WorkspaceDragModifier.swift */; };
 		D1CFA11E000000000000004A /* WorkspaceReorderSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E0000000000000049 /* WorkspaceReorderSheet.swift */; };
 		D1CFA11E000000000000004C /* DiagFileLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E000000000000004B /* DiagFileLog.swift */; };
+		2F8F7168B6D3436BAEB89407 /* SettingsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF971044C4F749718C42CFD3 /* SettingsTabView.swift */; };
+		3896A09C3A6A41F4A3FD7EE1 /* HostsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7425D2C1BE74141AC88F3B2 /* HostsTabView.swift */; };
+		E1D4527F65B04742BC42D848 /* SessionFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 823C43BEA5FC4DDC9B3EF180 /* SessionFilter.swift */; };
+		D667DDD6B973453893A37CDD /* AppTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72F8D51140644E8A98E73A3B /* AppTab.swift */; };
 		16F96B0559B4428CB01CEE62 /* LayoutLoopProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7D952AAC6C241EE8C675A36 /* LayoutLoopProbe.swift */; };
 		D1CFA11E000000000000004E /* RenameSessionSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E000000000000004D /* RenameSessionSheet.swift */; };
 		22CEEF6086235C79AF9AFB38 /* ConnectionModel+Demo.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC99A85848E67A75443E856D /* ConnectionModel+Demo.swift */; };
@@ -202,6 +206,10 @@
 		D1CFA11E0000000000000047 /* WorkspaceDragModifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceDragModifier.swift; sourceTree = "<group>"; };
 		D1CFA11E0000000000000049 /* WorkspaceReorderSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceReorderSheet.swift; sourceTree = "<group>"; };
 		D1CFA11E000000000000004B /* DiagFileLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagFileLog.swift; sourceTree = "<group>"; };
+		AF971044C4F749718C42CFD3 /* SettingsTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Tabs/SettingsTabView.swift"; sourceTree = "<group>"; };
+		C7425D2C1BE74141AC88F3B2 /* HostsTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Tabs/HostsTabView.swift"; sourceTree = "<group>"; };
+		823C43BEA5FC4DDC9B3EF180 /* SessionFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Model/SessionFilter.swift"; sourceTree = "<group>"; };
+		72F8D51140644E8A98E73A3B /* AppTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Model/AppTab.swift"; sourceTree = "<group>"; };
 		D7D952AAC6C241EE8C675A36 /* LayoutLoopProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutLoopProbe.swift; sourceTree = "<group>"; };
 		D1CFA11E000000000000004D /* RenameSessionSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenameSessionSheet.swift; sourceTree = "<group>"; };
 		DC99A85848E67A75443E856D /* ConnectionModel+Demo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ConnectionModel+Demo.swift"; sourceTree = "<group>"; };
@@ -340,6 +348,8 @@
 				D1CFA11E0000000000000003 /* PocketMotion.swift */,
 				D1CFA11E000000000000003B /* AppInfo.swift */,
 				D1CFA11E000000000000004B /* DiagFileLog.swift */,
+				823C43BEA5FC4DDC9B3EF180 /* SessionFilter.swift */,
+				72F8D51140644E8A98E73A3B /* AppTab.swift */,
 				D7D952AAC6C241EE8C675A36 /* LayoutLoopProbe.swift */,
 			);
 			path = Support;
@@ -440,6 +450,8 @@
 				D1CFA11EB49B7B536A0EE5C9 /* PluginPanelSheet.swift */,
 				6B5ACA9EC358DB8FEBD95C72 /* AppSettingsSheet.swift */,
 				A1B2C3D4E5F60718293A4B90 /* AppSettingsSheet+Connection.swift */,
+				AF971044C4F749718C42CFD3 /* SettingsTabView.swift */,
+				C7425D2C1BE74141AC88F3B2 /* HostsTabView.swift */,
 				91B78B4F581F4025F6DCD0CE /* AttachmentThumbnail.swift */,
 				663AD79AC0134C7169F385DB /* CameraPicker.swift */,
 				1C85905E6E369E84E7C80FB1 /* ConnectView.swift */,
@@ -702,6 +714,10 @@
 				D1CFA11E0000000000000048 /* WorkspaceDragModifier.swift in Sources */,
 				D1CFA11E000000000000004A /* WorkspaceReorderSheet.swift in Sources */,
 				D1CFA11E000000000000004C /* DiagFileLog.swift in Sources */,
+				2F8F7168B6D3436BAEB89407 /* SettingsTabView.swift in Sources */,
+				3896A09C3A6A41F4A3FD7EE1 /* HostsTabView.swift in Sources */,
+				E1D4527F65B04742BC42D848 /* SessionFilter.swift in Sources */,
+				D667DDD6B973453893A37CDD /* AppTab.swift in Sources */,
 				16F96B0559B4428CB01CEE62 /* LayoutLoopProbe.swift in Sources */,
 				D1CFA11E000000000000004E /* RenameSessionSheet.swift in Sources */,
 				D1CFA11E000000000000000A /* DraftImageStore.swift in Sources */,
