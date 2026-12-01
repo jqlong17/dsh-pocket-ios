@@ -513,7 +513,9 @@ struct MessageRow: View {
                 }
                 // 兜底：气泡内容再宽也不能超过「行宽 - 44」，否则会把整页撑宽、
                 // 把底部输入栏的发送按钮推出屏幕（2026-11-24）。这里只封顶、不强制撑满，
-                .frame(maxWidth: maxBubbleWidth, alignment: .leading)
+                // 用户消息靠右、助手靠左：只封顶宽度还不够，**对齐方式也要跟着主人走**。
+                // 之前固定 .leading，导致用户气泡被撑满行宽后贴在左边（2026-12-02 实测）。
+                .frame(maxWidth: maxBubbleWidth, alignment: message.isUser ? .trailing : .leading)
                 if !message.isUser { Spacer(minLength: 44) }
             }
             if message.isPending, let state = model.pendingSendState(for: message) {
