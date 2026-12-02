@@ -65,6 +65,7 @@ struct SelectableMessageText: UIViewRepresentable {
         let codeBackground: UIColor
         let border: UIColor
         let tableHeaderBackground: UIColor
+        let link: UIColor
     }
 
     private static func palette(isUser: Bool) -> Palette {
@@ -73,12 +74,14 @@ struct SelectableMessageText: UIViewRepresentable {
                       secondary: UIColor.white.withAlphaComponent(0.82),
                       codeBackground: UIColor.white.withAlphaComponent(0.16),
                       border: UIColor.white.withAlphaComponent(0.28),
-                      tableHeaderBackground: UIColor.white.withAlphaComponent(0.12))
+                      tableHeaderBackground: UIColor.white.withAlphaComponent(0.12),
+                      link: UIColor.white)
             : Palette(text: .label,
                       secondary: .secondaryLabel,
                       codeBackground: UIColor.secondarySystemFill.withAlphaComponent(0.55),
                       border: UIColor.separator,
-                      tableHeaderBackground: UIColor.secondarySystemFill.withAlphaComponent(0.45))
+                      tableHeaderBackground: UIColor.secondarySystemFill.withAlphaComponent(0.45),
+                      link: UIColor(red: 0.05, green: 0.36, blue: 0.28, alpha: 1))
     }
 
     private static func attributed(_ markdown: String, isUser: Bool) -> NSAttributedString {
@@ -101,11 +104,54 @@ struct SelectableMessageText: UIViewRepresentable {
                 // 非表格块沿用 DSHKit 的拍平规则（标题/列表/引用/代码/图片占位），
                 // 保证「正文面板」和「就地选择」看到的内容一致。
                 for line in SelectableTextPlanner.lines(from: [block]) {
-                    append(line.text + "\n", attributes(for: line.style, palette: palette))
+                    let base = attributes(for: line.style, palette: palette)
+                    if line.style == .code {
+                        // 代码块不解析行内语法（`**` 在代码里是字面量）
+                        append(line.text + "\n", base)
+                    } else {
+                        result.append(inlineAttributed(line.text, base: base, palette: palette))
+                        result.append(NSAttributedString(string: "\n", attributes: base))
+                    }
                 }
             }
         }
         return result
+    }
+
+    /// 行内 Markdown：粗体/斜体/行内代码/链接。
+    ///
+    /// 解析在 DSHKit `InlineMarkdownParser`（确定性、可单测）——Foundation 的
+    /// `AttributedString(markdown:)` 在中文夹 `**` 时会整段失效，不能用于正文。
+    private static func inlineAttributed(_ text: String,
+                                         base: [NSAttributedString.Key: Any],
+                                         palette: Palette) -> NSAttributedString {
+        let runs = InlineMarkdownParser.runs(from: text)
+        guard !runs.isEmpty else { return NSAttributedString(string: text, attributes: base) }
+        let baseFont = (base[.font] as? UIFont) ?? UIFont.preferredFont(forTextStyle: .body)
+        let output = NSMutableAttributedString()
+        for run in runs {
+            var attrs = base
+            var font = baseFont
+            if run.style.contains(.code) {
+                font = UIFont.monospacedSystemFont(ofSize: baseFont.pointSize * 0.94, weight: .regular)
+                attrs[.backgroundColor] = palette.codeBackground
+            } else {
+                var traits: UIFontDescriptor.SymbolicTraits = []
+                if run.style.contains(.bold) { traits.insert(.traitBold) }
+                if run.style.contains(.italic) { traits.insert(.traitItalic) }
+                if !traits.isEmpty,
+                   let descriptor = baseFont.fontDescriptor.withSymbolicTraits(traits) {
+                    font = UIFont(descriptor: descriptor, size: baseFont.pointSize)
+                }
+            }
+            attrs[.font] = font
+            if let link = run.link, let url = URL(string: link) {
+                attrs[.link] = url
+                attrs[.foregroundColor] = palette.link
+            }
+            output.append(NSAttributedString(string: run.text, attributes: attrs))
+        }
+        return output
     }
 
     private static func appendTable(header: [String],
@@ -191,8 +237,17 @@ struct SelectableMessageText: UIViewRepresentable {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 3
         switch style {
-        case .title:
-            return [.font: UIFont.preferredFont(forTextStyle: .headline),
+        case .heading(let level):
+            // 与 SwiftUI 版对齐：H1/H2 用 title3 级别，H3 以下 headline。
+            let textStyle: UIFont.TextStyle
+            switch level {
+            case 1: textStyle = .title2
+            case 2: textStyle = .title3
+            default: textStyle = .headline
+            }
+            let font = UIFont.preferredFont(forTextStyle: textStyle)
+            let weighted = UIFont.systemFont(ofSize: font.pointSize, weight: .semibold)
+            return [.font: weighted,
                     .foregroundColor: palette.text,
                     .paragraphStyle: paragraph]
         case .body:

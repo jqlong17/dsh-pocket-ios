@@ -8,7 +8,8 @@ import Foundation
 /// 样式只带标记，真正的字体/底色由 App 层映射（DSHKit 不能 import UIKit）。
 public struct SelectableLine: Equatable, Sendable {
     public enum Style: Equatable, Sendable {
-        case title
+        /// 标题：1/2/3+ 分别映射到不同字号（App 层决定具体字体）。
+        case heading(level: Int)
         case body
         case quote
         case code
@@ -39,8 +40,8 @@ public enum SelectableTextPlanner {
 
         for block in blocks {
             switch block {
-            case .heading(_, let text):
-                appendBlock([SelectableLine(text: text, style: .title)])
+            case .heading(let level, let text):
+                appendBlock([SelectableLine(text: text, style: .heading(level: level))])
 
             case .paragraph(let text):
                 appendBlock(text.components(separatedBy: "\n").map {

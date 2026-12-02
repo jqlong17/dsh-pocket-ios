@@ -60,6 +60,6 @@ final class SelectableTextPlannerTests: XCTestCase {
     // 标题单独成行、带 title 样式
     func testHeadingStyle() {
         let lines = SelectableTextPlanner.lines(from: MarkdownBlockParser.blocks(from: "## 小标题\n正文"))
-        XCTAssertEqual(lines.first, SelectableLine(text: "小标题", style: .title))
+        XCTAssertEqual(lines.first, SelectableLine(text: "小标题", style: .heading(level: 2)))
     }
 }

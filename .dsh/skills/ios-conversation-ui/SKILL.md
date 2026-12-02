@@ -322,6 +322,10 @@ App 被杀、重进会话、或本地 pending 气泡被清掉，就会出现"消
       按内容 `size(withAttributes:)` 量宽、按可用宽等比缩放，再显式设 `tabStops`。
     - 气泡内**不要**再挂 `.textSelection`：它会和长按抢手势，菜单/选择二者只能留一个。
     - 拍平/样式规则仍在 DSHKit `SelectableTextPlanner`（可单测）。
+    - **行内 Markdown 不要用 `AttributedString(markdown:)`**：Foundation 按 CommonMark 的
+      Unicode 强调规则解析，**中文夹 `**` 会整段失效**（`前**表格（含 H1/H2）**后` 原样输出，
+      2026-12-02 实测）。用 DSHKit `InlineMarkdownParser`：先把代码段换成占位符，再解析
+      粗体/斜体/链接，最后还原代码段——这样「强调里包代码」「代码里是 **」两种嵌套都对。
   - **踩坑**：`7f446b5` 只把「选择文本」按钮加进菜单，却删掉了 `.sheet(isPresented:)` 的弹出，
     点了毫无反应。**加菜单项时先确认对应的面板真的接上了**（`showingSelectableText` 必须有 `.sheet`）。
 - 图片不参与复制（需要时走全屏预览里的保存/分享）。

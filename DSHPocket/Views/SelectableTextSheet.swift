@@ -98,8 +98,10 @@ private enum SelectableTextStyle {
 
     private static func attributes(for style: SelectableLine.Style) -> [NSAttributedString.Key: Any] {
         switch style {
-        case .title:
-            return [.font: UIFont.preferredFont(forTextStyle: .headline),
+        case .heading(let level):
+            let textStyle: UIFont.TextStyle = level <= 1 ? .title2 : (level == 2 ? .title3 : .headline)
+            let font = UIFont.preferredFont(forTextStyle: textStyle)
+            return [.font: UIFont.systemFont(ofSize: font.pointSize, weight: .semibold),
                     .foregroundColor: UIColor.label]
         case .body:
             return [.font: UIFont.preferredFont(forTextStyle: .body),
