@@ -17,6 +17,15 @@ enum MemoryScopeChoice: Hashable, Sendable {
         }
     }
 
+    /// 作用域是否可保存（选了工作区/会话但还没选具体项时不可）。
+    var isValid: Bool {
+        switch self {
+        case .global: return true
+        case .project(let path): return !path.isEmpty
+        case .session(let id): return !id.isEmpty
+        }
+    }
+
     /// 存储里的完整作用域字符串。
     var scopeValue: String {
         switch self {

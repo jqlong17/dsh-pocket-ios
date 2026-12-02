@@ -158,3 +158,21 @@ extension MemoryTests {
         XCTAssertEqual(transport.requests.last?.value(forHTTPHeaderField: "x-dsh-pocket-device"), "tok-123")
     }
 }
+
+extension MemoryTests {
+    func testGenerateMemoriesPostsTranscriptAndParsesCandidates() async throws {
+        let body = (try? JSONSerialization.data(withJSONObject: [
+            "ok": true, "candidates": ["先给结论", "用 pnpm"],
+        ])) ?? Data()
+        let transport = FlakyHTTPTransport { _ in .success((200, body)) }
+        let candidates = try await client(transport).generateMemories(
+            sessionId: "s1",
+            messages: [["role": "user", "text": "先给结论"], ["role": "assistant", "text": "好"]]
+        )
+        XCTAssertEqual(candidates, ["先给结论", "用 pnpm"])
+        XCTAssertEqual(transport.requests.last?.url?.path, "/dsh-pocket-ios/memory/generate")
+        let sent = try JSONSerialization.jsonObject(with: transport.requests.last?.httpBody ?? Data()) as? [String: Any]
+        XCTAssertEqual(sent?["sessionId"] as? String, "s1")
+        XCTAssertEqual((sent?["messages"] as? [[String: String]])?.count, 2)
+    }
+}

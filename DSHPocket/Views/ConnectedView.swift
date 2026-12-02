@@ -27,6 +27,10 @@ struct ConnectedView: View {
     @State private var showsWorkspacePicker = false
     /// 插件面板入口（会话列表页）。详情页也有一个，两处都通向同一个面板。
     @State private var showingPlugins = false
+    /// 记忆是否开启：决定长按菜单里是否出现「生成记忆」。
+    @State private var memoryEnabled = false
+    /// 正在为哪个会话生成记忆（nil 表示没有弹窗）。
+    @State private var generatingSession: PocketSession?
     /// 正在拖动的工作区分组 id（cwd 路径）；nil 表示没在拖。
     @State private var showsWorkspaceReorder = false
     @State private var reorderOptions: [PocketWorkspace] = []
@@ -48,6 +52,15 @@ struct ConnectedView: View {
 
     private func isCollapsed(_ id: String) -> Bool {
         collapsedGroupIDs.contains(id)
+    }
+
+    /// 记忆总开关是 host 状态：长按菜单只在开启时出现「生成记忆」。
+    private func refreshMemoryEnabled() async {
+        guard let client = try? model.rpcClient else {
+            memoryEnabled = false
+            return
+        }
+        memoryEnabled = (try? await client.memory())?.enabled ?? false
     }
 
     private func toggleGroup(_ id: String) {
@@ -319,6 +332,14 @@ struct ConnectedView: View {
                     isPinned: isPinned
                 ))
                 .contextMenu {
+                    if memoryEnabled {
+                        Button {
+                            generatingSession = session
+                        } label: {
+                            Label(L10n.t("生成记忆"), systemImage: "brain")
+                        }
+                        Divider()
+                    }
                     Button {
                         Task { await model.togglePin(session) }
                     } label: {
@@ -453,6 +474,11 @@ struct ConnectedView: View {
                 onCancel: { renamingSession = nil }
             )
         }
+        .sheet(item: $generatingSession) { session in
+            MemoryGenerateSheet(session: session, model: model)
+        }
+        .task { await refreshMemoryEnabled() }
+        .onAppear { Task { await refreshMemoryEnabled() } }
 
         .navigationDestination(for: PocketSession.self) { session in
             ConversationView(model: model, session: session)

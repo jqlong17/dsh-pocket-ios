@@ -17,6 +17,7 @@ import { resolvePairBase } from './pair-base.js'
 import { listPeerSessions, sayToPeer } from './peer-client.js'
 import { registerRemoteTools } from './remote-tools.js'
 import { MemoryStore, MEMORY_FACT_PATH, installMemoryPrompt, registerMemoryTool, MemoryError } from './memory.js'
+import { generateMemoryCandidates } from './memory-generate.js'
 import net from 'node:net'
 import { snapshotFromTelemetry, messageDescriptor, buildTag, isSnapshotFresh } from './connection-tags.js'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
@@ -1999,6 +2000,23 @@ export function apply(ctx) {
         fail(409, 'disabled', '记忆未开启，请先在设置里开启')
         return
       }
+      // 从一段对话里生成候选记忆：模型调用在宿主，App 只发送筛好的文本。
+      if (id === 'generate' && req.method === 'POST') {
+        const payload = await readPayload()
+        if (!payload) return
+        const messages = Array.isArray(payload.messages) ? payload.messages : []
+        if (messages.length === 0) {
+          fail(400, 'empty-range', '没有可用于生成的消息')
+          return
+        }
+        const candidates = await generateMemoryCandidates(ctx, {
+          sessionId: typeof payload.sessionId === 'string' ? payload.sessionId : undefined,
+          messages,
+        })
+        send(res, 200, { ok: true, candidates })
+        return
+      }
+
       if (!id && req.method === 'POST') {
         const payload = await readPayload()
         if (!payload) return

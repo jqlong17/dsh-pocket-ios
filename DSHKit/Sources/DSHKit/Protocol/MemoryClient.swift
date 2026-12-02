@@ -50,6 +50,20 @@ public extension DSHClient {
                                   body: nil, timeout: timeout)
     }
 
+    /// 从一段对话生成候选记忆。模型调用在宿主，单次可能要几十秒。
+    func generateMemories(sessionId: String?, messages: [[String: String]],
+                          timeout: TimeInterval = 120) async throws -> [String] {
+        var body: [String: Any] = ["messages": messages]
+        if let sessionId { body["sessionId"] = sessionId }
+        let data = try await memoryData(method: "POST", path: "dsh-pocket-ios/memory/generate",
+                                        body: body, timeout: timeout)
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let candidates = root["candidates"] as? [String] else {
+            throw MemoryAPIFailure.invalidResponse
+        }
+        return candidates
+    }
+
     /// 导出记忆 zip（当前状态 + 可读列表 + 变更历史 + 元数据）。
     func exportMemory(timeout: TimeInterval = 30) async throws -> Data {
         let base = baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
