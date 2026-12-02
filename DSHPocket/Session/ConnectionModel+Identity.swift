@@ -58,10 +58,22 @@ extension ConnectionModel {
             ?? hosts.first { $0.endpoints.contains { $0.address == DSHURL.baseAddress(base) } }?.instanceId
 
         if let expectedId, let actualId, expectedId != actualId {
-            DiagFileLog.log("实例不匹配：期望 \(expectedId.prefix(8))，实际 \(actualId.prefix(8))")
-            connection.isConnected = false
-            connection.errorMessage = L10n.t("连到了另一个 DSH 实例（可能端口被占用）。已断开，请重新选择主机。")
-            return
+            // 机器名一致 = 同一台机器，只是 instanceId 变了（DSH 重启后插件换端口）。
+            // 这种情况改正记录继续用，不要吓用户「连到另一个实例」。
+            let actualMachine = (value["machineName"] as? String) ?? ""
+            let storedMachine = hosts.first { $0.id == currentHostId }?.machine ?? ""
+            if !actualMachine.isEmpty, actualMachine == storedMachine {
+                DiagFileLog.log("实例 id 已更新（端口变化）")
+                if let index = hosts.firstIndex(where: { $0.id == currentHostId }) {
+                    hosts[index].instanceId = actualId
+                    persistHosts()
+                }
+            } else {
+                DiagFileLog.log("实例不匹配，已断开")
+                connection.isConnected = false
+                connection.errorMessage = L10n.t("连到了另一个 DSH 实例（可能端口被占用）。已断开，请重新选择主机。")
+                return
+            }
         }
 
         // 局域网入口自纠正：DSH 重启后插件端口会变，旧的 LAN 地址（如 :3096）必然失效，

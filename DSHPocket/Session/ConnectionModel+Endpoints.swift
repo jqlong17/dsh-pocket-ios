@@ -413,6 +413,12 @@ extension ConnectionModel {
                     // 换票成功但拉会话仍失败，继续走下面的错误上报
                 }
             }
+            // 冷启动只试了「上次用的那条地址」。那条若是旧局域网端口（DSH 重启换端口），
+            // 会直接判定失败并退回连接页/提示条。这里先在同主机其它地址里挑一条能用的。
+            if await restoreFallbackRoute() {
+                DiagFileLog.log("restore fallback ok")
+                return
+            }
             connection.isConnected = false
             applyConnectError(error)
         }
