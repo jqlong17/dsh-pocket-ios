@@ -2741,6 +2741,8 @@ function guessProto(req, host) {
           // 而 mode.json 其实已经改了（2026-12-02 实测）。
           // 先回 starting，serve 在后台补；前端轮询（fastPoll + 2s）会拿到地址。
           if (next === 'tailscale') {
+            // 后台补 serve 期间，让状态轮询跳过 serve 核对（否则第一次轮询还要等 8 秒）。
+            serveCheckState.at = Date.now()
             void (async () => {
               const serve = await ensureTailscaleServe(proxyPort)
               modeSetLog(`serve ok=${serve.ok} url=${serve.url ?? serve.error}`)
