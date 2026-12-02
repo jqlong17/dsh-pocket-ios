@@ -40,6 +40,7 @@ extension ConnectionModel {
             let failure = ConnectFailureMessage.scannedAddressInvalid()
             connection.addressNeedsRescan = failure.needsRescan
             connection.errorMessage = failure.text
+            DiagFileLog.log("connect fail [\(failure.kind.label)] \(failure.text)")
             return false
         }
         // 二维码/粘贴的地址可能携带：?token=<DSH 认证 token>（登录后浏览器地址栏），或旧版 ?connection.pin=<密码>。
@@ -150,6 +151,7 @@ extension ConnectionModel {
             let failure = ConnectFailureMessage(error: error, context: .address)
             connection.addressNeedsRescan = failure.needsRescan
             connection.errorMessage = failure.text
+            DiagFileLog.log("connect fail [\(failure.kind.label)] \(failure.text)")
             recordDiagnostic("地址校验失败 [\(failure.kind.label)]：\(DSHURL.redactedAddress(connection.serverAddress)) \(ConnectFailureMessage.diagnosticText(error))")
             return
         }
@@ -212,6 +214,7 @@ extension ConnectionModel {
             let failure = ConnectFailureMessage(error: error, context: .pairing)
             connection.addressNeedsRescan = failure.needsRescan
             connection.errorMessage = failure.text
+            DiagFileLog.log("connect fail [\(failure.kind.label)] \(failure.text)")
             recordDiagnostic("配对登录失败 [\(failure.kind.label)]：\(ConnectFailureMessage.diagnosticText(error))")
             return
             }
@@ -242,6 +245,7 @@ extension ConnectionModel {
             let failure = ConnectFailureMessage(error: error, context: .loginToken)
             connection.addressNeedsRescan = failure.needsRescan
             connection.errorMessage = failure.text
+            DiagFileLog.log("connect fail [\(failure.kind.label)] \(failure.text)")
             recordDiagnostic("token 登录失败 [\(failure.kind.label)]：\(ConnectFailureMessage.diagnosticText(error))")
             return
             }
@@ -344,6 +348,7 @@ extension ConnectionModel {
             connectRollback = nil
             if rollback.wasConnected {
                 connection.errorMessage = failure.text + "\n（未切换：仍在 " + DSHURL.redactedAddress(rollback.address) + "）"
+                DiagFileLog.log("connect fail [\(failure.kind.label)] \(failure.text)")
             } else {
                 connection.errorMessage = failure.text
             }
