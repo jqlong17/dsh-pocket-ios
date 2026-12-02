@@ -257,21 +257,23 @@ test('session scope needs a non-empty id', () => {
 })
 
 test('journey is injected with dates and scope filtering', () => {
-  const entries = [{ text: '先给结论', scope: 'global', updatedAt: 1 }]
+  const entries = [{ id: 'm1', text: '先给结论', scope: 'global', updatedAt: 1 }]
   const journey = [
-    { at: '2026-12-01T08:00:00Z', action: 'add', scope: 'global', text: '先给结论' },
-    { at: '2026-12-02T08:00:00Z', action: 'update', scope: 'global', text: '先给结论，再给理由' },
-    { at: '2026-12-02T09:00:00Z', action: 'remove', scope: 'global', text: '敏感内容' },
-    { at: '2026-12-02T10:00:00Z', action: 'add', scope: 'project:/Users/me/other', text: '别的项目' },
-    { at: '2026-12-02T11:00:00Z', action: 'enable', enabled: true },
+    { at: '2026-12-01T08:00:00Z', action: 'add', id: 'm1', scope: 'global', text: '先给结论' },
+    { at: '2026-12-02T08:00:00Z', action: 'update', id: 'm1', scope: 'global', text: '先给结论，再给理由' },
+    { at: '2026-12-02T09:00:00Z', action: 'remove', id: 'm2', scope: 'global', text: '敏感内容' },
+    { at: '2026-12-02T10:00:00Z', action: 'add', id: 'm3', scope: 'project:/Users/me/other', text: '别的项目' },
+    { at: '2026-12-02T11:00:00Z', action: 'add', id: 'dead', scope: 'global', text: '加了又删的测试' },
+    { at: '2026-12-02T12:00:00Z', action: 'enable', enabled: true },
   ]
   const text = formatForPrompt(entries, { journey, cwd: '/Users/me/proj' })
   assert.match(text, /## Recently changed/)
-  assert.match(text, /2026-12-01 remembered: 先给结论/)
   assert.match(text, /2026-12-02 updated to: 先给结论，再给理由/)
   assert.match(text, /removed a memory/)
   assert.equal(text.includes('敏感内容'), false)
   assert.equal(text.includes('别的项目'), false)
+  assert.equal(text.includes('加了又删的测试'), false)
+  assert.equal(text.includes('remembered: 先给结论'), false)
   assert.equal(text.includes('enable'), false)
 })
 

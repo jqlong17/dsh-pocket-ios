@@ -239,7 +239,7 @@ export function formatForPrompt(entries, {
 
   // 旅程：带日期的时间线，让模型知道某个偏好是什么时候、怎么变成现在这样的。
   // remove 不携带原文（删掉的敏感内容不该因为时间线又回到上下文里）。
-  const changes = formatJourney(journey, {
+  const changes = formatJourney(entries, journey, {
     cwd,
     sessionId,
     maxEntries: journeyMaxEntries,
@@ -280,24 +280,47 @@ function parseJourney(text) {
   return events.slice(-200)
 }
 
-/** 按当前作用域过滤旅程，并压成带日期的一行一条。 */
-function formatJourney(events, { cwd, sessionId, maxEntries, maxChars }) {
-  const usable = (events ?? []).filter(event => {
+/**
+ * 按当前作用域过滤旅程，并压成带日期的一行一条。
+ *
+ * 只保留两类：
+ * - 仍然存在的记忆：它最近一次 add/update 的日期与内容；
+ * - 已删除的记忆：最近 10 条 remove（不携带原文）。
+ * 这样「加了又删」的测试/临时记录不会污染时间线，也不会把删掉的内容重新注入。
+ */
+function formatJourney(entries, events, { cwd, sessionId, maxEntries, maxChars }) {
+  const alive = new Set((entries ?? []).map(entry => entry.id).filter(Boolean))
+  const relevant = (events ?? []).filter(event => {
     if (!event || typeof event.action !== 'string') return false
     if (event.action !== 'add' && event.action !== 'update' && event.action !== 'remove') return false
     if (event.scope === 'global') return true
     if (projectMatches(event.scope, cwd)) return true
     return sessionId != null && event.scope === `session:${sessionId}`
   })
+
+  const latestById = new Map()
+  for (const event of relevant) {
+    if ((event.action === 'add' || event.action === 'update') && event.id && alive.has(event.id)) {
+      latestById.set(event.id, event)
+    }
+  }
+  const changes = [...latestById.values()].map(event => ({
+    at: event.at,
+    body: event.action === 'update' ? `updated to: ${event.text ?? ''}` : `remembered: ${event.text ?? ''}`,
+  }))
+  const removals = relevant
+    .filter(event => event.action === 'remove')
+    .slice(-10)
+    .map(event => ({ at: event.at, body: 'removed a memory' }))
+
+  const sorted = [...changes, ...removals]
+    .sort((left, right) => new Date(left.at).getTime() - new Date(right.at).getTime())
+    .slice(-maxEntries)
+
   const lines = []
   let chars = 0
-  for (const event of usable.slice(-maxEntries)) {
-    const date = localDate(event.at)
-    let body
-    if (event.action === 'add') body = `remembered: ${event.text ?? ''}`
-    else if (event.action === 'update') body = `updated to: ${event.text ?? ''}`
-    else body = 'removed a memory'
-    const line = `- ${date} ${body}`
+  for (const item of sorted) {
+    const line = `- ${localDate(item.at)} ${item.body}`
     if (chars + line.length > maxChars) break
     lines.push(line)
     chars += line.length + 1
