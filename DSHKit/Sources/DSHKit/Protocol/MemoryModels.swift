@@ -42,6 +42,28 @@ public struct MemorySnapshot: Equatable, Sendable {
 }
 
 /// 记忆端点的业务错误。连接器返回 `{ ok: false, error: { code, message } }`。
+/// 生成请求的 payload 裁剪：宿主 `buildTranscript` 只取前 12,000 字，
+/// App 提前裁到同一上限，避免把整段 96KB 的会话都传过去。
+public enum MemoryTranscript {
+    public static let maxChars = 12_000
+
+    public static func trimmed(_ messages: [[String: String]],
+                               maxChars: Int = maxChars) -> [[String: String]] {
+        var out: [[String: String]] = []
+        var used = 0
+        for message in messages {
+            let text = (message["text"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            let assistant = message["role"] == "assistant"
+            let cost = (assistant ? "Assistant: " : "User: ").count + text.count + 2
+            if used + cost > maxChars { break }
+            out.append(["role": assistant ? "assistant" : "user", "text": text])
+            used += cost
+        }
+        return out
+    }
+}
+
 /// 生成请求的重试策略：只重试「宿主刚重启、body 还没读到」这类瞬时错误。
 public enum MemoryGenerationRetry {
     public static func shouldRetry(code: String) -> Bool {

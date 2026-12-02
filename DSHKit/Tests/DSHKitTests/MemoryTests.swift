@@ -186,4 +186,24 @@ func testGenerationRetryOnlyCoversTransientCodes() {
     XCTAssertFalse(MemoryGenerationRetry.shouldRetry(code: "disabled"))
     XCTAssertFalse(MemoryGenerationRetry.shouldRetry(code: "invalid-scope"))
 }
+func testTranscriptTrimStopsAtTheHostLimit() {
+    let messages = [
+        ["role": "user", "text": String(repeating: "x", count: 7000)],
+        ["role": "assistant", "text": String(repeating: "y", count: 7000)],
+    ]
+    let trimmed = MemoryTranscript.trimmed(messages)
+    XCTAssertEqual(trimmed.count, 1)
+    XCTAssertEqual(trimmed.first?["role"], "user")
+    XCTAssertEqual(trimmed.first?["text"]?.count, 7000)
+}
+
+func testTranscriptTrimDropsEmptyAndKeepsShortOnes() {
+    let messages = [
+        ["role": "user", "text": "  "],
+        ["role": "user", "text": "先给结论"],
+        ["role": "assistant", "text": "好"],
+    ]
+    XCTAssertEqual(MemoryTranscript.trimmed(messages).map { $0["role"] }, ["user", "assistant"])
+}
+
 }

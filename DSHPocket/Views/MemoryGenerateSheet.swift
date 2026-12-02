@@ -173,12 +173,14 @@ struct MemoryGenerateSheet: View {
             errorMessage = L10n.t("没有连接到电脑")
             return
         }
-        let messages: [[String: String]] = selectedRounds.flatMap { round -> [[String: String]] in
+        let rawMessages: [[String: String]] = selectedRounds.flatMap { round -> [[String: String]] in
             var out: [[String: String]] = []
             if !round.user.isEmpty { out.append(["role": "user", "text": round.user]) }
             if !round.assistant.isEmpty { out.append(["role": "assistant", "text": round.assistant]) }
             return out
         }
+        // 和宿主 buildTranscript 的 12,000 字上限对齐：整段会话可能上百 KB，没必要全传。
+        let messages = MemoryTranscript.trimmed(rawMessages)
         guard !messages.isEmpty else {
             errorMessage = L10n.t("没有可用于生成的消息")
             return

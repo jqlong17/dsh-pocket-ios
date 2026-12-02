@@ -18,6 +18,7 @@ import { listPeerSessions, sayToPeer } from './peer-client.js'
 import { registerRemoteTools } from './remote-tools.js'
 import { MemoryStore, MEMORY_FACT_PATH, installMemoryPrompt, registerMemoryTool, MemoryError } from './memory.js'
 import { generateMemoryCandidates, relevantExisting } from './memory-generate.js'
+import { BODY_MAX, GENERATE_BODY_MAX, readBody, readRawBody } from './http-body.js'
 import net from 'node:net'
 import { snapshotFromTelemetry, messageDescriptor, buildTag, isSnapshotFresh } from './connection-tags.js'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
@@ -115,7 +116,6 @@ const EASYTIER_CLIENT_CIDR = '10.14.14.0/24'
 const TAILSCALE_BIN = process.platform === 'darwin'
   ? '/Applications/Tailscale.app/Contents/MacOS/Tailscale'
   : 'tailscale'
-const BODY_MAX = 64 * 1024
 /** 稳定本地入口端口：Tailscale Serve 指向它；默认 3081（与 dsh-pocket 代理端口一致）。 */
 /**
  * 入口端口的「默认值」。注意：真正用的是下面的 `proxyPort`。
@@ -1700,21 +1700,6 @@ function endpointFromPath(pathname) {
   return endpoint
 }
 
-async function readRawBody(req) {
-  const chunks = []
-  let size = 0
-  for await (const chunk of req) {
-    size += chunk.length
-    if (size > BODY_MAX) throw new Error('body too large')
-    chunks.push(chunk)
-  }
-  return Buffer.concat(chunks).toString('utf8')
-}
-
-async function readBody(req) {
-  return JSON.parse(await readRawBody(req))
-}
-
 function send(res, status, payload) {
   // 自有端点按需 gzip：客户端 URLSession 自动解压，透明。
   // 注意：会话历史走 DSH 的 /api/*（插件只 pipe），那部分压缩在别处做。
@@ -1996,9 +1981,9 @@ export function apply(ctx) {
     const id = isSettings ? '' : decodeURIComponent(tail)
     const fail = (status, code, message) => send(res, status, { ok: false, error: { code, message } })
     /** 读 JSON body；失败时已回包，返回 null。 */
-    const readPayload = async () => {
+    const readPayload = async (limit = BODY_MAX) => {
       try {
-        return (await readBody(req)) ?? {}
+        return (await readBody(req, limit)) ?? {}
       } catch {
         fail(400, 'bad-body', '请求体不是合法 JSON')
         return null
@@ -2067,7 +2052,7 @@ export function apply(ctx) {
       }
       // 从一段对话里生成候选记忆：模型调用在宿主，App 只发送筛好的文本。
       if (id === 'generate' && req.method === 'POST') {
-        const payload = await readPayload()
+        const payload = await readPayload(GENERATE_BODY_MAX)
         if (!payload) return
         const messages = Array.isArray(payload.messages) ? payload.messages : []
         if (messages.length === 0) {
