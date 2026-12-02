@@ -12,9 +12,7 @@ struct MemoryTabView: View {
     var onOpenSettings: () -> Void = {}
 
     @State private var memory = MemoryModel()
-    @State private var showingEditor = false
-    @State private var editingEntry: MemoryEntry?
-    @State private var initialText = ""
+    @State private var editorItem: MemoryEditorItem?
     @State private var pendingDelete: MemoryEntry?
     @State private var copiedPath = false
     @State private var exportFile: ExportFile?
@@ -68,8 +66,8 @@ struct MemoryTabView: View {
                     guard connected else { return }
                     Task { await reload() }
                 }
-                .sheet(isPresented: $showingEditor) {
-                    editorSheet
+                .sheet(item: $editorItem) { item in
+                    editorSheet(item)
                 }
                 .sheet(item: $reviewingJob) { job in
                     MemoryCandidatesSheet(job: job, model: model) {
@@ -413,25 +411,23 @@ struct MemoryTabView: View {
     // MARK: - 编辑
 
     private func beginAdd(prefill: String = "") {
-        editingEntry = nil
-        initialText = prefill
-        showingEditor = true
+        editorItem = MemoryEditorItem(entry: nil, initialText: prefill)
     }
 
     private func beginEdit(_ entry: MemoryEntry) {
-        editingEntry = entry
-        initialText = ""
-        showingEditor = true
+        editorItem = MemoryEditorItem(entry: entry, initialText: "")
     }
 
-    private var editorSheet: some View {
+    /// 编辑 / 新增共用一个 item：entry 随 sheet 一起传，避免 isPresented 复用上一次的
+    /// @State，导致点旧记忆却打开空白「新增」。
+    private func editorSheet(_ item: MemoryEditorItem) -> some View {
         MemoryEditorSheet(
-            entry: editingEntry,
-            initialText: initialText,
+            entry: item.entry,
+            initialText: item.initialText,
             projects: model.workspaces,
             sessions: recentSessions
         ) { text, choice in
-            if let entry = editingEntry {
+            if let entry = item.entry {
                 return await memory.update(id: entry.id, text: text, choice: choice)
             }
             return await memory.add(text: text, choice: choice)
@@ -475,6 +471,11 @@ struct MemoryTabView: View {
         memory.attach(try? model.rpcClient)
         await memory.load()
     }
+}
+
+/// 编辑/新增的 sheet 身份：必须带 entry，不能只用一个 bool。
+private struct MemoryEditorItem: Identifiable {
+    let id = UUID(); let entry: MemoryEntry?; let initialText: String
 }
 
 /// 新增 / 编辑一条记忆。只有作用域一个选择。
