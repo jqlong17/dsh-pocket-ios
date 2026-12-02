@@ -1,13 +1,26 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 
 import {
+  BASE_SYSTEM_PROMPT,
   buildTranscript,
   generateMemoryCandidates,
+  loadBasePrompt,
   parseCandidates,
   relevantExisting,
   resolveModel,
+  systemPromptFor,
 } from '../lib/memory-generate.js'
+
+function tempPrompt(text = 'TEST PROMPT') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-prompt-'))
+  const file = path.join(dir, 'memory-prompt.md')
+  fs.writeFileSync(file, text)
+  return file
+}
 
 test('parseCandidates reads a plain JSON array', () => {
   assert.deepEqual(parseCandidates('["先给结论", "这个项目用 pnpm"]'), ['先给结论', '这个项目用 pnpm'])
@@ -93,6 +106,7 @@ test('generateMemoryCandidates calls the model and parses its output', async () 
   const candidates = await generateMemoryCandidates(ctx, {
     sessionId: 's1',
     messages: [{ role: 'user', text: '先给结论' }],
+    promptPath: tempPrompt(),
   })
   assert.deepEqual(candidates, ['先给结论', '用 pnpm'])
   assert.equal(captured.provider, 'deepseek')
@@ -145,9 +159,31 @@ test('generateMemoryCandidates includes existing memories and scope guidance', a
     messages: [{ role: 'user', text: '这个项目用 pnpm' }],
     scope: 'project',
     existing: ['先给结论'],
+    promptPath: tempPrompt(),
   })
+  assert.match(captured.system, /TEST PROMPT/)
   assert.match(captured.system, /Target: project memory/)
   assert.match(captured.messages[0].content[0].text, /## Already remembered/)
   assert.match(captured.messages[0].content[0].text, /- 先给结论/)
   assert.match(captured.messages[0].content[0].text, /## Conversation/)
+})
+
+test('loadBasePrompt writes the default when missing, then reads edits', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-prompt-'))
+  const file = path.join(dir, 'memory-prompt.md')
+  const first = await loadBasePrompt(file)
+  assert.equal(first.source, 'default')
+  assert.equal(fs.existsSync(file), true)
+  assert.match(fs.readFileSync(file, 'utf8'), /four are true/)
+
+  fs.writeFileSync(file, 'CUSTOM PROMPT')
+  assert.deepEqual(await loadBasePrompt(file), { text: 'CUSTOM PROMPT', source: 'file' })
+
+  fs.writeFileSync(file, '   ')
+  assert.equal((await loadBasePrompt(file)).source, 'default')
+})
+
+test('systemPromptFor appends the scope guidance to a custom base', () => {
+  assert.match(systemPromptFor('session', 'BASE'), /^BASE\n\nTarget: session memory/)
+  assert.match(systemPromptFor('global'), /four are true/)
 })

@@ -2,9 +2,19 @@
 //
 // 走宿主自己的 ctx.llm（一次性调用），不新建会话、不污染对话历史。
 // 只接收 App 已经筛好的 user + 最终 assistant 文本，宿主不再读会话文件。
+//
+// 提示词放在 ~/.dsh/dsh-pocket-ios/memory-prompt.md：每次生成时读取，
+// 改提示词不用重启 DSH；文件不存在就用下面的默认值并写出一份。
 
-/** 记忆的价值判断：四道门都过了才值得写。 */
-const BASE_SYSTEM_PROMPT = [
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { homedir } from 'node:os'
+
+/** 可编辑的记忆提示词文件。 */
+export const MEMORY_PROMPT_PATH = join(homedir(), '.dsh', 'dsh-pocket-ios', 'memory-prompt.md')
+
+/** 记忆的价值判断：四道门都过了才值得写。文件缺失时用它兜底。 */
+export const BASE_SYSTEM_PROMPT = [
   'You are the long-term memory of an AI assistant. You read one conversation and decide',
   'what is worth carrying into future conversations, then write it down so it changes how',
   'the assistant behaves next time.',
@@ -29,7 +39,8 @@ const BASE_SYSTEM_PROMPT = [
   '- Inferences the user did not state; "probably likes" is not a memory.',
   '',
   'Write each entry as one self-contained sentence in the user\'s language, under 200',
-  'characters, concrete enough to act on. Prefer the user\'s own words for rules.',
+  'characters, concrete enough to act on. State the rule directly; do not append "the user',
+  'said" or quote them back.',
   'Example: "回答先给结论，再给理由" — not "用户喜欢简洁的回答".',
   '',
   'Do not repeat or paraphrase anything under "Already remembered". If the conversation',
@@ -56,9 +67,33 @@ const SCOPE_GUIDANCE = {
   ].join('\n'),
 }
 
-/** 目标作用域对应的系统提示。 */
-export function systemPromptFor(scope = 'global') {
-  return `${BASE_SYSTEM_PROMPT}\n\n${SCOPE_GUIDANCE[scope] ?? SCOPE_GUIDANCE.global}`
+/**
+ * 读可编辑的提示词文件；不存在/为空就写一份默认值并返回默认值。
+ * 每次生成都读，所以改文件立即生效，不用重启 DSH。
+ * @param {string} [file]
+ * @returns {Promise<{text: string, source: 'file'|'default'}>}
+ */
+export async function loadBasePrompt(file = MEMORY_PROMPT_PATH) {
+  try {
+    const text = await readFile(file, 'utf8')
+    if (text.trim()) return { text: text.trim(), source: 'file' }
+  } catch (error) {
+    if (error?.code !== 'ENOENT') {
+      // 读失败（权限等）就退回默认，不因为提示词文件把生成弄挂。
+    }
+  }
+  try {
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, `${BASE_SYSTEM_PROMPT}\n`, 'utf8')
+  } catch {
+    // 写不出来也仍然能用默认值。
+  }
+  return { text: BASE_SYSTEM_PROMPT, source: 'default' }
+}
+
+/** 目标作用域对应的系统提示；base 可来自文件。 */
+export function systemPromptFor(scope = 'global', base = BASE_SYSTEM_PROMPT) {
+  return `${String(base).trim()}\n\n${SCOPE_GUIDANCE[scope] ?? SCOPE_GUIDANCE.global}`
 }
 
 /**
@@ -232,6 +267,7 @@ export async function generateMemoryCandidates(ctx, {
   maxEntries = 8,
   signal,
   log,
+  promptPath = MEMORY_PROMPT_PATH,
 } = {}) {
   const llm = typeof ctx?.get === 'function' ? ctx.get('llm') : undefined
   if (!llm || typeof llm.stream !== 'function') {
@@ -242,11 +278,12 @@ export async function generateMemoryCandidates(ctx, {
   const transcript = buildTranscript(messages)
   if (!transcript) return []
 
+  const { text: basePrompt, source: promptSource } = await loadBasePrompt(promptPath)
   let output = ''
   const stream = llm.stream({
     provider: selection.provider,
     model: selection.model,
-    system: systemPromptFor(scope),
+    system: systemPromptFor(scope, basePrompt),
     messages: [{ role: 'user', content: [{ type: 'text', text: buildUserContent({ existing, transcript }) }] }],
     maxTokens: 900,
     temperature: 0.2,
@@ -262,9 +299,9 @@ export async function generateMemoryCandidates(ctx, {
   }
   const candidates = parseCandidates(output, maxEntries)
   if (candidates.length === 0) {
-    await log?.(`memory generate: 0 candidates, output=${output.length} chars: ${output.slice(0, 200).replace(/\s+/g, ' ')}`)
+    await log?.(`memory generate: 0 candidates, prompt=${promptSource}, output=${output.length} chars: ${output.slice(0, 200).replace(/\s+/g, ' ')}`)
   } else {
-    await log?.(`memory generate: ${candidates.length} candidates (existing=${existing.length})`)
+    await log?.(`memory generate: ${candidates.length} candidates (existing=${existing.length}, prompt=${promptSource})`)
   }
   return candidates
 }
