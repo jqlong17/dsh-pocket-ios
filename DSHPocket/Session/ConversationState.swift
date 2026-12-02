@@ -28,6 +28,8 @@ final class ConversationState {
     var isLoadingConversation = false
     /// 打开会话时 HTTP 历史基线最终失败：界面要给出「重试」，不能装作历史本来就是空的。
     var historyLoadFailed = false
+    /// 当前处于「就地选择文本」状态的消息 id（长按进入，点完成退出）。
+    var selectingMessageId: String?
     var conversationError: String?
     var isTurnRunning = false
     var turnStartedAt: Date?

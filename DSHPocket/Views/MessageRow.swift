@@ -29,6 +29,10 @@ struct MessageRow: View {
     /// 打开纯文本选择面板（长按选不中时的兜底，2026-11-26）。
     /// 只在"复制成功"时递增，避免图标恢复时再触发一次触感。
     @State private var copyHapticTick = 0
+    /// 长按开始时的触点（用来在切换后选中手指下的词）。
+    @State private var pressPoint: CGPoint = .zero
+
+    private var isSelecting: Bool { model.selectingMessageId == message.id }
 
     private var hasUserImages: Bool {
         message.isUser && (!message.localImages.isEmpty || !message.images.isEmpty)
@@ -75,7 +79,12 @@ struct MessageRow: View {
     }
     @ViewBuilder
     private var markdownContent: some View {
-        if isCompact {
+        if isSelecting {
+            // 选择模式：整条换成可选中文本（长按进入；「完成」退出）。
+            SelectableMessageText(markdown: message.text,
+                                  isUser: message.isUser,
+                                  initialSelectionPoint: pressPoint)
+        } else if isCompact {
             compactContent
         } else if message.isUser, let quoted = leadingQuote {
             userQuotedContent(quoted)
@@ -123,21 +132,34 @@ struct MessageRow: View {
         case image(destination: String, alt: String)
     }
 
-    /// 精简模式：整段交给可选中视图。
-    ///
-    /// 原本按块拆成 Text / CompactTable / CompactCode 三个视图——那样长按拖选到表格就断。
-    /// 现在由 `SelectableTextPlanner` 把表格/代码拍平进同一块文本，再交给一个 UITextView。
+    /// 精简模式：按块渲染（文本 + 极简表格），不解析完整 Markdown、不渲染图片。
     @ViewBuilder
     private var compactContent: some View {
+        let blocks = Self.compactBlocks(message.text)
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(model.markdownSegments(message.text).enumerated()), id: \.offset) { _, segment in
-                switch segment {
-                case .text(let markdown):
-                    SelectableMessageText(markdown: markdown, isUser: message.isUser)
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                switch block {
+                case .text(let text):
+                    Text(text)
+                        .font(.body)
+                        .foregroundStyle(message.isUser ? .white : .primary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                case .image(let url, let caption):
-                    RemoteMarkdownImage(url: url, caption: caption,
-                                        allImageURLs: model.conversationMarkdownImageURLs)
+                case .table(let header, let rows):
+                    CompactTable(header: header, rows: rows,
+                                 tint: message.isUser ? .white : .primary)
+                case .code(let code):
+                    CompactCode(code: code, tint: message.isUser ? .white : .primary)
+                case .image(let destination, let alt):
+                    if let url = model.markdownImageURL(for: destination) {
+                        RemoteMarkdownImage(url: url,
+                                            caption: alt.isEmpty ? nil : alt,
+                                            allImageURLs: model.conversationMarkdownImageURLs)
+                            .frame(maxWidth: 300, alignment: .leading)
+                    } else {
+                        Text(alt.isEmpty ? "[图片]" : "[图片] \(alt)")
+                            .font(.footnote)
+                            .foregroundStyle(message.isUser ? .white.opacity(0.8) : .secondary)
+                    }
                 }
             }
         }
@@ -287,8 +309,12 @@ struct MessageRow: View {
             ForEach(Array(model.markdownSegments(message.text).enumerated()), id: \.offset) { _, segment in
                 switch segment {
                 case .text(let markdown):
-                    SelectableMessageText(markdown: markdown, isUser: message.isUser)
-                        .layoutDebug("C4", text: LayoutDebug.font(.body))
+                    MarkdownBody(text: markdown, foreground: message.isUser ? .white : .primary)
+                .equatable()
+                .layoutDebug("C4", text: LayoutDebug.font(.body))
+                        // 绿色气泡里选区高亮默认取全局绿色 tint → 选中几乎看不出来。
+                        // 保持同一绿色色系，用更浅的薄荷绿做选区高亮，和深绿气泡形成明暗对比；
+                        .tint(message.isUser ? Color(red: 0.66, green: 0.95, blue: 0.84) : nil)
                 case .image(let url, let caption):
                     RemoteMarkdownImage(url: url, caption: caption,
                                         allImageURLs: model.conversationMarkdownImageURLs)
@@ -424,7 +450,19 @@ struct MessageRow: View {
                 // 兜底：气泡内容再宽也不能超过「行宽 - 44」，否则会把整页撑宽、
                 // 把底部输入栏的发送按钮推出屏幕（2026-11-24）。这里只封顶、不强制撑满，
                 .frame(maxWidth: maxBubbleWidth, alignment: .leading)
+                .onLongPressGesture(minimumDuration: 0.45) {
+                    guard !isSelecting else { return }
+                    // 触点拿不到时按整条选中；用户再拖把手缩小范围。
+                    model.selectingMessageId = message.id
+                }
                 if !message.isUser { Spacer(minLength: 44) }
+            }
+            if isSelecting {
+                Button(L10n.t("完成")) { model.selectingMessageId = nil }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 2)
             }
             if message.isPending, let state = model.pendingSendState(for: message) {
                 PendingSendStatusView(message: message, model: model, state: state)

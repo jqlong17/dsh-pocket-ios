@@ -21,6 +21,14 @@ import DSHKit
 struct SelectableMessageText: UIViewRepresentable {
     let markdown: String
     let isUser: Bool
+    /// 长按进入选择时的触点（本地坐标）：切换后选中手指下的词，少一次手势。
+    var initialSelectionPoint: CGPoint?
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        var didPreselect = false
+    }
 
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
@@ -48,6 +56,35 @@ struct SelectableMessageText: UIViewRepresentable {
             || view.attributedText.length != attributed.length {
             view.attributedText = attributed
         }
+        if !context.coordinator.didPreselect {
+            context.coordinator.didPreselect = true
+            // 切换那一刻的触点拿不到（SwiftUI 长按回调不带坐标），先整条选中：
+            // 系统菜单立刻可用（复制），用户再拖把手缩小到想要的段落。
+            DispatchQueue.main.async {
+                view.layoutIfNeeded()
+                view.selectedRange = NSRange(location: 0, length: (view.text as NSString).length)
+                view.becomeFirstResponder()
+            }
+        }
+    }
+
+    /// 选中触点所在的词（没有词就全选）。用户接着可以拖把手扩展。
+    private static func selectWord(nearest point: CGPoint, in view: UITextView) {
+        view.layoutIfNeeded()
+        guard view.bounds.width > 0 else { return }
+        let clamped = CGPoint(x: min(max(point.x, 0), view.bounds.width - 1),
+                              y: min(max(point.y, 0), max(view.bounds.height - 1, 0)))
+        guard let position = view.closestPosition(to: clamped) else { return }
+        let range = view.tokenizer.rangeEnclosingPosition(position, with: .word, inDirection: .storage(.forward))
+            ?? view.tokenizer.rangeEnclosingPosition(position, with: .paragraph, inDirection: .storage(.forward))
+        if let range {
+            let start = view.offset(from: view.beginningOfDocument, to: range.start)
+            let length = view.offset(from: range.start, to: range.end)
+            view.selectedRange = NSRange(location: start, length: length)
+        } else {
+            view.selectedRange = NSRange(location: 0, length: (view.text as NSString).length)
+        }
+        view.becomeFirstResponder()
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {

@@ -35,6 +35,12 @@ extension ConnectionModel {
         get { activeConversation?.isLoadingConversation ?? false }
         set { activeConversation?.isLoadingConversation = newValue }
     }
+    /// 当前处于「就地选择文本」状态的消息 id（长按进入，点完成退出）。
+    var selectingMessageId: String? {
+        get { activeConversation?.selectingMessageId }
+        set { activeConversation?.selectingMessageId = newValue }
+    }
+
     /// 打开会话时历史基线最终失败（视图据此显示「重试」）。
     var historyLoadFailed: Bool {
         get { activeConversation?.historyLoadFailed ?? false }
