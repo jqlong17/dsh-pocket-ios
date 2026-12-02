@@ -16,6 +16,73 @@ import UserNotifications
 
 extension ConnectionModel {
 
+    /// 触点 → 原文偏移：命中旧渲染的文本 run，用同宽度测量出字符索引，
+    /// 再按「该行文字」回原文定位。失败返回 nil（调用方退回比例映射）。
+    func rawOffset(forMessage id: String, windowPoint: CGPoint) -> Int? {
+        guard let message = messages.first(where: { $0.id == id }),
+              let frames = messageRunFrames[id], !frames.isEmpty else {
+            recordDiagnostic("定位失败：没有 run frame")
+            return nil
+        }
+        guard let run = frames.first(where: { $0.frame.contains(windowPoint) }), run.frame.width > 1 else {
+            let rects = frames.map { "(\(Int($0.frame.minX)),\(Int($0.frame.minY)),\(Int($0.frame.width))x\(Int($0.frame.height)))" }
+            recordDiagnostic("定位失败：点 \(Int(windowPoint.x)),\(Int(windowPoint.y)) 不在 run 内 \(rects)")
+            return nil
+        }
+        let local = CGPoint(x: windowPoint.x - run.frame.minX, y: windowPoint.y - run.frame.minY)
+
+        let probe = UITextView()
+        probe.font = UIFont.preferredFont(forTextStyle: .body)
+        probe.textContainerInset = .zero
+        probe.textContainer.lineFragmentPadding = 0
+        probe.isScrollEnabled = false
+        probe.text = run.plainText
+        probe.frame = CGRect(origin: .zero, size: CGSize(width: run.frame.width, height: 20000))
+        probe.layoutIfNeeded()
+        guard let position = probe.closestPosition(to: local) else { return nil }
+        let index = probe.offset(from: probe.beginningOfDocument, to: position)
+
+        var offset = 0
+        for line in run.plainText.components(separatedBy: "\n") {
+            if index <= offset + line.count {
+                var candidate = line.trimmingCharacters(in: .whitespaces)
+                // 渲染时加的装饰字符（列表 •、引用 ▍、引用/列表的 - * >）在原文里没有，先剥掉。
+                while let first = candidate.first, "•▍-*> \t".contains(first) {
+                    candidate.removeFirst()
+                }
+                candidate = candidate.trimmingCharacters(in: .whitespaces)
+                guard candidate.count >= 3 else { return nil }
+                guard let range = message.text.range(of: String(candidate.prefix(12))) else {
+                    recordDiagnostic("定位失败：行首在原文找不到「\(candidate.prefix(16))」")
+                    return nil
+                }
+                return message.text.distance(from: message.text.startIndex, to: range.lowerBound)
+            }
+            offset += line.count + 1
+        }
+        return nil
+    }
+
+    /// 滚动视图上的长按：按窗口坐标命中消息，进入该条的选择模式并记住触点。
+    @MainActor
+    func handleMessageLongPress(at windowPoint: CGPoint) {
+        // 已经处于选择模式时，长按归文本框自己（用于再次选词/拖选把手），
+        // 否则我们的窗口识别器会把每次长按都当成「重新定位」，看起来像选不中。
+        guard selectingMessageId == nil else { return }
+        guard let hit = messageFrames.first(where: { $0.value.contains(windowPoint) }) else { return }
+        messagePressPoint = CGPoint(x: windowPoint.x - hit.value.minX,
+                                    y: windowPoint.y - hit.value.minY)
+        messagePressWindowPoint = windowPoint
+        messageRenderedHeight = hit.value.height
+        // 先算好原文偏移再切换：否则视图先按「无偏移」渲染一次，就再也不会更新了。
+        messageSelectionRawOffset = rawOffset(forMessage: hit.key, windowPoint: windowPoint)
+        selectingMessageId = hit.key
+        let offsetText = messageSelectionRawOffset.map { "\($0)" } ?? "nil"
+        let total = messages.first(where: { $0.id == hit.key })?.text.count ?? 0
+        let runs = messageRunFrames[hit.key]?.count ?? -1
+        recordDiagnostic("长按消息进入选择：y=\(Int(messagePressPoint?.y ?? 0))/h\(Int(messageRenderedHeight)) offset=\(offsetText)/\(total) runs=\(runs)")
+    }
+
     @MainActor
     func mergeSteps(from records: [[String: Any]]) {
         // 问答卡回复是「已回答」的持久证据：先结算，再重放步骤。

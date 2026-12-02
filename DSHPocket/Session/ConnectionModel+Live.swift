@@ -499,18 +499,6 @@ extension ConnectionModel {
         questionInbox.noteAsked(callId: callId, turn: turn, arguments: arguments)
     }
 
-    /// 滚动视图上的长按：按窗口坐标命中消息，进入该条的选择模式并记住触点。
-    @MainActor
-    func handleMessageLongPress(at windowPoint: CGPoint) {
-        guard let hit = messageFrames.first(where: { $0.value.contains(windowPoint) }) else { return }
-        messagePressPoint = CGPoint(x: windowPoint.x - hit.value.minX,
-                                    y: windowPoint.y - hit.value.minY)
-        messagePressWindowPoint = windowPoint
-        messageSelectionRawOffset = nil
-        messageRenderedHeight = hit.value.height
-        selectingMessageId = hit.key
-        recordDiagnostic("长按消息进入选择：y=\(Int(messagePressPoint?.y ?? 0))/h\(Int(messageRenderedHeight))")
-    }
 
     /// 用户点卡片右上角「关闭」：只在本机收起，不当作回答，也不再自动弹回。
     @MainActor

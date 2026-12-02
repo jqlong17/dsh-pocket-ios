@@ -220,7 +220,8 @@ final class DemoFlowUITests: XCTestCase {
         app.launchEnvironment["DSH_OPEN"] = "demo-1"
         app.launch()
         let before = XCTAttachment(screenshot: app.screenshot()); before.name = "before"; before.lifetime = .keepAlways; add(before)
-        let target = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "搞定了")).firstMatch
+        // 选一条靠后的文字（引用行），用来验证定位不是永远落在第一行
+        let target = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "加浅色底")).firstMatch
         XCTAssertTrue(target.waitForExistence(timeout: 15), "示例消息没出现")
         target.press(forDuration: 0.8)
         let textView = app.textViews["message-selectable-text"].firstMatch

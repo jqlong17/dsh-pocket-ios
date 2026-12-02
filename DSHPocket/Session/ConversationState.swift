@@ -38,6 +38,8 @@ final class ConversationState {
     var messageRenderedHeight: CGFloat = 0
     /// 触点对应的原文字符偏移（逐行映射算出来；nil 时退回按比例映射）。
     var messageSelectionRawOffset: Int?
+    /// 每条消息旧渲染里文本 run 的 frame + 纯文本（逐行定位用）。
+    var messageRunFrames: [String: [MarkdownRunFrame]] = [:]
     var conversationError: String?
     var isTurnRunning = false
     var turnStartedAt: Date?

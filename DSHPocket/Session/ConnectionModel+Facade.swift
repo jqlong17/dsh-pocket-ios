@@ -51,6 +51,10 @@ extension ConnectionModel {
         get { activeConversation?.messageSelectionRawOffset }
         set { activeConversation?.messageSelectionRawOffset = newValue }
     }
+    var messageRunFrames: [String: [MarkdownRunFrame]] {
+        get { activeConversation?.messageRunFrames ?? [:] }
+        set { activeConversation?.messageRunFrames = newValue }
+    }
     var messageRenderedHeight: CGFloat {
         get { activeConversation?.messageRenderedHeight ?? 0 }
         set { activeConversation?.messageRenderedHeight = newValue }
