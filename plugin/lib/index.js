@@ -2377,7 +2377,10 @@ function guessProto(req, host) {
           record.lastUsedAt = Date.now()
           await saveDevices(devices)
           await logLine('refresh ok')
-          res.writeHead(302, { location: target, 'cache-control': 'no-store' })
+          // 303（不是 302）：意思是「用 GET 去取这个地址」。
+          // 302 + POST 时 URLSession 会沿用 POST，打到只接受 GET 的登录地址上
+          // 得到 405 → 永远拿不到 dsh-auth → App 一直「未连接」（2026-12-02 实测）。
+          res.writeHead(303, { location: target, 'cache-control': 'no-store' })
           res.end()
           return
         }

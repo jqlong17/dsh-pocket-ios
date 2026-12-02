@@ -385,7 +385,11 @@ extension ConnectionModel {
         // 地址可能来自 Keychain（重装后沙盒被清），所以不只看 UserDefaults。
         let hasAddress = UserDefaults.standard.string(forKey: Self.savedServerAddressKey) != nil
             || ConnectionVault.loadAddress() != nil
-        guard hasAddress, let base = try? Self.serverURL(from: connection.serverAddress) else { return }
+        guard hasAddress, let base = try? Self.serverURL(from: connection.serverAddress) else {
+            DiagFileLog.log("restore skip: no address")
+            return
+        }
+        DiagFileLog.log("restore start \(DSHURL.redactedAddress(connection.serverAddress))")
         // 恢复登录态：沙盒被清后 cookie 会丢，从 Keychain 放回，避免重新扫码。
         ConnectionVault.restoreAuthCookies(to: base, address: connection.serverAddress)
         do {
@@ -394,6 +398,7 @@ extension ConnectionModel {
             connection.errorMessage = nil
             // 普通恢复也要注册 APNs——App 正常启动走的就是这条。
         } catch {
+            DiagFileLog.log("restore fetch fail: \(error.localizedDescription)")
             // cookie 失效（DSH 重启、或重装后沙盒里的 cookie 被清）：
             // 只要 Keychain 里还留着长期设备凭证，就先静默换一张新票再试。
             // 之前这里只 applyConnectError，等于把「免扫码」的能力浪费了——
@@ -410,7 +415,47 @@ extension ConnectionModel {
                     syncCurrentHostIdWithConnection()
                     return
                 } catch {
+                    DiagFileLog.log("restore refresh fail: \(error.localizedDescription)")
                     // 换票成功但拉会话仍失败，继续走下面的错误上报
+                }
+            }
+            // 回退：当前地址不可用（换了网络/端口变了）时，换同主机其它地址再试。
+            // 以前这里直接判失败，于是「存的局域网地址失效」会让整台机器显示未连接，
+            // 哪怕它的 Tailscale 地址是好的（2026-12-02 真机：Mac 的 LAN IP 从
+            // 192.168.1.12 变成 10.56.167.232，恢复就卡在旧地址上）。
+            if let host = hosts.first(where: { $0.id == currentHostId }) {
+                for endpoint in host.endpoints where endpoint.address != connection.serverAddress {
+                    guard let altBase = try? Self.serverURL(from: endpoint.address) else { continue }
+                    ConnectionVault.restoreAuthCookies(to: altBase, address: endpoint.address)
+                    connection.serverAddress = endpoint.address
+                    // 诊断：先探一次 /api/session/list 的原始响应（状态码 + 前 80 字），
+                    // 用来区分「401 登录页」与「HTML 首页」这种非 JSON 响应。
+                    let probe = try? await URLSession.shared.data(
+                        for: URLRequest(url: altBase.appending(path: "api/session/list")))
+                    if let probe {
+                        let code = (probe.1 as? HTTPURLResponse)?.statusCode ?? -1
+                        let head = String(decoding: probe.0.prefix(80), as: UTF8.self).replacingOccurrences(of: "\n", with: " ")
+                        DiagFileLog.log("restore probe \(code) \(head)")
+                    }
+                    if (try? await fetchSessions()) != nil {
+                        connection.isConnected = true
+                        connection.errorMessage = nil
+                        recordEndpoint(endpoint.address)
+                        syncCurrentHostIdWithConnection()
+                        DiagFileLog.log("restore fallback ok \(DSHURL.redactedAddress(endpoint.address))")
+                        return
+                    }
+                    if ConnectionVault.loadDeviceToken(for: endpoint.address) != nil, await tryRefreshAuth() {
+                        if (try? await fetchSessions()) != nil {
+                            connection.isConnected = true
+                            connection.errorMessage = nil
+                            recordEndpoint(endpoint.address)
+                            syncCurrentHostIdWithConnection()
+                            DiagFileLog.log("restore fallback ok (refresh) \(DSHURL.redactedAddress(endpoint.address))")
+                            return
+                        }
+                    }
+                    DiagFileLog.log("restore fallback fail \(DSHURL.redactedAddress(endpoint.address))")
                 }
             }
             connection.isConnected = false

@@ -76,6 +76,18 @@ extension ConnectionModel {
         return result
     }
 
+    /// 换票时不要自动跟随 302：插件返回的是登录地址，客户端必须用 **GET** 去取，
+    /// DSH 才会种下 dsh-auth。自动跟随会沿用 POST → 405 → 永远拿不到 cookie
+    /// （2026-12-02 实测：curl 手动 GET 后 /api/session/list 立刻 200）。
+    private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
     @MainActor
     private func performRefresh(for address: String) async -> Bool {
         guard let token = ConnectionVault.loadDeviceToken(for: address),
@@ -92,8 +104,10 @@ extension ConnectionModel {
         request.setValue(token, forHTTPHeaderField: "x-dsh-pocket-device")
         request.timeoutInterval = 10
         request.httpShouldHandleCookies = true
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let http = response as? HTTPURLResponse, (200..<400).contains(http.statusCode) else {
+        let session = URLSession(configuration: .default, delegate: NoRedirectDelegate(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        guard let (data, response) = try? await session.data(for: request),
+              let http = response as? HTTPURLResponse else {
             recordDiagnostic("设备凭证换票失败：请求未成功")
             return false
         }
@@ -101,6 +115,12 @@ extension ConnectionModel {
         // 这条通道本来就要走（换票），所以不额外增加请求。
         if let machine = http.value(forHTTPHeaderField: "x-dsh-machine"), !machine.isEmpty {
             learnMachine(machine, for: address)
+        }
+        // 3xx：用 GET 跟一次，让 DSH 种下新的 dsh-auth（POST 会被拒 405）
+        if (300..<400).contains(http.statusCode),
+           let location = http.value(forHTTPHeaderField: "Location"),
+           let target = URL(string: location, relativeTo: base)?.absoluteURL {
+            _ = try? await URLSession.shared.data(for: URLRequest(url: target))
         }
         // 必须是新换到的 cookie：请求前已清空旧 cookie，这里能查到就是新的。
         let fresh = HTTPCookieStorage.shared.cookies(for: base)?
