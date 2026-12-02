@@ -23,6 +23,7 @@ struct AppSettingsSheet: View {
     /// 复制诊断后的短暂反馈：按钮图标从听诊器变成对勾。
     /// 放在设置里而不是会话页，是因为连不上时根本没有会话可进——
     /// 而「连不上」恰恰是最需要诊断的时候（2026-11-15 用户反馈）。
+    @AppStorage(TextSizePreference.storageKey) private var textSizeRaw = TextSizePreference.small.rawValue
     @State private var diagnosticsCopied = false
     @State private var showingDisconnectConfirm = false
     @State private var showingPrivacy = false
@@ -56,16 +57,23 @@ struct AppSettingsSheet: View {
         let workspaces: [PocketWorkspace]
         let failure: String?
     }
-
     private var versionText: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
         return "\(version) (\(build))"
     }
-
     var body: some View {
         NavigationStack {
             Form {
+                Section(L10n.t("外观")) {
+                    Picker(L10n.t("字号"), selection: $textSizeRaw) {
+                        ForEach(TextSizePreference.allCases) { size in
+                            Text(size.title).tag(size.rawValue)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
                 // 三块职责分开：主机（哪台机器）→ 地址（这台机器怎么连）→ 添加（新的）。
                 // 之前把「当前连接」和「主机列表」拆成两块，同一件事说了两遍。
                 Section {

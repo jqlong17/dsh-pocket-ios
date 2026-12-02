@@ -71,6 +71,7 @@
 		D1CFA11E0000000000000048 /* WorkspaceDragModifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E0000000000000047 /* WorkspaceDragModifier.swift */; };
 		D1CFA11E000000000000004A /* WorkspaceReorderSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E0000000000000049 /* WorkspaceReorderSheet.swift */; };
 		D1CFA11E000000000000004C /* DiagFileLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E000000000000004B /* DiagFileLog.swift */; };
+		DA94ABD7DE654E99BB9A243A /* TextSizePreference.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA2DBAD4D8E54F9DB0A475D0 /* TextSizePreference.swift */; };
 		B0AB750876C341D8AB4B3810 /* DisconnectedBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C12645E8F6549B0920B23A0 /* DisconnectedBanner.swift */; };
 		D00A120E8C0E4493847D541C /* SettingsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05BE1B8E791140E18FB88D41 /* SettingsTabView.swift */; };
 		2BC40278314E436BB15FA154 /* AppTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0316A240BA3410E87055E6D /* AppTab.swift */; };
@@ -204,6 +205,7 @@
 		D1CFA11E0000000000000047 /* WorkspaceDragModifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceDragModifier.swift; sourceTree = "<group>"; };
 		D1CFA11E0000000000000049 /* WorkspaceReorderSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceReorderSheet.swift; sourceTree = "<group>"; };
 		D1CFA11E000000000000004B /* DiagFileLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagFileLog.swift; sourceTree = "<group>"; };
+		DA2DBAD4D8E54F9DB0A475D0 /* TextSizePreference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TextSizePreference.swift"; sourceTree = "<group>"; };
 		8C12645E8F6549B0920B23A0 /* DisconnectedBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Views/DisconnectedBanner.swift"; sourceTree = "<group>"; };
 		05BE1B8E791140E18FB88D41 /* SettingsTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Views/Tabs/SettingsTabView.swift"; sourceTree = "<group>"; };
 		A0316A240BA3410E87055E6D /* AppTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppTab.swift"; sourceTree = "<group>"; };
@@ -409,6 +411,7 @@
 				AB1A6B9FB357E266C42F477A /* CompletionNotifier.swift */,
 				27FDC7CB731962834253EE21 /* ConnectionError.swift */,
 				D1CFA11E0000000000000001 /* ConnectFailureMessage.swift */,
+				DA2DBAD4D8E54F9DB0A475D0 /* TextSizePreference.swift */,
 				A0316A240BA3410E87055E6D /* AppTab.swift */,
 				318E4B662503E27FF3D68E6A /* ConversationHeightKey.swift */,
 				A183FD8FD15973AEBC183F71 /* DebugLaunch.swift */,
@@ -708,6 +711,7 @@
 				D1CFA11E0000000000000048 /* WorkspaceDragModifier.swift in Sources */,
 				D1CFA11E000000000000004A /* WorkspaceReorderSheet.swift in Sources */,
 				D1CFA11E000000000000004C /* DiagFileLog.swift in Sources */,
+				DA94ABD7DE654E99BB9A243A /* TextSizePreference.swift in Sources */,
 				B0AB750876C341D8AB4B3810 /* DisconnectedBanner.swift in Sources */,
 				D00A120E8C0E4493847D541C /* SettingsTabView.swift in Sources */,
 				2BC40278314E436BB15FA154 /* AppTab.swift in Sources */,

@@ -74,6 +74,11 @@ enum L10n {
         String(format: t(format), arguments: args)
     }
     static let en: [String: String] = [
+        "小": "Small",
+        "标准": "Default",
+        "大": "Large",
+        "外观": "Appearance",
+        "字号": "Text size",
         "我": "Me",
         "换连接": "Change connection",
         "正在重连…": "Reconnecting…",

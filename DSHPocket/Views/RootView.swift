@@ -24,6 +24,7 @@ struct RootView: View {
     @State private var languageRevision = 0
     @State private var showingOnboarding = false
     @State private var selectedTab: AppTab = .sessions
+    @AppStorage(TextSizePreference.storageKey) private var textSizeRaw = TextSizePreference.small.rawValue
     @State private var showingConnect = false
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -35,6 +36,7 @@ struct RootView: View {
                 .tag(AppTab.settings)
         }
         .tint(Color(red: 0.08, green: 0.48, blue: 0.37))
+        .dynamicTypeSize((TextSizePreference(rawValue: textSizeRaw) ?? .small).dynamicTypeSize)
     }
 
     /// 会话 tab：**原封不动**搬过来（含 .task/.onAppear/.onChange 等所有修饰符），
