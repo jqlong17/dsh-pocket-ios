@@ -488,6 +488,14 @@ extension ConnectionModel {
     /// 用指定地址探一次会话列表：能拉到就说明网络、登录态、DSH 三者都正常。
     @MainActor
     func probeSessions(at url: URL) async -> Bool {
+        // 先判「服务器有没有应答」，再判「能不能拿会话」。
+        // 401/403 是**服务端应答了**（只是没登录态），必须算可达 ——
+        // 以前把 401 当失败，于是 cookie 一过期，所有地址都探成「不可达」，
+        // 切换逻辑就再也不动了（2026-12-02 真机：probe 公网 ok=false 但耗时仅 66ms）。
+        if let (_, response) = try? await URLSession.shared.data(for: URLRequest(url: url)),
+           let http = response as? HTTPURLResponse, http.statusCode < 500 {
+            return true
+        }
         do {
             _ = try await DSHClient(baseURL: url).sessions()
             return true

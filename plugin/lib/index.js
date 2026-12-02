@@ -18,7 +18,7 @@ import { listPeerSessions, sayToPeer } from './peer-client.js'
 import { registerRemoteTools } from './remote-tools.js'
 import net from 'node:net'
 import { snapshotFromTelemetry, messageDescriptor, buildTag, isSnapshotFresh } from './connection-tags.js'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { randomInt } from 'node:crypto'
 import { clientKey, createLoginLimiter, randomPin } from './pin-policy.js'
@@ -148,15 +148,41 @@ function instanceDir() {
   const key = dshWebPortRef ?? ctx?.webServer?.port ?? 'default'
   return join(LOG_DIR, 'instances', String(key))
 }
-function currentInstance() {
-  if (!instanceState) {
+  function previousInstanceState() {
     try {
-      instanceStateDir = instanceDir()
-      instanceState = loadInstance(instanceStateDir)
-    } catch { instanceState = null }
+      const root = join(LOG_DIR, 'instances')
+      if (!existsSync(root)) return null
+      let best = null
+      for (const name of readdirSync(root)) {
+        const file = join(root, name, 'instance.json')
+        if (!existsSync(file)) continue
+        try {
+          const data = JSON.parse(readFileSync(file, 'utf8'))
+          if (!data?.id) continue
+          if (!best || String(data.createdAt ?? '') > String(best.createdAt ?? '')) best = data
+        } catch { /* 坏文件跳过 */ }
+      }
+      return best
+    } catch { return null }
   }
-  return instanceState
-}
+
+  function currentInstance() {
+    if (!instanceState) {
+      try {
+        instanceStateDir = instanceDir()
+        if (!existsSync(join(instanceStateDir, 'instance.json'))) {
+          const previous = previousInstanceState()
+          if (previous?.id) {
+            mkdirSync(instanceStateDir, { recursive: true })
+            writeFileSync(join(instanceStateDir, 'instance.json'),
+              `${JSON.stringify({ ...previous, requestedPort: null, actualPort: null, migratedFrom: 'port-keyed' }, null, 2)}\n`)
+          }
+        }
+        instanceState = loadInstance(instanceStateDir)
+      } catch { instanceState = null }
+    }
+    return instanceState
+  }
 
 // 一次性配对 token 有效期。10 分钟：手机端要经历「看到码 → 掏出手机 →
 // 从相册选图 / 对准扫码 → 等隧道冷启动」，实测 5 分钟在服务器 + 相册导入
@@ -1822,7 +1848,14 @@ function logAccess(req, res) {
       // 放在 listen 回调里，proxyPort 已经是内核分配的真实值。
       void (async () => {
         try {
-          if ((await readMode()) === 'tailscale') {
+          // 只要 serve 里已经配过任何代理，就必须在启动时对齐到当前端口；
+          // 不然后台改过 mode（lan/cloudflare）后，serve 会一直指着上一个端口，
+          // 手机走 ts.net 就是 502（2026-12-02 实测：serve 指 34900，实际监听 3091）。
+          let serveConfigured = false
+          try {
+            serveConfigured = Boolean(parseServeStatus(await tailscale(['serve', 'status'])).url)
+          } catch { /* tailscale 不可用时忽略 */ }
+          if ((await readMode()) === 'tailscale' || serveConfigured) {
             const serve = await ensureTailscaleServe(proxyPort)
             await logLine(`监听后就绪对齐 serve: ${serve.ok ? serve.url : serve.error}（端口 ${proxyPort}）`)
             // 证书未就绪/未登录时不放弃：按退避节奏重试，直到成功或用尽次数。
