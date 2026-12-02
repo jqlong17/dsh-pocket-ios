@@ -18,9 +18,10 @@ final class MemoryTests: XCTestCase {
     func testSnapshotParsesEntriesAndInjectionFlag() throws {
         let data = json([
             "ok": true,
+            "enabled": true,
             "injected": true,
             "entries": [
-                ["id": "m_1", "text": "先给结论", "category": "preference",
+                ["id": "m_1", "text": "先给结论", "category": "preference", "scope": "global",
                  "source": "user", "createdAt": 10, "updatedAt": 20],
                 ["id": "m_2", "text": "我在做 DSH Pocket", "category": "project",
                  "source": "agent", "createdAt": 11, "updatedAt": 12],
@@ -28,7 +29,9 @@ final class MemoryTests: XCTestCase {
         ])
         let snapshot = try MemoryDecoding.snapshot(from: data)
         XCTAssertEqual(snapshot.entries.count, 2)
+        XCTAssertTrue(snapshot.enabled)
         XCTAssertTrue(snapshot.injected)
+        XCTAssertEqual(snapshot.entries[0].scope, "global")
         XCTAssertEqual(snapshot.entries[0].text, "先给结论")
         XCTAssertEqual(snapshot.entries[0].category, "preference")
         XCTAssertFalse(snapshot.entries[0].isFromAgent)
@@ -99,5 +102,36 @@ final class MemoryTests: XCTestCase {
         let sent = try JSONSerialization.jsonObject(with: transport.requests.last?.httpBody ?? Data()) as? [String: Any]
         XCTAssertEqual(sent?["text"] as? String, "先给结论")
         XCTAssertEqual(sent?["category"] as? String, "preference")
+    }
+}
+
+extension MemoryTests {
+    func testSetMemoryEnabledSendsPatch() async throws {
+        let body = (try? JSONSerialization.data(withJSONObject: ["ok": true, "enabled": true])) ?? Data()
+        let transport = FlakyHTTPTransport { _ in .success((200, body)) }
+        let enabled = try await client(transport).setMemoryEnabled(true)
+        XCTAssertTrue(enabled)
+        XCTAssertEqual(transport.requests.last?.httpMethod, "PATCH")
+        XCTAssertEqual(transport.requests.last?.url?.path, "/dsh-pocket-ios/memory/settings")
+        let sent = try JSONSerialization.jsonObject(with: transport.requests.last?.httpBody ?? Data()) as? [String: Any]
+        XCTAssertEqual(sent?["enabled"] as? Bool, true)
+    }
+
+    func testProjectScopeSendsPath() async throws {
+        let body = (try? JSONSerialization.data(withJSONObject: [
+            "ok": true,
+            "entry": ["id": "m_3", "text": "用 pnpm", "category": "project",
+                      "scope": "project:/Users/me/proj", "source": "user",
+                      "createdAt": 1, "updatedAt": 1],
+        ])) ?? Data()
+        let transport = FlakyHTTPTransport { _ in .success((200, body)) }
+        let entry = try await client(transport).addMemory(
+            text: "用 pnpm", category: "project",
+            scope: "project", projectPath: "/Users/me/proj"
+        )
+        XCTAssertEqual(entry.scope, "project:/Users/me/proj")
+        let sent = try JSONSerialization.jsonObject(with: transport.requests.last?.httpBody ?? Data()) as? [String: Any]
+        XCTAssertEqual(sent?["scope"] as? String, "project")
+        XCTAssertEqual(sent?["path"] as? String, "/Users/me/proj")
     }
 }

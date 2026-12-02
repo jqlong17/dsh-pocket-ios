@@ -42,6 +42,8 @@ enum MemoryCategory: String, CaseIterable, Identifiable, Sendable {
 @Observable
 final class MemoryModel {
     private(set) var entries: [MemoryEntry] = []
+    /// 这台电脑上的总开关。关闭时 tab 只显示引导，不展示/编辑条目。
+    private(set) var enabled = false
     private(set) var injected = true
     private(set) var isLoading = false
     private(set) var didLoad = false
@@ -55,10 +57,21 @@ final class MemoryModel {
         self.client = client
     }
 
-    func entries(in category: MemoryCategory) -> [MemoryEntry] {
-        entries
-            .filter { $0.category == category.rawValue }
-            .sorted { $0.updatedAt > $1.updatedAt }
+    /// 全局记忆（`scope == "global"`）。
+    var globalEntries: [MemoryEntry] {
+        entries.filter { $0.scope == "global" }.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    /// 按项目分组的记忆，按路径排序；组内按更新时间倒序。
+    var projectGroups: [(path: String, entries: [MemoryEntry])] {
+        var byPath: [String: [MemoryEntry]] = [:]
+        for entry in entries where entry.scope.hasPrefix("project:") {
+            let path = String(entry.scope.dropFirst("project:".count))
+            byPath[path, default: []].append(entry)
+        }
+        return byPath.keys.sorted().map { path in
+            (path, byPath[path, default: []].sorted { $0.updatedAt > $1.updatedAt })
+        }
     }
 
     var isEmpty: Bool { entries.isEmpty }
@@ -74,6 +87,7 @@ final class MemoryModel {
         do {
             let snapshot = try await client.memory()
             entries = snapshot.entries.sorted { $0.updatedAt > $1.updatedAt }
+            enabled = snapshot.enabled
             injected = snapshot.injected
             isOffline = false
             didLoad = true
@@ -87,10 +101,16 @@ final class MemoryModel {
         }
     }
 
-    func add(text: String, category: MemoryCategory) async -> Bool {
+    func add(text: String, category: MemoryCategory,
+             projectPath: String? = nil) async -> Bool {
         guard let client else { return false }
         do {
-            _ = try await client.addMemory(text: text, category: category.rawValue)
+            _ = try await client.addMemory(
+                text: text,
+                category: category.rawValue,
+                scope: projectPath == nil ? "global" : "project",
+                projectPath: projectPath
+            )
             await load()
             return true
         } catch {
@@ -99,11 +119,29 @@ final class MemoryModel {
         }
     }
 
-    func update(id: String, text: String, category: MemoryCategory) async -> Bool {
+    func update(id: String, text: String, category: MemoryCategory,
+                projectPath: String? = nil) async -> Bool {
         guard let client else { return false }
         do {
-            _ = try await client.updateMemory(id: id, text: text, category: category.rawValue)
+            _ = try await client.updateMemory(
+                id: id,
+                text: text,
+                category: category.rawValue,
+                scope: projectPath == nil ? "global" : "project",
+                projectPath: projectPath
+            )
             await load()
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func setEnabled(_ value: Bool) async -> Bool {
+        guard let client else { return false }
+        do {
+            enabled = try await client.setMemoryEnabled(value)
             return true
         } catch {
             errorMessage = error.localizedDescription

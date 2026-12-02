@@ -79,6 +79,8 @@
 		D00A120E8C0E4493847D541C /* SettingsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05BE1B8E791140E18FB88D41 /* SettingsTabView.swift */; };
 		A1B2C3D4E5F60718293A4D02 /* MemoryModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D01 /* MemoryModel.swift */; };
 		A1B2C3D4E5F60718293A4D04 /* MemoryTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D03 /* MemoryTabView.swift */; };
+		A1B2C3D4E5F60718293A4D06 /* AppSettingsSheet+Memory.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D05 /* AppSettingsSheet+Memory.swift */; };
+		A1B2C3D4E5F60718293A4D08 /* MemoryExplainerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D07 /* MemoryExplainerView.swift */; };
 		2BC40278314E436BB15FA154 /* AppTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0316A240BA3410E87055E6D /* AppTab.swift */; };
 		D1CFA11E000000000000004E /* RenameSessionSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E000000000000004D /* RenameSessionSheet.swift */; };
 		22CEEF6086235C79AF9AFB38 /* ConnectionModel+Demo.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC99A85848E67A75443E856D /* ConnectionModel+Demo.swift */; };
@@ -220,6 +222,8 @@
 		05BE1B8E791140E18FB88D41 /* SettingsTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Views/Tabs/SettingsTabView.swift"; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4D01 /* MemoryModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryModel.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4D03 /* MemoryTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tabs/MemoryTabView.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4D05 /* AppSettingsSheet+Memory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppSettingsSheet+Memory.swift"; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4D07 /* MemoryExplainerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryExplainerView.swift; sourceTree = "<group>"; };
 		A0316A240BA3410E87055E6D /* AppTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppTab.swift"; sourceTree = "<group>"; };
 		D1CFA11E000000000000004D /* RenameSessionSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenameSessionSheet.swift; sourceTree = "<group>"; };
 		DC99A85848E67A75443E856D /* ConnectionModel+Demo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ConnectionModel+Demo.swift"; sourceTree = "<group>"; };
@@ -470,6 +474,8 @@
 				8C12645E8F6549B0920B23A0 /* DisconnectedBanner.swift */,
 				05BE1B8E791140E18FB88D41 /* SettingsTabView.swift */,
 				A1B2C3D4E5F60718293A4D03 /* MemoryTabView.swift */,
+				A1B2C3D4E5F60718293A4D05 /* AppSettingsSheet+Memory.swift */,
+				A1B2C3D4E5F60718293A4D07 /* MemoryExplainerView.swift */,
 				91B78B4F581F4025F6DCD0CE /* AttachmentThumbnail.swift */,
 				663AD79AC0134C7169F385DB /* CameraPicker.swift */,
 				1C85905E6E369E84E7C80FB1 /* ConnectView.swift */,
@@ -742,6 +748,8 @@
 				D00A120E8C0E4493847D541C /* SettingsTabView.swift in Sources */,
 				A1B2C3D4E5F60718293A4D02 /* MemoryModel.swift in Sources */,
 				A1B2C3D4E5F60718293A4D04 /* MemoryTabView.swift in Sources */,
+				A1B2C3D4E5F60718293A4D06 /* AppSettingsSheet+Memory.swift in Sources */,
+				A1B2C3D4E5F60718293A4D08 /* MemoryExplainerView.swift in Sources */,
 				2BC40278314E436BB15FA154 /* AppTab.swift in Sources */,
 				D1CFA11E000000000000004E /* RenameSessionSheet.swift in Sources */,
 				D1CFA11E000000000000000A /* DraftImageStore.swift in Sources */,

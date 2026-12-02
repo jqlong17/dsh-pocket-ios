@@ -31,7 +31,7 @@ struct RootView: View {
             sessionsTab
                 .tabItem { Label(AppTab.sessions.title, systemImage: AppTab.sessions.symbol) }
                 .tag(AppTab.sessions)
-            MemoryTabView(model: model)
+            MemoryTabView(model: model) { selectedTab = .settings }
                 .tabItem { Label(AppTab.memory.title, systemImage: AppTab.memory.symbol) }
                 .tag(AppTab.memory)
             SettingsTabView(model: model)

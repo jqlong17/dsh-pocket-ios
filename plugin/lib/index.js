@@ -1917,36 +1917,80 @@ export function apply(ctx) {
   const handleMemory = async (req, res, urlObject) => {
     await memoryReady
     const prefix = `${CHANNEL}/memory`
-    const id = urlObject.pathname === prefix
-      ? ''
-      : decodeURIComponent(urlObject.pathname.slice(prefix.length + 1))
+    const tail = urlObject.pathname === prefix ? '' : urlObject.pathname.slice(prefix.length + 1)
+    const isSettings = tail === 'settings'
+    const id = isSettings ? '' : decodeURIComponent(tail)
     const fail = (status, code, message) => send(res, status, { ok: false, error: { code, message } })
+    /** 读 JSON body；失败时已回包，返回 null。 */
+    const readPayload = async () => {
+      try {
+        return (await readBody(req)) ?? {}
+      } catch {
+        fail(400, 'bad-body', '请求体不是合法 JSON')
+        return null
+      }
+    }
+    /** 把 scope/path 转成存储里的作用域字符串。 */
+    const scopeFrom = (payload) => {
+      if (payload.scope !== 'project') return 'global'
+      const path = typeof payload.path === 'string' ? payload.path.trim() : ''
+      if (!path.startsWith('/')) {
+        fail(400, 'invalid-scope', '项目记忆需要绝对路径')
+        return null
+      }
+      return `project:${path.replace(/\/+$/, '')}`
+    }
     try {
+      // 记忆总开关：只允许 PATCH，读写都不需要它。
+      if (isSettings) {
+        if (req.method !== 'PATCH') {
+          fail(405, 'method-not-allowed', '不支持的方法')
+          return
+        }
+        const payload = await readPayload()
+        if (!payload) return
+        const result = await memoryStore.setEnabled(payload.enabled === true)
+        send(res, 200, { ok: true, enabled: result.enabled })
+        return
+      }
       if (!id && req.method === 'GET') {
-        send(res, 200, { ok: true, entries: memoryStore.snapshot().entries, injected: memoryState.injected })
+        send(res, 200, {
+          ok: true,
+          enabled: memoryStore.enabled,
+          entries: memoryStore.snapshot().entries,
+          injected: memoryState.injected,
+        })
+        return
+      }
+      // 关闭时只允许看，不允许改：避免用户以为「没生效」却留下了改动。
+      if (!memoryStore.enabled && req.method !== 'GET') {
+        fail(409, 'disabled', '记忆未开启，请先在设置里开启')
         return
       }
       if (!id && req.method === 'POST') {
-        let payload = {}
-        try {
-          payload = (await readBody(req)) ?? {}
-        } catch {
-          fail(400, 'bad-body', '请求体不是合法 JSON')
-          return
-        }
-        const result = await memoryStore.add({ text: payload.text, category: payload.category, source: 'user' })
+        const payload = await readPayload()
+        if (!payload) return
+        const scope = scopeFrom(payload)
+        if (scope === null) return
+        const result = await memoryStore.add({
+          text: payload.text,
+          category: payload.category,
+          scope,
+          source: 'user',
+        })
         send(res, 200, { ok: true, entry: result.entry, duplicate: result.duplicate })
         return
       }
       if (id && req.method === 'PATCH') {
-        let payload = {}
-        try {
-          payload = (await readBody(req)) ?? {}
-        } catch {
-          fail(400, 'bad-body', '请求体不是合法 JSON')
-          return
+        const payload = await readPayload()
+        if (!payload) return
+        const patch = { text: payload.text, category: payload.category }
+        if (payload.scope !== undefined) {
+          const scope = scopeFrom(payload)
+          if (scope === null) return
+          patch.scope = scope
         }
-        const result = await memoryStore.update(id, { text: payload.text, category: payload.category })
+        const result = await memoryStore.update(id, patch)
         send(res, 200, { ok: true, entry: result.entry })
         return
       }

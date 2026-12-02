@@ -114,7 +114,7 @@ test('parseStore survives dirty data and drops duplicates', () => {
 })
 
 test('parseStore returns an empty store for broken JSON', () => {
-  assert.deepEqual(parseStore('{not json'), { version: 1, entries: [] })
+  assert.deepEqual(parseStore('{not json'), { version: 2, enabled: false, entries: [] })
 })
 
 test('prompt text is empty when there is nothing to remember', () => {
@@ -123,8 +123,8 @@ test('prompt text is empty when there is nothing to remember', () => {
 
 test('prompt text lists entries with category prefixes', () => {
   const text = formatForPrompt([
-    { text: '先给结论', category: 'preference', updatedAt: 2 },
-    { text: '用户叫 Ruska', category: 'about', updatedAt: 1 },
+    { text: '先给结论', category: 'preference', scope: 'global', updatedAt: 2 },
+    { text: '用户叫 Ruska', category: 'about', scope: 'global', updatedAt: 1 },
   ])
   assert.match(text, /What you remember about the user/)
   assert.match(text, /- \[preference\] 先给结论/)
@@ -135,6 +135,7 @@ test('prompt text truncates by count and says how many are hidden', () => {
   const entries = Array.from({ length: 5 }, (_, i) => ({
     text: `事实 ${i}`,
     category: 'other',
+    scope: 'global',
     updatedAt: i,
   }))
   const text = formatForPrompt(entries, { maxEntries: 2 })
@@ -146,8 +147,8 @@ test('prompt text truncates by count and says how many are hidden', () => {
 
 test('prompt text truncates by characters', () => {
   const entries = [
-    { text: 'x'.repeat(80), category: 'other', updatedAt: 2 },
-    { text: 'y'.repeat(80), category: 'other', updatedAt: 1 },
+    { text: 'x'.repeat(80), category: 'other', scope: 'global', updatedAt: 2 },
+    { text: 'y'.repeat(80), category: 'other', scope: 'global', updatedAt: 1 },
   ]
   const text = formatForPrompt(entries, { maxChars: 100 })
   assert.equal(text.includes('xxxx'), true)
@@ -181,4 +182,59 @@ test('store writes are serialized', async () => {
   const reloaded = new MemoryStore(file)
   await reloaded.load()
   assert.equal(reloaded.snapshot().entries.length, 3)
+})
+
+test('memory is off by default and can be toggled', async () => {
+  const file = tempFile()
+  const store = new MemoryStore(file)
+  await store.load()
+  assert.equal(store.enabled, false)
+  await store.setEnabled(true)
+  const reloaded = new MemoryStore(file)
+  await reloaded.load()
+  assert.equal(reloaded.enabled, true)
+})
+
+test('prompt text is empty when memory is disabled', () => {
+  const entries = [{ text: '先给结论', category: 'preference', scope: 'global', updatedAt: 1 }]
+  assert.equal(formatForPrompt(entries, { enabled: false }), '')
+  assert.match(formatForPrompt(entries, { enabled: true }), /先给结论/)
+})
+
+test('project memories only appear in their own directory', () => {
+  const entries = [
+    { text: '全局偏好', category: 'preference', scope: 'global', updatedAt: 3 },
+    { text: '项目约定', category: 'project', scope: 'project:/Users/me/proj', updatedAt: 2 },
+    { text: '别的项目', category: 'project', scope: 'project:/Users/me/other', updatedAt: 1 },
+  ]
+  const inside = formatForPrompt(entries, { cwd: '/Users/me/proj/src' })
+  assert.match(inside, /全局偏好/)
+  assert.match(inside, /项目约定/)
+  assert.equal(inside.includes('别的项目'), false)
+
+  const outside = formatForPrompt(entries, { cwd: '/Users/me/elsewhere' })
+  assert.match(outside, /全局偏好/)
+  assert.equal(outside.includes('项目约定'), false)
+})
+
+test('project scope needs an absolute path', () => {
+  assert.throws(
+    () => addEntry({ version: 2, enabled: true, entries: [] }, { text: 'X', scope: 'project:relative/path' }),
+    (error) => error instanceof MemoryError && error.code === 'invalid-scope',
+  )
+})
+
+test('the same text may live in different scopes', () => {
+  const first = addEntry({ version: 2, enabled: true, entries: [] }, { text: '用 pnpm', scope: 'global' })
+  const second = addEntry(first.store, { text: '用 pnpm', scope: 'project:/Users/me/proj' })
+  assert.equal(second.duplicate, false)
+  assert.equal(second.store.entries.length, 2)
+})
+
+test('old memory files without enabled stay off', () => {
+  const parsed = parseStore(JSON.stringify({
+    entries: [{ text: 'A', category: 'preference' }],
+  }))
+  assert.equal(parsed.enabled, false)
+  assert.equal(parsed.entries[0].scope, 'global')
 })

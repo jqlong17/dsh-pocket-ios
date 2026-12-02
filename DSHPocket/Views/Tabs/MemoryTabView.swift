@@ -3,10 +3,12 @@ import DSHKit
 
 /// 第三个 tab：它记得你什么。
 ///
-/// 这一版是记忆实验的第一步：可见、可改、可删，删除后下一轮对话不再出现。
+/// 记忆会改写每一轮请求（注入系统提示），所以默认关闭；关闭时这里只做解释和引导。
 /// 设计取舍见 spec/2026-12-02-1530-memory-tab.md。
 struct MemoryTabView: View {
     @Bindable var model: ConnectionModel
+    /// 关闭态下「去设置开启」：交给 RootView 切到设置 tab。
+    var onOpenSettings: () -> Void = {}
 
     @State private var memory = MemoryModel()
     @State private var showingEditor = false
@@ -16,51 +18,109 @@ struct MemoryTabView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if memory.isLoading && !memory.didLoad {
-                    ProgressView(L10n.t("正在读取记忆…"))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if memory.isEmpty {
-                    emptyState
-                } else {
-                    memoryList
-                }
-            }
-            .navigationTitle(L10n.t("记忆"))
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { beginAdd() } label: {
-                        Image(systemName: "plus")
+            content
+                .navigationTitle(L10n.t("记忆"))
+                .navigationBarTitleDisplayMode(.large)
+                .toolbar {
+                    if memory.enabled {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button { beginAdd() } label: {
+                                Image(systemName: "plus")
+                            }
+                            .disabled(memory.isOffline)
+                            .accessibilityLabel(L10n.t("新增记忆"))
+                        }
                     }
-                    .disabled(memory.isOffline)
-                    .accessibilityLabel(L10n.t("新增记忆"))
                 }
-            }
-            .refreshable { await reload() }
-            .task { await reload() }
-            .onChange(of: model.connection.isConnected) { _, connected in
-                guard connected else { return }
-                Task { await reload() }
-            }
-            .sheet(isPresented: $showingEditor) {
-                editorSheet
-            }
-            .confirmationDialog(
-                L10n.t("删除这条记忆？"),
-                isPresented: Binding(
-                    get: { pendingDelete != nil },
-                    set: { if !$0 { pendingDelete = nil } }
-                ),
-                presenting: pendingDelete
-            ) { entry in
-                Button(L10n.t("删除"), role: .destructive) {
-                    Task { _ = await memory.delete(id: entry.id) }
+                .refreshable { await reload() }
+                .task { await reload() }
+                // 设置里打开/关闭记忆后切回来，要重新读状态（tab 不会重建）。
+                .onAppear { Task { await reload() } }
+                .onChange(of: model.connection.isConnected) { _, connected in
+                    guard connected else { return }
+                    Task { await reload() }
                 }
-                Button(L10n.t("取消"), role: .cancel) {}
-            } message: { entry in
-                Text(entry.text)
+                .sheet(isPresented: $showingEditor) {
+                    editorSheet
+                }
+                .confirmationDialog(
+                    L10n.t("删除这条记忆？"),
+                    isPresented: Binding(
+                        get: { pendingDelete != nil },
+                        set: { if !$0 { pendingDelete = nil } }
+                    ),
+                    presenting: pendingDelete
+                ) { entry in
+                    Button(L10n.t("删除"), role: .destructive) {
+                        Task { _ = await memory.delete(id: entry.id) }
+                    }
+                    Button(L10n.t("取消"), role: .cancel) {}
+                } message: { entry in
+                    Text(entry.text)
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if memory.isLoading && !memory.didLoad {
+            ProgressView(L10n.t("正在读取记忆…"))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if !memory.enabled {
+            disabledState
+        } else if memory.isEmpty {
+            emptyState
+        } else {
+            memoryList
+        }
+    }
+
+    // MARK: - 未开启
+
+    private var disabledState: some View {
+        ScrollView {
+            VStack(spacing: 22) {
+                ContentUnavailableView {
+                    Label(L10n.t("记忆是实验功能"), systemImage: "brain")
+                } description: {
+                    Text(L10n.t("开启后，它会跨会话记住你的偏好和项目约定。记忆只存在你的电脑上。"))
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    bullet("brain", L10n.t("它记得什么：关于你、偏好、项目约定，都可以在这里看到和修改。"))
+                    bullet("arrow.triangle.branch", L10n.t("怎么运作：每次对话前，这些会一起告诉它；关掉之后完全不注入。"))
+                    bullet("lock", L10n.t("隐私：记忆存在你自己的电脑上，随请求发给你配置的模型。"))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                Button {
+                    onOpenSettings()
+                } label: {
+                    Text(L10n.t("去设置开启"))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+
+                Text(L10n.t("开启前不会读取、也不会注入任何记忆。"))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
+            .padding(20)
+        }
+    }
+
+    private func bullet(_ symbol: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: symbol)
+                .foregroundStyle(.tint)
+                .frame(width: 20)
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -82,20 +142,30 @@ struct MemoryTabView: View {
                 }
             }
 
-            ForEach(MemoryCategory.allCases) { category in
-                let items = memory.entries(in: category)
-                if !items.isEmpty {
-                    Section {
-                        ForEach(items) { entry in
-                            row(entry)
-                        }
-                    } header: {
-                        Label(category.title, systemImage: category.symbol)
+            if !memory.globalEntries.isEmpty {
+                Section {
+                    ForEach(memory.globalEntries) { entry in
+                        row(entry)
                     }
+                } header: {
+                    Label(L10n.t("全局"), systemImage: "globe")
+                }
+            }
+
+            ForEach(memory.projectGroups, id: \.path) { group in
+                Section {
+                    ForEach(group.entries) { entry in
+                        row(entry)
+                    }
+                } header: {
+                    Label(projectTitle(group.path), systemImage: "folder")
                 }
             }
 
             Section {
+                Text(L10n.t("全局记忆适用于所有会话；项目记忆只在那个项目里生效。"))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                 Text(L10n.t("这些只存在你自己的电脑上；每次对话前会随请求发给你配置的模型。"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -213,7 +283,6 @@ struct MemoryTabView: View {
             }
             .padding(.vertical, 24)
         }
-        .disabled(memory.isOffline)
     }
 
     private var suggestions: [(String, MemoryCategory)] {
@@ -222,6 +291,14 @@ struct MemoryTabView: View {
             (L10n.t("我在做 DSH Pocket，一个 iOS 客户端"), .project),
             (L10n.t("不要自动格式化代码"), .preference),
         ]
+    }
+
+    private func projectTitle(_ path: String) -> String {
+        if let title = model.workspaces.first(where: { $0.path == path })?.title, !title.isEmpty {
+            return title
+        }
+        let name = URL(fileURLWithPath: path).lastPathComponent
+        return name.isEmpty ? path : name
     }
 
     // MARK: - 编辑
@@ -239,11 +316,16 @@ struct MemoryTabView: View {
     }
 
     private var editorSheet: some View {
-        MemoryEditorSheet(entry: editingEntry, initialText: initialText) { text, category in
+        MemoryEditorSheet(
+            entry: editingEntry,
+            initialText: initialText,
+            projects: model.workspaces
+        ) { text, category, projectPath in
             if let entry = editingEntry {
-                return await memory.update(id: entry.id, text: text, category: category)
+                return await memory.update(id: entry.id, text: text, category: category,
+                                           projectPath: projectPath)
             }
-            return await memory.add(text: text, category: category)
+            return await memory.add(text: text, category: category, projectPath: projectPath)
         }
     }
 
@@ -256,20 +338,25 @@ struct MemoryTabView: View {
 /// 新增 / 编辑一条记忆。
 private struct MemoryEditorSheet: View {
     let entry: MemoryEntry?
-    let onSave: (String, MemoryCategory) async -> Bool
+    let projects: [WorkspaceSummary]
+    let onSave: (String, MemoryCategory, String?) async -> Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var text: String
     @State private var category: MemoryCategory
+    /// nil = 全局；非 nil = 项目路径。
+    @State private var projectPath: String?
     @State private var isSaving = false
     @State private var errorMessage: String?
 
-    init(entry: MemoryEntry?, initialText: String,
-         onSave: @escaping (String, MemoryCategory) async -> Bool) {
+    init(entry: MemoryEntry?, initialText: String, projects: [WorkspaceSummary],
+         onSave: @escaping (String, MemoryCategory, String?) async -> Bool) {
         self.entry = entry
+        self.projects = projects
         self.onSave = onSave
         _text = State(initialValue: entry?.text ?? initialText)
         _category = State(initialValue: MemoryCategory.from(entry?.category ?? MemoryCategory.about.rawValue))
+        _projectPath = State(initialValue: Self.path(of: entry))
     }
 
     var body: some View {
@@ -305,6 +392,14 @@ private struct MemoryEditorSheet: View {
                             Label(item.title, systemImage: item.symbol).tag(item)
                         }
                     }
+                    Picker(L10n.t("作用域"), selection: $projectPath) {
+                        Text(L10n.t("所有会话")).tag(String?.none)
+                        ForEach(options, id: \.path) { option in
+                            Text(option.title).tag(Optional(option.path))
+                        }
+                    }
+                } footer: {
+                    Text(L10n.t("「所有会话」适用于任何项目；选一个项目则只在该项目里生效。"))
                 }
 
                 if let errorMessage {
@@ -332,8 +427,24 @@ private struct MemoryEditorSheet: View {
         .presentationDetents([.medium, .large])
     }
 
+    /// 项目列表 + 当前条目所在的项目（工作区可能已经被移除）。
+    private var options: [WorkspaceSummary] {
+        var list = projects
+        if let path = projectPath, !list.contains(where: { $0.path == path }) {
+            list.append(WorkspaceSummary(workspaceId: path, path: path,
+                                         title: URL(fileURLWithPath: path).lastPathComponent,
+                                         sessionCount: 0))
+        }
+        return list
+    }
+
     private var trimmed: String {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func path(of entry: MemoryEntry?) -> String? {
+        guard let scope = entry?.scope, scope.hasPrefix("project:") else { return nil }
+        return String(scope.dropFirst("project:".count))
     }
 
     private func save() {
@@ -341,7 +452,7 @@ private struct MemoryEditorSheet: View {
         isSaving = true
         errorMessage = nil
         Task {
-            let ok = await onSave(trimmed, category)
+            let ok = await onSave(trimmed, category, projectPath)
             isSaving = false
             if ok {
                 dismiss()

@@ -10,18 +10,34 @@ public extension DSHClient {
     }
 
     @discardableResult
-    func addMemory(text: String, category: String, timeout: TimeInterval = 15) async throws -> MemoryEntry {
+    func addMemory(text: String, category: String,
+                   scope: String = "global", projectPath: String? = nil,
+                   timeout: TimeInterval = 15) async throws -> MemoryEntry {
+        var body: [String: Any] = ["text": text, "category": category, "scope": scope]
+        if let projectPath { body["path"] = projectPath }
         let data = try await memoryData(method: "POST", path: "dsh-pocket-ios/memory",
-                                        body: ["text": text, "category": category], timeout: timeout)
+                                        body: body, timeout: timeout)
         return try entry(from: data)
+    }
+
+    /// 记忆总开关。关闭时不注入、不允许编辑。
+    @discardableResult
+    func setMemoryEnabled(_ enabled: Bool, timeout: TimeInterval = 15) async throws -> Bool {
+        let data = try await memoryData(method: "PATCH", path: "dsh-pocket-ios/memory/settings",
+                                        body: ["enabled": enabled], timeout: timeout)
+        let root = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return root?["enabled"] as? Bool ?? enabled
     }
 
     @discardableResult
     func updateMemory(id: String, text: String?, category: String?,
+                      scope: String? = nil, projectPath: String? = nil,
                       timeout: TimeInterval = 15) async throws -> MemoryEntry {
         var body: [String: Any] = [:]
         if let text { body["text"] = text }
         if let category { body["category"] = category }
+        if let scope { body["scope"] = scope }
+        if let projectPath { body["path"] = projectPath }
         let data = try await memoryData(method: "PATCH", path: "dsh-pocket-ios/memory/\(encoded(id))",
                                         body: body, timeout: timeout)
         return try entry(from: data)

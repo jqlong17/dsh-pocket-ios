@@ -5,15 +5,18 @@ public struct MemoryEntry: Identifiable, Equatable, Codable, Sendable {
     public let id: String
     public var text: String
     public var category: String
+    /// `global` 或 `project:<绝对路径>`。决定它只影响所有会话，还是某个工作区。
+    public var scope: String
     public var source: String
     public var createdAt: TimeInterval
     public var updatedAt: TimeInterval
 
-    public init(id: String, text: String, category: String, source: String,
-                createdAt: TimeInterval, updatedAt: TimeInterval) {
+    public init(id: String, text: String, category: String, scope: String = "global",
+                source: String, createdAt: TimeInterval, updatedAt: TimeInterval) {
         self.id = id
         self.text = text
         self.category = category
+        self.scope = scope
         self.source = source
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -26,10 +29,13 @@ public struct MemoryEntry: Identifiable, Equatable, Codable, Sendable {
 /// 一次拉取的结果：条目 + 这台电脑是否真的会把记忆注入对话。
 public struct MemorySnapshot: Equatable, Sendable {
     public let entries: [MemoryEntry]
+    /// 这台电脑上记忆总开关是否打开。关闭时不注入，也不允许编辑。
+    public let enabled: Bool
     public let injected: Bool
 
-    public init(entries: [MemoryEntry], injected: Bool) {
+    public init(entries: [MemoryEntry], enabled: Bool, injected: Bool) {
         self.entries = entries
+        self.enabled = enabled
         self.injected = injected
     }
 }
@@ -56,6 +62,7 @@ public enum MemoryDecoding {
         let rawEntries = root["entries"] as? [[String: Any]] ?? []
         return MemorySnapshot(
             entries: rawEntries.compactMap(entry(from:)),
+            enabled: root["enabled"] as? Bool ?? false,
             injected: root["injected"] as? Bool ?? true
         )
     }
@@ -68,6 +75,7 @@ public enum MemoryDecoding {
             id: id,
             text: text,
             category: raw["category"] as? String ?? "other",
+            scope: raw["scope"] as? String ?? "global",
             source: raw["source"] as? String ?? "user",
             createdAt: createdAt,
             updatedAt: number(raw["updatedAt"]) ?? createdAt

@@ -52,6 +52,9 @@ struct AppSettingsSheet: View {
     @State var pendingEndpointDelete: SavedEndpoint?
     /// 扫码切换用。
     @State var showingScanner = false
+    /// 记忆总开关（host 端状态，进设置时读一次）。
+    @State var memoryEnabled = false
+    @State var memoryToggleError: String?
 
     struct ReorderContext: Identifiable {
         let id = UUID()
@@ -82,6 +85,7 @@ struct AppSettingsSheet: View {
                 currentConnectionSection // 当前连接：方式/状态/地址/稳定性/自动选路/断开
                 appearanceSection      // 外观与阅读：字号/显示方式/工具过程
                 alertsAndSendSection   // 提醒与发送
+                memorySection          // 记忆（实验）：总开关 + 说明
                 workspaceSection       // 工作区：排序
 
 
