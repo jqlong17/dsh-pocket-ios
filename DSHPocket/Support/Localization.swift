@@ -343,6 +343,8 @@ enum L10n {
         "发送第一条消息。": "Send your first message.",
         "加载更早消息…": "Loading earlier messages…",
         "更早的历史没加载出来": "Earlier history didn't load",
+        "今天": "Today",
+        "昨天": "Yesterday",
         "实时连接": "Live",
         "发送消息": "Message",
         "你": "You",

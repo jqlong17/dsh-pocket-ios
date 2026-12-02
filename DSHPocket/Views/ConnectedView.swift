@@ -139,6 +139,21 @@ struct ConnectedView: View {
         .background(.bar)
     }
 
+    /// 会话行副标题：状态优先，空闲时显示「最后一次对话的时间」。
+    ///
+    /// 原来空闲会话统一显示「对话记录」——每一行都是这四个字，等于没有信息。
+    /// 用最后活动时间，扫一眼就能区分「今天聊的」和「上个月聊的」。
+    /// 时间戳是毫秒（DSH 的 updatedAt），老会话缺失时退回原表。
+    private func sessionSubtitle(_ session: PocketSession, finishedAwaiting: Bool) -> String {
+        if finishedAwaiting { return L10n.t("已完成，等待你的回复") }
+        if session.running { return L10n.t("正在运行") }
+        let label = SessionTimestampLabel.make(
+            lastActivityMilliseconds: session.updatedAt,
+            todayLabel: L10n.t("今天"),
+            yesterdayLabel: L10n.t("昨天"))
+        return label.isEmpty ? L10n.t("对话记录") : label
+    }
+
     var body: some View {
         List {
             if model.isDemoMode && !hideDemoBanner {
@@ -274,8 +289,7 @@ struct ConnectedView: View {
                                         .accessibilityLabel(L10n.t("已置顶"))
                                 }
                             }
-                            Text(finishedAwaiting ? L10n.t("已完成，等待你的回复")
-                                 : (session.running ? L10n.t("正在运行") : L10n.t("对话记录")))
+                            Text(sessionSubtitle(session, finishedAwaiting: finishedAwaiting))
                                 .font(.caption)
                                 .layoutDebug("S8", text: LayoutDebug.font(.caption))
                                 .foregroundStyle(finishedAwaiting ? Color.red : .secondary)
@@ -301,8 +315,7 @@ struct ConnectedView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(AccessibilityLabels.sessionRow(
                     title: session.displayTitle,
-                    status: finishedAwaiting ? L10n.t("已完成，等待你的回复")
-                          : (session.running ? L10n.t("正在运行") : L10n.t("对话记录")),
+                    status: sessionSubtitle(session, finishedAwaiting: finishedAwaiting),
                     isPinned: isPinned
                 ))
                 .contextMenu {

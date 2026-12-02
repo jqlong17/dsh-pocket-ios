@@ -297,7 +297,8 @@ extension ConnectionModel {
             let value = try await rpcClient
                 .rpcAdapted("session/create", args: ["request": request])
             guard let id = value["sessionId"] as? String else { throw ConnectionError.invalidPayload }
-            let session = PocketSession(sessionId: id, updatedAt: Date().timeIntervalSince1970,
+            // DSH 的 updatedAt 是毫秒；这里写秒会让新会话在按时间排序/展示时落到 1970。
+            let session = PocketSession(sessionId: id, updatedAt: Date().timeIntervalSince1970 * 1000,
                                         running: false, blank: true)
             await loadSessions()
             if !sessionStore.sessions.contains(where: { $0.sessionId == id }) {
