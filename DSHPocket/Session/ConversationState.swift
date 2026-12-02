@@ -28,8 +28,10 @@ final class ConversationState {
     var isLoadingConversation = false
     /// 打开会话时 HTTP 历史基线最终失败：界面要给出「重试」，不能装作历史本来就是空的。
     var historyLoadFailed = false
-    /// 当前处于「就地选择文本」状态的消息 id（长按进入，点完成退出）。
+    /// 当前处于「就地选择文本」状态的消息 id（菜单里选「选择文本」进入，点完成退出）。
     var selectingMessageId: String?
+    /// 最近一次长按命中的消息（菜单的「选择文本」用它，带上触点偏移）。
+    var pendingPressMessageId: String?
     /// 每条消息在窗口坐标里的 frame（长按命中测试用）。
     var messageFrames: [String: CGRect] = [:]
     /// 长按命中时的触点（消息局部坐标）与切换前高度。

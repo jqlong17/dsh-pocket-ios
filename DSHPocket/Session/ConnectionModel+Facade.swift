@@ -35,6 +35,11 @@ extension ConnectionModel {
         get { activeConversation?.isLoadingConversation ?? false }
         set { activeConversation?.isLoadingConversation = newValue }
     }
+    var pendingPressMessageId: String? {
+        get { activeConversation?.pendingPressMessageId }
+        set { activeConversation?.pendingPressMessageId = newValue }
+    }
+
     var messageFrames: [String: CGRect] {
         get { activeConversation?.messageFrames ?? [:] }
         set { activeConversation?.messageFrames = newValue }

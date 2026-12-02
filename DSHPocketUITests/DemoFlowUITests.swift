@@ -224,9 +224,41 @@ final class DemoFlowUITests: XCTestCase {
         let target = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "加浅色底")).firstMatch
         XCTAssertTrue(target.waitForExistence(timeout: 15), "示例消息没出现")
         target.press(forDuration: 0.8)
+        let select = app.buttons["选择文本"].firstMatch
+        XCTAssertTrue(select.waitForExistence(timeout: 5), "长按没有弹出菜单")
+        select.tap()
         let textView = app.textViews["message-selectable-text"].firstMatch
-        XCTAssertTrue(textView.waitForExistence(timeout: 5), "长按没有切换到可选中文本")
+        XCTAssertTrue(textView.waitForExistence(timeout: 5), "选「选择文本」后没有切换")
         let after = XCTAttachment(screenshot: app.screenshot()); after.name = "after"; after.lifetime = .keepAlways; add(after)
+    }
+
+    /// 回归：已选中一条消息时，长按另一条应切换过去（不是没反应）。
+    func testLongPressSwitchesSelectionToAnotherMessage() {
+        let app = XCUIApplication()
+        app.launchEnvironment["DSH_DEMO"] = "1"
+        app.launchEnvironment["DSH_RESET"] = "1"
+        app.launchEnvironment["DSH_OPEN"] = "demo-1"
+        app.launch()
+        let first = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "加浅色底")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 15), "第一条消息没出现")
+        first.press(forDuration: 0.8)
+        let menuSelect = app.buttons["选择文本"].firstMatch
+        XCTAssertTrue(menuSelect.waitForExistence(timeout: 5), "第一条长按没有菜单")
+        menuSelect.tap()
+        let selectable = app.textViews["message-selectable-text"].firstMatch
+        XCTAssertTrue(selectable.waitForExistence(timeout: 5), "第一条没有进入选择模式")
+        XCTAssertTrue(((selectable.value as? String) ?? "").contains("加浅色底"), "进入的不是第一条")
+
+        // 换一条**真正不同**的消息（「搞定了…」和「加浅色底…」是同一条消息里的两段）
+        let second = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "万物皆插件")).firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 5), "第二条消息没出现")
+        second.press(forDuration: 0.8)
+        let menuSelect2 = app.buttons["选择文本"].firstMatch
+        XCTAssertTrue(menuSelect2.waitForExistence(timeout: 5), "第二条长按没有菜单")
+        menuSelect2.tap()
+        let switched = app.textViews["message-selectable-text"].firstMatch
+        XCTAssertTrue(switched.waitForExistence(timeout: 5), "第二条没有进入选择模式")
+        XCTAssertTrue(((switched.value as? String) ?? "").contains("万物皆插件"), "选择没有切换到第二条")
     }
 
 }

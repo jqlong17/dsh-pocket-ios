@@ -16,6 +16,17 @@ import UserNotifications
 
 extension ConnectionModel {
 
+    /// 菜单里选「选择文本」：把该条切成可选中文本（偏移由长按时记录的触点算出）。
+    @MainActor
+    func beginMessageSelection(_ messageId: String) {
+        // 长按命中的不是这条（正常的菜单不会出现），退回比例映射，别用错位置的偏移。
+        if pendingPressMessageId != messageId {
+            messageSelectionRawOffset = nil
+            messagePressWindowPoint = nil
+        }
+        selectingMessageId = messageId
+    }
+
     /// 触点 → 原文偏移：命中旧渲染的文本 run，用同宽度测量出字符索引，
     /// 再按「该行文字」回原文定位。失败返回 nil（调用方退回比例映射）。
     func rawOffset(forMessage id: String, windowPoint: CGPoint) -> Int? {
@@ -66,17 +77,19 @@ extension ConnectionModel {
     /// 滚动视图上的长按：按窗口坐标命中消息，进入该条的选择模式并记住触点。
     @MainActor
     func handleMessageLongPress(at windowPoint: CGPoint) {
-        // 已经处于选择模式时，长按归文本框自己（用于再次选词/拖选把手），
-        // 否则我们的窗口识别器会把每次长按都当成「重新定位」，看起来像选不中。
-        guard selectingMessageId == nil else { return }
         guard let hit = messageFrames.first(where: { $0.value.contains(windowPoint) }) else { return }
+        // 长按**当前正在选择的那一条**时，把长按让给文本框（再次选词 / 拖把手），
+        // 我们不要重新定位。长按**另一条**则切换选择到那条（2026-12-02 用户反馈「点第二条没反应」：
+        // 之前这里是「只要在选择模式就一律 return」，把切换也挡掉了）。
+        guard selectingMessageId != hit.key else { return }
         messagePressPoint = CGPoint(x: windowPoint.x - hit.value.minX,
                                     y: windowPoint.y - hit.value.minY)
         messagePressWindowPoint = windowPoint
         messageRenderedHeight = hit.value.height
         // 先算好原文偏移再切换：否则视图先按「无偏移」渲染一次，就再也不会更新了。
         messageSelectionRawOffset = rawOffset(forMessage: hit.key, windowPoint: windowPoint)
-        selectingMessageId = hit.key
+        // 不直接进入选择：长按先弹菜单，用户点「选择文本」再切换。
+        pendingPressMessageId = hit.key
         let offsetText = messageSelectionRawOffset.map { "\($0)" } ?? "nil"
         let total = messages.first(where: { $0.id == hit.key })?.text.count ?? 0
         let runs = messageRunFrames[hit.key]?.count ?? -1

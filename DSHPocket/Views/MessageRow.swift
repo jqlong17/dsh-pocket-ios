@@ -29,6 +29,8 @@ struct MessageRow: View {
     /// 打开纯文本选择面板（长按选不中时的兜底，2026-11-26）。
     /// 只在"复制成功"时递增，避免图标恢复时再触发一次触感。
     @State private var copyHapticTick = 0
+    /// 「生成记忆」：把这条消息预填进保存面板。
+    @State private var savingMemoryMessage: PocketMessage?
     private var isSelecting: Bool { model.selectingMessageId == message.id }
 
     private var hasUserImages: Bool {
@@ -475,6 +477,32 @@ struct MessageRow: View {
             if message.isUser { avatar }
         }
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
+        // 长按弹菜单：动作可扩展（选择文本 / 生成记忆 / …）。
+        // 「选择文本」用的是长按时记录的触点，所以能精确定位到按下的那一行。
+        .contextMenu {
+            Button {
+                UIPasteboard.general.string = message.text
+                copyHapticTick &+= 1
+                AccessibilityAnnouncer.announce(L10n.t("已复制整条消息"))
+            } label: {
+                Label(L10n.t("复制"), systemImage: "doc.on.doc")
+            }
+            Button { model.beginMessageSelection(message.id) } label: {
+                Label(L10n.t("选择文本"), systemImage: "text.cursor")
+            }
+            Button { model.beginQuote(message) } label: {
+                Label(L10n.t("引用"), systemImage: "quote.bubble")
+            }
+            if !message.text.isEmpty {
+                Button { savingMemoryMessage = message } label: {
+                    Label(L10n.t("生成记忆"), systemImage: "brain")
+                }
+            }
+        }
+        .sheet(item: $savingMemoryMessage) { target in
+            SaveMemorySheet(text: target.text, sessionId: model.sessionStore.selected?.sessionId,
+                            model: model)
+        }
         .fullScreenCover(item: $previewItem) { item in
             FullscreenImageViewer(image: item.image)
         }
