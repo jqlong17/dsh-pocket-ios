@@ -24,6 +24,7 @@ struct RootView: View {
     @State private var languageRevision = 0
     @State private var showingOnboarding = false
     @State private var selectedTab: AppTab = .sessions
+    @State private var showingConnect = false
     var body: some View {
         TabView(selection: $selectedTab) {
             sessionsTab
@@ -43,15 +44,34 @@ struct RootView: View {
 
         NavigationStack(path: $sessionStore.navigationPath) {
             Group {
-                // 三态：还没确定（占位）→ 已连接（列表）→ 确定未连接（连接页）。
-                // 中间态不可省：直接用 isConnected 会在启动瞬间渲染完整连接页（含扫码引导），
-                // 恢复完成后才切走，用户看到「闪一下连接页」。
+                // 两态：还没确定（占位）→ 会话列表。
+                // 断线**不再**整页换成连接页：列表留在原位，顶部提示条说明状态。
+                // 只有「从没配过任何机器」才走连接页（首次使用）。
                 if !model.connection.hasFinishedRestore {
                     LaunchPlaceholder()
-                } else if model.connection.isConnected {
+                } else if model.connection.isConnected || !model.hosts.isEmpty {
                     ConnectedView(model: model)
+                        .safeAreaInset(edge: .top, spacing: 0) {
+                            if !model.connection.isConnected {
+                                DisconnectedBanner(
+                                    isReconnecting: model.connection.isConnecting,
+                                    onRetry: { Task { await model.connect() } },
+                                    onOpenConnect: { showingConnect = true }
+                                )
+                            }
+                        }
                 } else {
                     ConnectView(model: model, connection: model.connection)
+                }
+            }
+            .sheet(isPresented: $showingConnect) {
+                NavigationStack {
+                    ConnectView(model: model, connection: model.connection)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button(L10n.t("关闭")) { showingConnect = false }
+                            }
+                        }
                 }
             }
             .navigationTitle("DSH Pocket")
