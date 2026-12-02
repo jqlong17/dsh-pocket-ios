@@ -51,6 +51,21 @@ enum PocketChrome {
     static let brand = Color(red: 0.08, green: 0.48, blue: 0.37)
     /// 品牌绿的文字版：压深一档，保证在浅色底上小字也够 4.5:1。
     static let brandText = Color(red: 0.05, green: 0.36, blue: 0.28)
+
+    // MARK: - 微信式骨架的度量（2026-12-03）
+    // 稳定感来自「少颜色 + 恒定间距 + 小圆角 + 头像锚点」，与功能无关。
+    /// 对话页背景（微信 #EDEDED 的克制版）
+    static let chatBackground = Color(red: 0.95, green: 0.95, blue: 0.95)
+    static let listRowHeight: CGFloat = 72
+    static let listIconSize: CGFloat = 44
+    static let listIconRadius: CGFloat = 10
+    static let separatorInset: CGFloat = 16
+    static let bubbleRadius: CGFloat = 8
+    static let bubblePaddingH: CGFloat = 12
+    static let bubblePaddingV: CGFloat = 9
+    static let bubbleMaxWidthRatio: CGFloat = 0.75
+    static let messageSpacing: CGFloat = 10
+    static let avatarSize: CGFloat = 36
 }
 
 extension View {

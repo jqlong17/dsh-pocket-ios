@@ -62,6 +62,18 @@ struct MessageRow: View {
     }
 
     /// 气泡内的 Markdown（含原位置插图）。
+    private var avatar: some View {
+        ZStack {
+            Circle().fill(message.isUser ? PocketChrome.brand : Color.secondary.opacity(0.15))
+            Group {
+                if message.isUser { Text(L10n.t("我")).foregroundStyle(.white) }
+                else { Image(systemName: "sparkle").foregroundStyle(PocketChrome.brandText) }
+            }
+            .font(.footnote.weight(.semibold))
+        }
+        .frame(width: PocketChrome.avatarSize, height: PocketChrome.avatarSize)
+        .accessibilityHidden(true)
+    }
     @ViewBuilder
     private var markdownContent: some View {
         if isCompact {
@@ -72,7 +84,6 @@ struct MessageRow: View {
             plainMarkdownContent
         }
     }
-
     @ViewBuilder
     private func userQuotedContent(_ quoted: (quote: String, rest: String)) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -379,7 +390,9 @@ struct MessageRow: View {
     }
 
     var body: some View {
-        VStack(alignment: message.isUser ? .trailing : .leading, spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
+            if !message.isUser { avatar }
+            VStack(alignment: message.isUser ? .trailing : .leading, spacing: PocketChrome.messageSpacing) {
             // 8 → 4：真机反馈消息头里图标之间偏散。
             HStack(spacing: 4) {
                 if !message.isUser {
@@ -488,10 +501,10 @@ struct MessageRow: View {
                         if !message.text.isEmpty {
                             markdownContent
                                 
-                                .padding(.horizontal, 14).padding(.vertical, 11)
-                                .background(message.isUser ? Color(red: 0.08, green: 0.48, blue: 0.37) : Color(red: 0.949, green: 0.949, blue: 0.965), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .padding(.horizontal, PocketChrome.bubblePaddingH).padding(.vertical, PocketChrome.bubblePaddingV)
+                                .background(message.isUser ? Color(red: 0.08, green: 0.48, blue: 0.37) : Color(red: 0.949, green: 0.949, blue: 0.965), in: RoundedRectangle(cornerRadius: PocketChrome.bubbleRadius, style: .continuous))
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    RoundedRectangle(cornerRadius: PocketChrome.bubbleRadius, style: .continuous)
                                         .stroke(Color.primary.opacity(message.isUser ? 0 : 0.05), lineWidth: 0.5)
                                 )
                                 .foregroundStyle(message.isUser ? .white : .primary)
@@ -506,7 +519,10 @@ struct MessageRow: View {
             if message.isPending, let state = model.pendingSendState(for: message) {
                 PendingSendStatusView(message: message, model: model, state: state)
             }
-        }.frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
+            }
+            if message.isUser { avatar }
+        }
+        .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
         .fullScreenCover(item: $previewItem) { item in
             FullscreenImageViewer(image: item.image)
         }

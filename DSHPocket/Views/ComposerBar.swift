@@ -35,7 +35,8 @@ struct ComposerBar: View {
             }
             inputRow
         }
-        .background(.bar)
+        .background(Color(uiColor: .systemBackground))
+        .overlay(alignment: .top) { Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5) }
     }
 
     private func quoteBar(_ quote: PendingQuote) -> some View {
@@ -63,7 +64,7 @@ struct ComposerBar: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .background(Color(uiColor: .secondarySystemBackground),
-                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    in: RoundedRectangle(cornerRadius: PocketChrome.bubbleRadius, style: .continuous))
         .padding(.horizontal)
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity)
@@ -78,7 +79,7 @@ struct ComposerBar: View {
                     ZStack(alignment: .topTrailing) {
                         Image(uiImage: image.uiImage).resizable().scaledToFill()
                             .frame(width: 64, height: 64)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: PocketChrome.bubbleRadius, style: .continuous))
                         Button {
                             model.removeDraftImage(id: image.id)
                         } label: {
