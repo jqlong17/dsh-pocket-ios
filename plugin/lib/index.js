@@ -2017,11 +2017,24 @@ export function apply(ctx) {
           fail(400, 'empty-range', '没有可用于生成的消息')
           return
         }
-        const candidates = await generateMemoryCandidates(ctx, {
-          sessionId: typeof payload.sessionId === 'string' ? payload.sessionId : undefined,
-          messages,
-        })
-        send(res, 200, { ok: true, candidates })
+        // 客户端断开（用户点停止 / 关 App）时中止模型调用。
+        const controller = new AbortController()
+        const abort = () => controller.abort()
+        req.on('aborted', abort)
+        res.on('close', () => { if (!res.writableEnded) abort() })
+        try {
+          const candidates = await generateMemoryCandidates(ctx, {
+            sessionId: typeof payload.sessionId === 'string' ? payload.sessionId : undefined,
+            messages,
+            signal: controller.signal,
+            log: logLine,
+          })
+          if (controller.signal.aborted) return
+          send(res, 200, { ok: true, candidates })
+        } catch (error) {
+          if (controller.signal.aborted) return
+          throw error
+        }
         return
       }
 

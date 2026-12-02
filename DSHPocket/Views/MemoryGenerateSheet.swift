@@ -1,10 +1,10 @@
 import SwiftUI
 import DSHKit
 
-/// 从某个会话生成记忆：选范围、选作用域、看候选、勾选保存。
+/// 从某个会话生成记忆：选范围、选作用域，点「生成」后立即关窗。
 ///
-/// 只把「用户发送的消息 + 每轮最后一条 assistant 文本」发给宿主，工具过程不进 prompt，
-/// 省 token；模型调用在宿主，App 不直接把对话发给模型服务商。
+/// 生成是异步任务（几十秒），进度和停止在记忆页的「生成任务」里；
+/// 只把「用户发送的消息 + 每轮最后一条 assistant 文本」发给宿主，工具过程不进 prompt。
 struct MemoryGenerateSheet: View {
     let session: PocketSession
     @Bindable var model: ConnectionModel
@@ -16,17 +16,7 @@ struct MemoryGenerateSheet: View {
     @State private var rangeMode: RangeMode = .all
     @State private var recentCount = 10
     @State private var choice: MemoryScopeChoice = .global
-    @State private var isGenerating = false
-    @State private var isSaving = false
-    @State private var candidates: [String] = []
-    @State private var selected: Set<Int> = []
-    @State private var phase: Phase = .configure
     @State private var errorMessage: String?
-
-    private enum Phase: Hashable {
-        case configure
-        case review
-    }
 
     private enum RangeMode: Hashable {
         case all
@@ -51,17 +41,8 @@ struct MemoryGenerateSheet: View {
                         Button(L10n.t("取消")) { dismiss() }
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        if phase == .configure {
-                            Button(isGenerating ? L10n.t("生成中…") : L10n.t("生成")) {
-                                generate()
-                            }
-                            .disabled(isGenerating || rounds.isEmpty || !choice.isValid)
-                        } else {
-                            Button(isSaving ? L10n.t("保存中…") : L10n.tf("保存 %d 条", selected.count)) {
-                                save()
-                            }
-                            .disabled(isSaving || selected.isEmpty)
-                        }
+                        Button(L10n.t("生成")) { generate() }
+                            .disabled(rounds.isEmpty || !choice.isValid)
                     }
                 }
                 .task { await load() }
@@ -75,7 +56,6 @@ struct MemoryGenerateSheet: View {
                 }
         }
         .presentationDetents([.large])
-        .interactiveDismissDisabled(isGenerating || isSaving)
     }
 
     @ViewBuilder
@@ -100,14 +80,10 @@ struct MemoryGenerateSheet: View {
             } description: {
                 Text(L10n.t("至少要有一轮你的消息和它的回复。"))
             }
-        } else if phase == .review {
-            reviewList
         } else {
             configForm
         }
     }
-
-    // MARK: - 配置
 
     private var configForm: some View {
         Form {
@@ -143,35 +119,6 @@ struct MemoryGenerateSheet: View {
                 Text(L10n.t("生成的记忆会保存到这个范围。"))
             }
         }
-    }
-
-    // MARK: - 候选
-
-    private var reviewList: some View {
-        List {
-            Section {
-                Text(L10n.tf("选中要保存的 %d 条", selected.count))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            Section {
-                ForEach(candidates.indices, id: \.self) { index in
-                    Toggle(isOn: binding(for: index)) {
-                        Text(candidates[index])
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-        }
-    }
-
-    private func binding(for index: Int) -> Binding<Bool> {
-        Binding(
-            get: { selected.contains(index) },
-            set: { isOn in
-                if isOn { selected.insert(index) } else { selected.remove(index) }
-            }
-        )
     }
 
     private var selectedRounds: [MemoryRound] {
@@ -226,7 +173,10 @@ struct MemoryGenerateSheet: View {
     }
 
     private func generate() {
-        guard !isGenerating, let client = try? model.rpcClient else { return }
+        guard let client = try? model.rpcClient else {
+            errorMessage = L10n.t("没有连接到电脑")
+            return
+        }
         let messages: [[String: String]] = selectedRounds.flatMap { round -> [[String: String]] in
             var out: [[String: String]] = []
             if !round.user.isEmpty { out.append(["role": "user", "text": round.user]) }
@@ -237,43 +187,10 @@ struct MemoryGenerateSheet: View {
             errorMessage = L10n.t("没有可用于生成的消息")
             return
         }
-        isGenerating = true
-        Task {
-            defer { isGenerating = false }
-            do {
-                let result = try await client.generateMemories(sessionId: session.sessionId, messages: messages)
-                guard !result.isEmpty else {
-                    errorMessage = L10n.t("没有提取到值得记住的内容")
-                    return
-                }
-                candidates = result
-                selected = Set(result.indices)
-                phase = .review
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-        }
-    }
-
-    private func save() {
-        guard !isSaving, let client = try? model.rpcClient else { return }
-        isSaving = true
-        Task {
-            defer { isSaving = false }
-            do {
-                for index in selected.sorted() where index < candidates.count {
-                    _ = try await client.addMemory(
-                        text: candidates[index],
-                        scope: choice.apiScope,
-                        projectPath: choice.projectPath,
-                        sessionId: choice.sessionId
-                    )
-                }
-                dismiss()
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-        }
+        MemoryGenerationCenter.shared.start(
+            session: session, scope: choice, messages: messages, client: client
+        )
+        dismiss()
     }
 
     /// 只保留「用户消息 + 每轮最后一条 assistant 正文」。

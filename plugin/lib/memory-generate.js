@@ -30,17 +30,30 @@ export function parseCandidates(text, max = 8) {
       return null
     }
   }
-  let array = tryParse(cleaned)
+  const pickArray = (parsed) => {
+    if (Array.isArray(parsed)) return parsed
+    if (parsed && typeof parsed === 'object') {
+      for (const key of ['memories', 'items', 'results', 'facts', 'data']) {
+        if (Array.isArray(parsed[key])) return parsed[key]
+      }
+    }
+    return null
+  }
+  let array = pickArray(tryParse(cleaned))
   if (array === null) {
     const match = cleaned.match(/\[[\s\S]*\]/)
-    if (match) array = tryParse(match[0])
+    if (match) array = pickArray(tryParse(match[0]))
   }
   if (array === null) return []
   const seen = new Set()
   const out = []
   for (const item of array) {
-    if (typeof item !== 'string') continue
-    const value = item.replace(/\s+/g, ' ').trim()
+    const raw = typeof item === 'string'
+      ? item
+      : item && typeof item === 'object'
+        ? (item.text ?? item.memory ?? item.content ?? '')
+        : ''
+    const value = String(raw).replace(/\s+/g, ' ').trim()
     if (!value || value.length > 200) continue
     const key = value.toLowerCase()
     if (seen.has(key)) continue
@@ -108,7 +121,7 @@ export function buildTranscript(messages, maxChars = 12000) {
  * @param {{sessionId?: string, messages: Array<{role: string, text: string}>, maxEntries?: number}} input
  * @returns {Promise<string[]>}
  */
-export async function generateMemoryCandidates(ctx, { sessionId, messages, maxEntries = 8 } = {}) {
+export async function generateMemoryCandidates(ctx, { sessionId, messages, maxEntries = 8, signal, log } = {}) {
   const llm = typeof ctx?.get === 'function' ? ctx.get('llm') : undefined
   if (!llm || typeof llm.stream !== 'function') {
     throw new Error('这台电脑没有可用的模型服务')
@@ -125,13 +138,21 @@ export async function generateMemoryCandidates(ctx, { sessionId, messages, maxEn
     messages: [{ role: 'user', content: [{ type: 'text', text: transcript }] }],
     maxTokens: 900,
     temperature: 0.2,
+    ...(signal === undefined ? {} : { signal }),
   })
   for await (const chunk of stream) {
+    if (signal?.aborted) throw new Error('aborted')
     if (chunk?.type === 'text-delta' && typeof chunk.text === 'string') {
       output += chunk.text
     } else if (chunk?.type === 'finish' && chunk.reason?.kind === 'error') {
       throw new Error(chunk.reason.failure?.message ?? '模型调用失败')
     }
   }
-  return parseCandidates(output, maxEntries)
+  const candidates = parseCandidates(output, maxEntries)
+  if (candidates.length === 0) {
+    await log?.(`memory generate: 0 candidates, output=${output.length} chars: ${output.slice(0, 200).replace(/\s+/g, ' ')}`)
+  } else {
+    await log?.(`memory generate: ${candidates.length} candidates`)
+  }
+  return candidates
 }

@@ -20,6 +20,9 @@ struct MemoryTabView: View {
     @State private var exportFile: ExportFile?
     @State private var isExporting = false
     @State private var exportError: String?
+    @State private var reviewingJob: MemoryGenerationCenter.Job?
+
+    private let generation = MemoryGenerationCenter.shared
 
     var body: some View {
         NavigationStack {
@@ -59,6 +62,11 @@ struct MemoryTabView: View {
                 .sheet(isPresented: $showingEditor) {
                     editorSheet
                 }
+                .sheet(item: $reviewingJob) { job in
+                    MemoryCandidatesSheet(job: job, model: model) {
+                        Task { await reload() }
+                    }
+                }
                 .sheet(item: $exportFile) { file in
                     ShareSheet(items: [file.url])
                         .onDisappear { try? FileManager.default.removeItem(at: file.url) }
@@ -96,7 +104,7 @@ struct MemoryTabView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if !memory.enabled {
             disabledState
-        } else if memory.isEmpty {
+        } else if memory.isEmpty && generation.jobs.isEmpty {
             emptyState
         } else {
             memoryList
@@ -161,6 +169,12 @@ struct MemoryTabView: View {
             }
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
+
+            if !generation.jobs.isEmpty {
+                MemoryJobsSection { job in
+                    reviewingJob = job
+                }
+            }
 
             if memory.isOffline {
                 Section {
