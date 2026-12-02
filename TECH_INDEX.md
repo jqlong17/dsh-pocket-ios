@@ -33,8 +33,8 @@
 | 能力 | 位置 | 要点 |
 | --- | --- | --- |
 | 发送主流程 | `DSHPocket/Session/ConnectionModel+Send.swift` · `sendMessage` | `requestId` 生成一次、存 outbox，重试复用（不会重复发） |
-| 离线队列 | `DSHPocket/Session/ConnectionModel.swift` · `outboxEntries` | 断网时暂存，恢复后重放 |
-| 发送态集合 | `DSHPocket/Session/ConnectionModel.swift` · `queuedSendRpcIds` / `ackedSendRpcIds` / `failedSendRpcIds` | 三套 id 分别表示 排队/确认/失败 |
+| 离线队列 | `DSHPocket/Session/ConnectionModel+Facade.swift` · `outboxEntries` | 断网时暂存，恢复后重放 |
+| 发送态集合 | `DSHPocket/Session/ConnectionModel+Facade.swift` · `queuedSendRpcIds` / `ackedSendRpcIds` / `failedSendRpcIds` | 三套 id 分别表示 排队/确认/失败 |
 | 失败消息删除 | `DSHPocket/Session/ConnectionModel+Outbox.swift` · `discardFailedMessage` | 仅失败态；清气泡 + 发件箱条目 + 排队图片，重启/补发都不会复活 |
 | 待发状态行 | `DSHPocket/Views/PendingSendStatusView.swift` · `PendingSendStatusView` | 发送中/已发出/失败（重发 + 删除）/待联网 |
 
@@ -48,9 +48,10 @@
 | 精简文本解析 | `DSHPocket/Views/MessageRow.swift` · `compactBlocks` | 空行 = 段落分隔；表格、代码块、整行图片各自成块（代码块不再丢弃） |
 | 极简表格 | `DSHPocket/Views/MessageRow.swift` · `CompactTable` | VStack + HStack + Text，不走 Textual |
 | 完整 Markdown | `DSHPocket/Views/MarkdownBody.swift` · `MarkdownBody` | Textual `StructuredText` |
-| Markdown 样式 | `DSHPocket/Views/ChatHeadingStyle.swift` · `ChatStructuredStyle` | 段落用 `GitHubParagraphStyle.gitHub` |
+| Markdown 渲染 | `DSHPocket/Views/MarkdownRenderer.swift` · `MarkdownRenderer` | 自包含渲染器（不再依赖 Textual） |
 | 消息行 | `DSHPocket/Views/MessageRow.swift` · `MessageRow` | 文本/图片/排队态的装配 |
 | 时间线构建 | `DSHPocket/Views/ConversationTimeline.swift` · `entries` | 消息 + 过程 + 失败 → 可渲染条目 |
+| 会话行副标题 | `DSHKit/Sources/DSHKit/UI/SessionTimestampLabel.swift` · `SessionTimestampLabel` | 空闲显示「今天 12:23 / 昨天 …」；`updatedAt` 是**毫秒**；「今天/昨天」由 App 传 L10n |
 
 ## 4. 图片（三条路径，别混）
 
@@ -69,9 +70,10 @@
 
 | 能力 | 位置 | 要点 |
 | --- | --- | --- |
-| 触发加载 | `DSHPocket/Views/ConversationView.swift` · `onScrollGeometryChange`（`topOffset < 80`） | 快到位就加载，不要求滑到最顶 |
+| 触发加载 | `DSHPocket/Views/ConversationView.swift` · `pocketScrollGeometryChange`（`topOffset < 80`） | 快到位就加载，不要求滑到最顶 |
 | 发起请求 | `DSHPocket/Session/ConnectionModel+Live.swift` · `loadOlderMessages` | 记录 `olderAnchorID` 供加载后锚定 |
 | 分页与判定 | `DSHKit/Sources/DSHKit/Sync/SessionSyncCoordinator.swift` · `loadOlder` | 每页 10 条；**判据只认「这页有没有新增消息」**，不信任服务端 `hasMore` |
+| 历史基线（首屏） | `DSHKit/Sources/DSHKit/Sync/SessionSyncCoordinator.swift` · `loadBaseline` / `retryBaseline` | 失败重试 1 次后发 `.baselineFailed`；APP 显示「更早的历史没加载出来 · 重试」。**不要改回 `try?` 静默吞错**（2026-12-02 真机只剩一条消息） |
 | 视口保持 | `DSHPocket/Views/ConversationView.swift` · `olderLoadTick` | `scrollTo(anchor, anchor: .top)` |
 | 保留上限 | `DSHPocket/Session/ConnectionModel.swift` · `inSessionMessageLimit`（200）/ `retainedMessageLimit`（24） | 会话内 200，切走回 24 |
 
