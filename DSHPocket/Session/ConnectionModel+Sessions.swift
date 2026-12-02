@@ -15,6 +15,26 @@ import ImageIO
 import UserNotifications
 
 extension ConnectionModel {
+    /// 「等待回复」标记时间（毫秒）：判断标记之后是否又有新活动。
+    static let finishedAwaitingAtKey = "dsh-pocket.finished-awaiting-at"
+
+    /// 直接读 UserDefaults：不占 ConnectionModel 的存储属性（文件已在 600 行阈值边缘）。
+    var finishedAwaitingTimes: [String: Double] {
+        (UserDefaults.standard.dictionary(forKey: Self.finishedAwaitingAtKey) ?? [:])
+            .compactMapValues { $0 as? Double }
+    }
+
+    func setFinishedAwaitingTime(_ sessionId: String, updatedAt: Double) {
+        var times = finishedAwaitingTimes
+        times[sessionId] = updatedAt
+        UserDefaults.standard.set(times, forKey: Self.finishedAwaitingAtKey)
+    }
+
+    func removeFinishedAwaitingTime(_ sessionId: String) {
+        var times = finishedAwaitingTimes
+        guard times.removeValue(forKey: sessionId) != nil else { return }
+        UserDefaults.standard.set(times, forKey: Self.finishedAwaitingAtKey)
+    }
 
     /// 用最新 session 列表更新 running 状态机，识别"运行中 → 已结束"的会话。
     /// Cloudflare 隧道失效时，边缘会回一页 HTML（Origin DNS error / 1033）。
@@ -36,7 +56,18 @@ extension ConnectionModel {
 
         // 重新开始运行的会话不再算"等待回复"。
         for session in sessionStore.sessions where session.running {
-            finishedAwaitingSessionIds.remove(session.sessionId)
+            clearFinishedAwaiting(session.sessionId)
+        }
+
+        // 标记之后又有新活动（电脑端回复 / 别的客户端继续）→ 等待态作废。
+        // 只看 running 不够：App 在后台可能从没看到运行中的那一刻，状态机只剩 false → false。
+        for session in sessionStore.sessions where finishedAwaitingSessionIds.contains(session.sessionId) {
+            let markedAt = finishedAwaitingTimes[session.sessionId] ?? 0
+            if FinishedAwaitingPolicy.shouldClear(markedUpdatedAt: markedAt,
+                                                  latestUpdatedAt: session.updatedAt) {
+                clearFinishedAwaiting(session.sessionId)
+                recordDiagnostic("等待回复失效：\(session.sessionId.prefix(8)) 标记后又有新活动")
+            }
         }
 
         guard !completed.isEmpty else { return }
@@ -47,6 +78,7 @@ extension ConnectionModel {
                 finishedAwaitingSessionIds.remove(sessionId)
             } else {
                 finishedAwaitingSessionIds.insert(sessionId)
+                setFinishedAwaitingTime(sessionId, updatedAt: session.updatedAt)
                 if completionAlertsEnabled { await playCompletionFeedback(for: session) }
             }
         }
@@ -55,9 +87,7 @@ extension ConnectionModel {
 
     @MainActor
     func markFinishedAwaitingRead(_ sessionId: String) {
-        if finishedAwaitingSessionIds.remove(sessionId) != nil {
-            persistFinishedAwaiting()
-        }
+        clearFinishedAwaiting(sessionId)
     }
 
     @MainActor
