@@ -23,6 +23,11 @@ struct MemoryExplainerView: View {
                 Text(L10n.t("关掉开关后，完全不注入；已保存的条目会保留，但不再影响回答。"))
             }
 
+            Section(L10n.t("存在哪")) {
+                Text(L10n.t("记忆只存在你自己的电脑上：~/.dsh/dsh-pocket-ios/memory.json。"))
+                Text(L10n.t("记忆页底部会显示这台电脑上的绝对路径，可以复制。"))
+            }
+
             Section(L10n.t("有哪几类")) {
                 Text(L10n.t("关于你、偏好、项目、其他。分类只影响展示，真正的区别是作用域。"))
                 Text(L10n.t("全局：任何会话都生效。项目：只在该工作区生效。"))

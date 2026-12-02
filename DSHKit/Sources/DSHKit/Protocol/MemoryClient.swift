@@ -71,6 +71,9 @@ private extension DSHClient {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = timeout
+        if let deviceToken {
+            request.setValue(deviceToken, forHTTPHeaderField: "x-dsh-pocket-device")
+        }
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)

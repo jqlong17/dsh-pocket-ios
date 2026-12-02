@@ -32,11 +32,14 @@ public struct MemorySnapshot: Equatable, Sendable {
     /// 这台电脑上记忆总开关是否打开。关闭时不注入，也不允许编辑。
     public let enabled: Bool
     public let injected: Bool
+    /// 宿主上的绝对路径（只有读得到时才显示）。
+    public let file: String?
 
-    public init(entries: [MemoryEntry], enabled: Bool, injected: Bool) {
+    public init(entries: [MemoryEntry], enabled: Bool, injected: Bool, file: String? = nil) {
         self.entries = entries
         self.enabled = enabled
         self.injected = injected
+        self.file = file
     }
 }
 
@@ -63,7 +66,8 @@ public enum MemoryDecoding {
         return MemorySnapshot(
             entries: rawEntries.compactMap(entry(from:)),
             enabled: root["enabled"] as? Bool ?? false,
-            injected: root["injected"] as? Bool ?? true
+            injected: root["injected"] as? Bool ?? true,
+            file: root["file"] as? String
         )
     }
 

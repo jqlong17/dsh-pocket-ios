@@ -1916,6 +1916,14 @@ export function apply(ctx) {
    */
   const handleMemory = async (req, res, urlObject) => {
     await memoryReady
+    // 设备令牌校验：外层把 memory 放进了免 cookie 名单，这里必须自己验。
+    const devices = await readDevices()
+    const deviceToken = deviceTokenFrom(req, urlObject)
+    if (!deviceToken || !devices[deviceToken]) {
+      await logLine(`memory rejected (unknown device) path=${urlObject.pathname}`)
+      send(res, 401, { ok: false, error: { code: 'unauthorized', message: '设备未配对，请重新连接' } })
+      return
+    }
     const prefix = `${CHANNEL}/memory`
     const tail = urlObject.pathname === prefix ? '' : urlObject.pathname.slice(prefix.length + 1)
     const isSettings = tail === 'settings'
@@ -1959,6 +1967,8 @@ export function apply(ctx) {
           enabled: memoryStore.enabled,
           entries: memoryStore.snapshot().entries,
           injected: memoryState.injected,
+          // 绝对路径由宿主给出：App 不知道对方的 home 在哪，也不该猜。
+          file: MEMORY_PATH,
         })
         return
       }
@@ -2053,6 +2063,11 @@ export function apply(ctx) {
           || rawPath === `${CHANNEL}/cli.pair`
           || rawPath === `${CHANNEL}/cli.status`
           || rawPath === `${CHANNEL}/cli.mode`
+          // 记忆：App 用设备令牌（和 identity 同一套）。App 的 URLSession 在 refresh
+          // 之后不稳定带 dsh-auth cookie（实测 403），走 cookie 会一直失败。
+          // 校验在 handleMemory 内部做，不能只靠外层豁免。
+          || rawPath === `${CHANNEL}/memory`
+          || rawPath.startsWith(`${CHANNEL}/memory/`)
         if (!isLogin && typeof connection?.requestRejection === 'function') {
           const rejection = connection.requestRejection(req)
           if (rejection !== undefined) {

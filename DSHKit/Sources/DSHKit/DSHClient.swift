@@ -3,6 +3,9 @@ import Foundation
 /// 协议客户端门面：登录 + RPC + 会话列表/历史（模块 01 提供基础能力，模块 02 在其上做同步）。
 public final class DSHClient: @unchecked Sendable {
     public let baseURL: URL
+    /// 长期设备凭证（`dsh-pocket-device`）：记忆端点等自有端点用它认证，
+    /// 不依赖 DSH 重启后会失效的 session cookie。
+    public let deviceToken: String?
     let http: DSHHTTPTransport
     private let webSocket: DSHWebSocketTransport
 
@@ -10,10 +13,12 @@ public final class DSHClient: @unchecked Sendable {
     private let retrySleep: @Sendable (Int) async -> Void
 
     public init(baseURL: URL,
+                deviceToken: String? = nil,
                 http: DSHHTTPTransport = DSHURLSessionHTTPTransport(),
                 webSocket: DSHWebSocketTransport = DSHURLSessionWebSocketTransport(),
                 retrySleep: (@Sendable (Int) async -> Void)? = nil) {
         self.baseURL = baseURL
+        self.deviceToken = deviceToken
         self.http = http
         self.webSocket = webSocket
         self.retrySleep = retrySleep ?? { attempt in

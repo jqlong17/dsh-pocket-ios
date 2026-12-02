@@ -45,6 +45,8 @@ final class MemoryModel {
     /// 这台电脑上的总开关。关闭时 tab 只显示引导，不展示/编辑条目。
     private(set) var enabled = false
     private(set) var injected = true
+    /// 宿主上的记忆文件绝对路径（由 host 返回；拿不到时为 nil）。
+    private(set) var file: String?
     private(set) var isLoading = false
     private(set) var didLoad = false
     private(set) var isOffline = false
@@ -89,6 +91,7 @@ final class MemoryModel {
             entries = snapshot.entries.sorted { $0.updatedAt > $1.updatedAt }
             enabled = snapshot.enabled
             injected = snapshot.injected
+            file = snapshot.file
             isOffline = false
             didLoad = true
             errorMessage = nil

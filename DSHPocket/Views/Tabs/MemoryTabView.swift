@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import DSHKit
 
 /// 第三个 tab：它记得你什么。
@@ -15,12 +16,14 @@ struct MemoryTabView: View {
     @State private var editingEntry: MemoryEntry?
     @State private var initialText = ""
     @State private var pendingDelete: MemoryEntry?
+    @State private var copiedPath = false
 
     var body: some View {
         NavigationStack {
             content
                 .navigationTitle(L10n.t("记忆"))
-                .navigationBarTitleDisplayMode(.large)
+                // 和设置页保持一致：inline 小标题，不用 large title。
+                .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     if memory.enabled {
                         ToolbarItem(placement: .topBarTrailing) {
@@ -169,6 +172,9 @@ struct MemoryTabView: View {
                 Text(L10n.t("这些只存在你自己的电脑上；每次对话前会随请求发给你配置的模型。"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                if let file = memory.file, !file.isEmpty {
+                    pathRow(file)
+                }
             }
         }
         .listStyle(.insetGrouped)
@@ -196,6 +202,41 @@ struct MemoryTabView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    /// 记忆文件的绝对路径。只有 host 报过来时才显示；复制走系统剪贴板。
+    private func pathRow(_ file: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L10n.t("存在电脑上"))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(file)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                if memory.isEmpty {
+                    Text(L10n.t("第一次保存后才会生成这个文件。"))
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            Spacer(minLength: 0)
+            Button {
+                UIPasteboard.general.string = file
+                copiedPath = true
+                Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    copiedPath = false
+                }
+            } label: {
+                Image(systemName: copiedPath ? "checkmark" : "doc.on.doc")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(L10n.t("复制路径"))
+        }
     }
 
     private func row(_ entry: MemoryEntry) -> some View {

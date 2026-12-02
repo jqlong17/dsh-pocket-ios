@@ -580,7 +580,9 @@ final class ConnectionModel {
     /// 用 DSHKit 构建的协议客户端（共享 URLSession cookie）。
     var syncClient: DSHClient? {
         guard let url = try? Self.serverURL(from: connection.serverAddress) else { return nil }
-        return DSHClient(baseURL: url)
+        // 记忆等自有端点用长期设备凭证认证：App 在 refresh 之后不稳定带 dsh-auth cookie。
+        return DSHClient(baseURL: url,
+                         deviceToken: ConnectionVault.loadDeviceToken(for: connection.serverAddress))
     }
 
     /// 唯一 RPC 取用口：协议实现在 DSHKit，这里只按当前地址构造客户端。

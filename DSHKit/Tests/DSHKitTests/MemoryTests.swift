@@ -20,6 +20,7 @@ final class MemoryTests: XCTestCase {
             "ok": true,
             "enabled": true,
             "injected": true,
+            "file": "/Users/me/.dsh/dsh-pocket-ios/memory.json",
             "entries": [
                 ["id": "m_1", "text": "先给结论", "category": "preference", "scope": "global",
                  "source": "user", "createdAt": 10, "updatedAt": 20],
@@ -31,6 +32,7 @@ final class MemoryTests: XCTestCase {
         XCTAssertEqual(snapshot.entries.count, 2)
         XCTAssertTrue(snapshot.enabled)
         XCTAssertTrue(snapshot.injected)
+        XCTAssertEqual(snapshot.file, "/Users/me/.dsh/dsh-pocket-ios/memory.json")
         XCTAssertEqual(snapshot.entries[0].scope, "global")
         XCTAssertEqual(snapshot.entries[0].text, "先给结论")
         XCTAssertEqual(snapshot.entries[0].category, "preference")
