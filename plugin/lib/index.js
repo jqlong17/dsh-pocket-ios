@@ -999,6 +999,10 @@ async function readConfiguredUrl() {
 /** 供 RPC 与单测使用：返回 Tailscale 连接信息与带访问密码的二维码。 */
 /** 三种连接方式。默认 Tailscale。 */
 // 顺序即门槛从低到高：Cloudflare（手机零安装）→ Tailscale（需账号）→ EasyTier（需海外 App + 付费）
+/// serve 核对节流：Tailscale CLI 故障时单次要 8 秒，不能每个状态查询都做。
+const SERVE_CHECK_INTERVAL_MS = 60_000
+const serveCheckState = { at: 0 }
+
 const MODES = ['lan', 'cloudflare', 'tailscale', 'easytier']
 const MODE_LABELS = {
   cloudflare: 'Cloudflare',
@@ -1506,7 +1510,11 @@ export async function tailscaleStatus() {
 
   // serve 指向核对（同一事故的另一半）：只在启动时对齐一次不够，
   // 端口变了以后域名会指向空端口 —— 出码前再核一次，不一致就重新指向。
-  if (proxyPort) {
+  // Tailscale CLI 故障时单次调用要等 8 秒；面板每 2 秒轮询一次状态，
+  // 每次都核对 serve 会把状态查询拖到超时（2026-12-02 实测日志里刷满「serve 核对失败」）。
+  // 60 秒内只核对一次；切换模式时 mode.set 会后台补一次，不受这个节流影响。
+  if (proxyPort && Date.now() - serveCheckState.at > SERVE_CHECK_INTERVAL_MS) {
+    serveCheckState.at = Date.now()
     try {
       const serveText = await tailscale(['serve', 'status'])
       if (!servePointsToPort(serveText, proxyPort)) {
@@ -2727,32 +2735,43 @@ function guessProto(req, host) {
           await saveMode(next)
             modeSetLog(`saved ${next}`)
           await logLine(`mode -> ${next}`)
-          // 切到 Tailscale 时顺手把 serve 打开，用户不用再开终端敲命令。
+          // 切到 Tailscale 时顺手把 serve 打开。**必须异步**：
+          // Tailscale CLI 单次调用超时 8 秒，serve 还带轮询确认；同步等它会把
+          // mode.set 拖到 16 秒，面板 RPC 先超时 → 用户看到「切了没反应」，
+          // 而 mode.json 其实已经改了（2026-12-02 实测）。
+          // 先回 starting，serve 在后台补；前端轮询（fastPoll + 2s）会拿到地址。
           if (next === 'tailscale') {
-            const serve = await ensureTailscaleServe(proxyPort)
+            void (async () => {
+              const serve = await ensureTailscaleServe(proxyPort)
               modeSetLog(`serve ok=${serve.ok} url=${serve.url ?? serve.error}`)
-            await logLine(`切到 tailscale 后 ensureServe: ${serve.ok ? serve.url : serve.error}`)
-
-            // 把 serve 的真实地址写回 tailscale.json（覆盖用）。
-            //
-            // 背景：配对地址优先取 tailscale.json，没有才读 serve status。
-            // 正常情况该文件不存在、走 serve status，地址本来就带端口，不会出问题。
-            // 但如果用户手动写过 tailscale.json（只写主机名、不带端口），而 serve 并不在
-            // 默认 443 上（例如 443 被 nginx 占用时 serve 用 :8443），配对地址就会指向错端口。
-            // 这里在切到 tailscale 时用 serve status 的真实 URL 覆盖它。
-            //
-            // 注意：2026-11-23 曾把「手机连不上」归因到这里，那是误判——那条链路根本没有
-            // tailscale.json，地址一直是对的；真正原因是 App 里存了旧地址。
-            if (serve.ok && serve.url) {
-              try {
-                await mkdir(LOG_DIR, { recursive: true })
-                await writeFile(join(LOG_DIR, 'tailscale.json'),
-                  JSON.stringify({ url: serve.url }, null, 2), { mode: 0o600 })
-                await logLine(`tailscale.json 已更新为 serve 实际地址: ${serve.url}`)
-              } catch (error) {
-                await logLine(`写 tailscale.json 失败: ${error?.message ?? error}`)
+              await logLine(`切到 tailscale 后 ensureServe: ${serve.ok ? serve.url : serve.error}`)
+              // 把 serve 的真实地址写回 tailscale.json（覆盖用户手写的错端口配置）。
+              if (serve.ok && serve.url) {
+                try {
+                  await mkdir(LOG_DIR, { recursive: true })
+                  await writeFile(join(LOG_DIR, 'tailscale.json'),
+                    JSON.stringify({ url: serve.url }, null, 2), { mode: 0o600 })
+                  await logLine(`tailscale.json 已更新为 serve 实际地址: ${serve.url}`)
+                } catch (error) {
+                  await logLine(`写 tailscale.json 失败: ${error?.message ?? error}`)
+                }
               }
-            }
+            })().catch((error) => void logLine(`ensureServe 异常: ${error?.message ?? error}`))
+
+            modeSetLog('about to respond (tailscale, serve 后台)')
+            send(res, 200, {
+              type: 'server-response',
+              rpcId,
+              result: {
+                ok: true,
+                value: {
+                  mode: next, label: MODE_LABELS[next],
+                  modes: MODES.map((id) => ({ id, label: MODE_LABELS[id] })),
+                  address: null, qr: null, state: 'starting'
+                }
+              }
+            })
+            return
           }
           // Cloudflare 的隧道是异步的，这里只能回轻量状态（address=null），前端轮询补；
           // 其它方式状态查询只要 ~200ms，直接回完整状态 —— 否则面板要等下一次轮询（2 秒）

@@ -131,7 +131,12 @@ window.__ModuleLoader__.load({
           refreshStatus();
           // 切了模式，二维码必须重新生成（Cloudflare / 局域网的地址都不同）
           generatePair();
-        }).catch(function (e) { setBusy(false); setActionError(String((e && e.message) || e)); });
+        }).catch(function (e) {
+          setBusy(false); setActionError(String((e && e.message) || e));
+          // 请求超时不代表没切成功：服务端可能已经保存了模式（Tailscale 的 serve 很慢）。
+          // 刷新一次状态，至少让单选按钮和地址跟上真实值。
+          refreshStatus();
+        });
       };
 
       var refreshStatus = function () {
