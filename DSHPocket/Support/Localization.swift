@@ -74,6 +74,7 @@ enum L10n {
         String(format: t(format), arguments: args)
     }
     static let en: [String: String] = [
+        "换连接": "Change connection",
         "正在重连…": "Reconnecting…",
         "会话还在，连上后会自动刷新": "Your sessions are still here; the list refreshes once connected.",
         "展开地址": "Show addresses",
