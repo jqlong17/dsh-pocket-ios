@@ -21,6 +21,8 @@ struct MemoryTabView: View {
     @State private var reviewingJob: MemoryGenerationCenter.Job?
     @State private var showingSessionPicker = false
     @State private var generatingSession: PocketSession?
+    @State private var showingAutoPicker = false
+    @State private var autoTaskSession: PocketSession?
 
     private let generation = MemoryGenerationCenter.shared
 
@@ -84,7 +86,23 @@ struct MemoryTabView: View {
                     }
                 }
                 .sheet(item: $generatingSession) { session in
-                    MemoryGenerateSheet(session: session, model: model)
+                    MemoryGenerateSheet(session: session, model: model, onAutoTaskCreated: {
+                        Task { await memory.loadAutoTasks() }
+                    })
+                }
+                .sheet(isPresented: $showingAutoPicker) {
+                    MemorySessionPickerSheet(sessions: recentSessions) { session in
+                        showingAutoPicker = false
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(300))
+                            autoTaskSession = session
+                        }
+                    }
+                }
+                .sheet(item: $autoTaskSession) { session in
+                    MemoryGenerateSheet(session: session, model: model, autoDefaultOn: true, onAutoTaskCreated: {
+                        Task { await memory.loadAutoTasks() }
+                    })
                 }
                 .sheet(item: $exportFile) { file in
                     ShareSheet(items: [file.url])
@@ -111,7 +129,7 @@ struct MemoryTabView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if !memory.enabled {
             disabledState
-        } else if memory.isEmpty && generation.jobs.isEmpty {
+        } else if memory.isEmpty && generation.jobs.isEmpty && memory.autoTasks.isEmpty {
             emptyState
         } else {
             memoryList
@@ -184,6 +202,10 @@ struct MemoryTabView: View {
                 MemoryJobsSection { job in
                     reviewingJob = job
                 }
+            }
+
+            MemoryAutoTasksSection(memory: memory) {
+                showingAutoPicker = true
             }
 
             if memory.isOffline {
@@ -287,7 +309,7 @@ struct MemoryTabView: View {
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.leading)
                     .lineLimit(3)
-                Text(entry.isFromAgent ? L10n.t("它记的") : L10n.t("你说的"))
+                Text(entry.isFromAuto ? L10n.t("自动整理的") : entry.isFromAgent ? L10n.t("它记的") : L10n.t("你说的"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -449,9 +471,9 @@ struct MemoryTabView: View {
     private func reload() async {
         memory.attach(try? model.rpcClient)
         await memory.load()
+        await memory.loadAutoTasks()
     }
 }
-
 /// 编辑/新增的 sheet 身份：必须带 entry，不能只用一个 bool。
 private struct MemoryEditorItem: Identifiable {
     let id = UUID(); let entry: MemoryEntry?; let initialText: String

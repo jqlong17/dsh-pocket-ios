@@ -18,6 +18,8 @@ import { listPeerSessions, sayToPeer } from './peer-client.js'
 import { registerRemoteTools } from './remote-tools.js'
 import { MemoryStore, MEMORY_FACT_PATH, MEMORY_JOURNEY_PATH, installMemoryPrompt, registerMemoryTool, MemoryError } from './memory.js'
 import { generateMemoryCandidates, relevantExisting } from './memory-generate.js'
+import { AutoTaskStore } from './auto-tasks.js'
+import { AutoMemoryScheduler } from './auto-memory.js'
 import { BODY_MAX, GENERATE_BODY_MAX, readBody, readRawBody } from './http-body.js'
 import net from 'node:net'
 import { snapshotFromTelemetry, messageDescriptor, buildTag, isSnapshotFresh } from './connection-tags.js'
@@ -1950,12 +1952,26 @@ export function apply(ctx) {
   // 记忆：文件必须在宿主上（换手机/重装 App 都还在），并且每次请求前注入系统提示。
   // 初始化异步：读文件 + 注册 section + 注册 memory 工具；HTTP 端点在下面等这个 promise。
   const memoryStore = new MemoryStore(MEMORY_FACT_PATH)
+  const autoTaskStore = new AutoTaskStore()
   const memoryState = { injected: false }
   const memoryReady = (async () => {
     await memoryStore.load()
+    await autoTaskStore.load()
     installMemoryPrompt(ctx, memoryStore, memoryState)
     await registerMemoryTool(ctx, memoryStore, { log: logLine })
+    const scheduler = new AutoMemoryScheduler({
+      ctx, memoryStore, taskStore: autoTaskStore, log: logLine,
+    })
+    try {
+      ctx.effect(() => {
+        scheduler.start()
+        return () => scheduler.stop()
+      }, 'dsh-pocket-ios: 自动记忆')
+    } catch {
+      scheduler.start()
+    }
     await logLine(`记忆已加载: ${memoryStore.size} 条（注入=${memoryState.injected}）`)
+    await logLine(`自动记忆: ${autoTaskStore.list().length} 个任务`)
   })().catch((error) => {
     ctx?.logger?.warn?.(`dsh-pocket-ios: 记忆初始化失败: ${error?.message ?? error}`)
     void logLine(`记忆初始化失败: ${error?.message ?? error}`)
@@ -1978,7 +1994,9 @@ export function apply(ctx) {
     const prefix = `${CHANNEL}/memory`
     const tail = urlObject.pathname === prefix ? '' : urlObject.pathname.slice(prefix.length + 1)
     const isSettings = tail === 'settings'
-    const id = isSettings ? '' : decodeURIComponent(tail)
+    const isAutoTasks = tail === 'auto-tasks' || tail.startsWith('auto-tasks/')
+    const autoTaskId = tail.startsWith('auto-tasks/') ? decodeURIComponent(tail.slice('auto-tasks/'.length)) : ''
+    const id = isSettings || isAutoTasks ? '' : decodeURIComponent(tail)
     const fail = (status, code, message) => send(res, status, { ok: false, error: { code, message } })
     /** 读 JSON body；失败时已回包，返回 null。 */
     const readPayload = async (limit = BODY_MAX) => {
@@ -2052,8 +2070,45 @@ export function apply(ctx) {
       // 关闭时只允许看，不允许改：避免用户以为「没生效」却留下了改动。
       // 例外：清理/重置数据必须能执行，否则关了开关就永远删不掉。
       const isReset = id === 'reset' && req.method === 'POST'
-      if (!memoryStore.enabled && req.method !== 'GET' && !isReset) {
+      if (!memoryStore.enabled && req.method !== 'GET' && !isReset && !isAutoTasks) {
         fail(409, 'disabled', '记忆未开启，请先在设置里开启')
+        return
+      }
+      if (isAutoTasks) {
+        if (!autoTaskId && req.method === 'GET') {
+          send(res, 200, { ok: true, tasks: autoTaskStore.list() })
+          return
+        }
+        if (!autoTaskId && req.method === 'POST') {
+          const payload = await readPayload()
+          if (!payload) return
+          try {
+            const task = await autoTaskStore.create(payload)
+            send(res, 200, { ok: true, task })
+          } catch (error) {
+            fail(400, 'invalid-task', error?.message ?? '任务参数不合法')
+          }
+          return
+        }
+        if (autoTaskId && req.method === 'PATCH') {
+          const payload = await readPayload()
+          if (!payload) return
+          try {
+            const task = await autoTaskStore.update(autoTaskId, payload)
+            if (!task) { fail(404, 'not-found', '任务不存在'); return }
+            send(res, 200, { ok: true, task })
+          } catch (error) {
+            fail(400, 'invalid-task', error?.message ?? '任务参数不合法')
+          }
+          return
+        }
+        if (autoTaskId && req.method === 'DELETE') {
+          const removed = await autoTaskStore.remove(autoTaskId)
+          if (!removed) { fail(404, 'not-found', '任务不存在'); return }
+          send(res, 200, { ok: true })
+          return
+        }
+        fail(405, 'method-not-allowed', '不支持的方法')
         return
       }
       if (isReset) {

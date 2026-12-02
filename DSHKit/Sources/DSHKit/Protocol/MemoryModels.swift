@@ -20,8 +20,9 @@ public struct MemoryEntry: Identifiable, Equatable, Codable, Sendable {
         self.updatedAt = updatedAt
     }
 
-    /// `agent` 表示这条是它自己记的，其余按用户记的展示。
+    /// `agent` 表示这条是它自己记的；`auto` 是自动任务整理的；其余按用户记的展示。
     public var isFromAgent: Bool { source == "agent" }
+    public var isFromAuto: Bool { source == "auto" }
 }
 
 /// 一次拉取的结果：条目 + 这台电脑是否真的会把记忆注入对话。

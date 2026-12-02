@@ -120,7 +120,7 @@ export function parseStore(raw) {
       id: typeof item.id === 'string' && item.id ? item.id : `m_${randomUUID()}`,
       text,
       scope,
-      source: item.source === 'agent' ? 'agent' : 'user',
+      source: item.source === 'agent' ? 'agent' : item.source === 'auto' ? 'auto' : 'user',
       createdAt,
       updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : createdAt,
     })
@@ -146,7 +146,7 @@ export function addEntry(store, { text, source = 'user', scope = 'global', at = 
     id: `m_${randomUUID()}`,
     text: normalized,
     scope: normalizedScope,
-    source: source === 'agent' ? 'agent' : 'user',
+    source: source === 'agent' ? 'agent' : source === 'auto' ? 'auto' : 'user',
     createdAt: at,
     updatedAt: at,
   }
@@ -661,7 +661,7 @@ export function renderMarkdown(snapshot, now) {
         : `## Session: ${scope.slice('session:'.length)}`
     lines.push(heading, '', `${group.length} 条`, '')
     for (const entry of group) {
-      const source = entry.source === 'agent' ? 'saved by agent' : 'saved by you'
+      const source = entry.source === 'agent' ? 'saved by agent' : entry.source === 'auto' ? 'saved automatically' : 'saved by you'
       const date = exportDate(entry.updatedAt ?? entry.createdAt)
       lines.push(`- ${entry.text}  _(${[source, date].filter(Boolean).join(' · ')})_`)
     }

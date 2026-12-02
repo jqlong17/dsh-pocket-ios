@@ -68,6 +68,58 @@ public extension DSHClient {
         return candidates
     }
 
+    // MARK: - 自动任务
+
+    func autoTasks(timeout: TimeInterval = 15) async throws -> [AutoMemoryTask] {
+        let data = try await memoryData(method: "GET", path: "dsh-pocket-ios/memory/auto-tasks",
+                                        body: nil, timeout: timeout)
+        return try JSONDecoder().decode(AutoTasksResponse.self, from: data).tasks
+    }
+
+    @discardableResult
+    func createAutoTask(sessionId: String, title: String,
+                        trigger: AutoMemoryTrigger, scope: String,
+                        path: String?, enabled: Bool = true, lastTurn: Int = 0,
+                        timeout: TimeInterval = 15) async throws -> AutoMemoryTask {
+        var body: [String: Any] = [
+            "sessionId": sessionId, "title": title, "scope": scope, "enabled": enabled,
+            "trigger": triggerBody(trigger), "lastTurn": lastTurn,
+        ]
+        if let path { body["path"] = path }
+        let data = try await memoryData(method: "POST", path: "dsh-pocket-ios/memory/auto-tasks",
+                                        body: body, timeout: timeout)
+        return try JSONDecoder().decode(AutoTaskResponse.self, from: data).task
+    }
+
+    @discardableResult
+    func updateAutoTask(_ id: String, enabled: Bool? = nil,
+                        trigger: AutoMemoryTrigger? = nil, scope: String? = nil,
+                        path: String? = nil, timeout: TimeInterval = 15) async throws -> AutoMemoryTask {
+        var body: [String: Any] = [:]
+        if let enabled { body["enabled"] = enabled }
+        if let trigger { body["trigger"] = triggerBody(trigger) }
+        if let scope { body["scope"] = scope }
+        if let path { body["path"] = path }
+        let data = try await memoryData(method: "PATCH",
+                                        path: "dsh-pocket-ios/memory/auto-tasks/\(encoded(id))",
+                                        body: body, timeout: timeout)
+        return try JSONDecoder().decode(AutoTaskResponse.self, from: data).task
+    }
+
+    func deleteAutoTask(_ id: String, timeout: TimeInterval = 15) async throws {
+        _ = try await memoryData(method: "DELETE",
+                                  path: "dsh-pocket-ios/memory/auto-tasks/\(encoded(id))",
+                                  body: nil, timeout: timeout)
+    }
+
+    private func triggerBody(_ trigger: AutoMemoryTrigger) -> [String: Any] {
+        var body: [String: Any] = ["kind": trigger.kind]
+        if let every = trigger.every { body["every"] = every }
+        if let hour = trigger.hour { body["hour"] = hour }
+        if let minute = trigger.minute { body["minute"] = minute }
+        return body
+    }
+
     /// 清理旅程（keepEntries=true）或重置全部记忆（false）。返回剩余条目数。
     @discardableResult
     func resetMemory(keepEntries: Bool, timeout: TimeInterval = 15) async throws -> Int {

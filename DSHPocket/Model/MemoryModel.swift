@@ -71,6 +71,7 @@ final class MemoryModel {
     private(set) var file: String?
     private(set) var fileSize = 0
     private(set) var journeySize = 0
+    private(set) var autoTasks: [AutoMemoryTask] = []
 
     var fileSizeText: String { Self.sizeText(fileSize) }
     var journeySizeText: String { Self.sizeText(journeySize) }
@@ -149,6 +150,39 @@ final class MemoryModel {
             errorMessage = error.localizedDescription
             restoreCacheIfNeeded()
             didLoad = true
+        }
+    }
+
+    func loadAutoTasks() async {
+        guard let client else { return }
+        do {
+            autoTasks = try await client.autoTasks()
+        } catch {
+            // 任务列表失败不覆盖记忆内容，保留上一次结果。
+        }
+    }
+
+    func setAutoTask(_ id: String, enabled: Bool) async -> Bool {
+        guard let client else { return false }
+        do {
+            _ = try await client.updateAutoTask(id, enabled: enabled)
+            await loadAutoTasks()
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func deleteAutoTask(_ id: String) async -> Bool {
+        guard let client else { return false }
+        do {
+            try await client.deleteAutoTask(id)
+            await loadAutoTasks()
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
         }
     }
 

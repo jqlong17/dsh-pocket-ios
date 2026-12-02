@@ -227,4 +227,32 @@ func testSnapshotDecodesFileSizes() throws {
     XCTAssertEqual(snapshot.journeySize, 456)
 }
 
+func testAutoTasksDecodeAndCreateCarriesLastTurn() async throws {
+    let taskJSON = """
+    {"id":"t1","sessionId":"s1","title":"项目会话","trigger":{"kind":"turns","every":10},
+     "scope":"project","path":"/p","enabled":true,"runs":2,"saved":5,"lastTurn":8,
+     "createdAt":1,"lastRunAt":2,"lastError":null}
+    """
+    let transport = FlakyHTTPTransport { attempt in
+        if attempt == 1 {
+            return .success((200, Data("{\"ok\":true,\"tasks\":[\(taskJSON)]}".utf8)))
+        }
+        return .success((200, Data("{\"ok\":true,\"task\":\(taskJSON)}".utf8)))
+    }
+    let tasks = try await client(transport).autoTasks()
+    XCTAssertEqual(tasks.count, 1)
+    XCTAssertEqual(tasks.first?.saved, 5)
+
+    let created = try await client(transport).createAutoTask(
+        sessionId: "s1", title: "项目会话", trigger: .turns(every: 10),
+        scope: "project", path: "/p", lastTurn: 8
+    )
+    XCTAssertEqual(created.id, "t1")
+    let sent = try JSONSerialization.jsonObject(with: transport.requests.last?.httpBody ?? Data()) as? [String: Any]
+    XCTAssertEqual(sent?["lastTurn"] as? Int, 8)
+    let trigger = sent?["trigger"] as? [String: Any]
+    XCTAssertEqual(trigger?["every"] as? Int, 10)
+    XCTAssertEqual(transport.requests.last?.url?.path, "/dsh-pocket-ios/memory/auto-tasks")
+}
+
 }

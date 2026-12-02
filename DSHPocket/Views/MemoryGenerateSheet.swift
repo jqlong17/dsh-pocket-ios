@@ -8,6 +8,10 @@ import DSHKit
 struct MemoryGenerateSheet: View {
     let session: PocketSession
     @Bindable var model: ConnectionModel
+    /// 从「新增自动任务」进入时默认打开自动开关。
+    var autoDefaultOn = false
+    /// 任务创建成功后通知记忆页刷新任务列表。
+    var onAutoTaskCreated: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var rounds: [MemoryRound] = []
@@ -17,10 +21,26 @@ struct MemoryGenerateSheet: View {
     @State private var recentCount = 10
     @State private var choice: MemoryScopeChoice = .global
     @State private var errorMessage: String?
+    @State private var autoEnabled = false
+    @State private var triggerKind: TriggerKind = .turns
+    @State private var every = 10
+    @State private var autoTime = Calendar.current.date(bySettingHour: 22, minute: 0, second: 0, of: Date()) ?? Date()
+    @State private var autoScope: AutoScope = .project
+    @State private var isSubmitting = false
 
     private enum RangeMode: Hashable {
         case all
         case recent
+    }
+
+    private enum TriggerKind: Hashable {
+        case turns
+        case daily
+    }
+
+    private enum AutoScope: Hashable {
+        case project
+        case global
     }
 
     private struct MemoryRound: Identifiable {
@@ -42,10 +62,11 @@ struct MemoryGenerateSheet: View {
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button(L10n.t("生成")) { generate() }
-                            .disabled(rounds.isEmpty || !choice.isValid)
+                            .disabled(rounds.isEmpty || !choice.isValid || isSubmitting)
                     }
                 }
                 .task { await load() }
+                .onAppear { if autoDefaultOn { autoEnabled = true } }
                 .alert(L10n.t("出错了"), isPresented: Binding(
                     get: { errorMessage != nil },
                     set: { if !$0 { errorMessage = nil } }
@@ -117,6 +138,31 @@ struct MemoryGenerateSheet: View {
                 Text(L10n.t("作用域"))
             } footer: {
                 Text(L10n.t("生成的记忆会保存到这个范围。"))
+            }
+
+            Section {
+                Toggle(L10n.t("自动生成"), isOn: $autoEnabled)
+                if autoEnabled {
+                    Picker(L10n.t("触发"), selection: $triggerKind) {
+                        Text(L10n.t("每 N 轮")).tag(TriggerKind.turns)
+                        Text(L10n.t("每天")).tag(TriggerKind.daily)
+                    }
+                    if triggerKind == .turns {
+                        Stepper(value: $every, in: 2...50) {
+                            Text(L10n.tf("每 %d 轮", every))
+                        }
+                    } else {
+                        DatePicker(L10n.t("时间"), selection: $autoTime, displayedComponents: .hourAndMinute)
+                    }
+                    Picker(L10n.t("保存到"), selection: $autoScope) {
+                        Text(L10n.t("工作区")).tag(AutoScope.project)
+                        Text(L10n.t("全局")).tag(AutoScope.global)
+                    }
+                }
+            } header: {
+                Text(L10n.t("自动任务"))
+            } footer: {
+                Text(L10n.t("开启后会在记忆页创建一个任务，可暂停/删除。"))
             }
         }
     }
@@ -194,16 +240,43 @@ struct MemoryGenerateSheet: View {
         case .session(let id):
             targetPath = model.sessionStore.sessions.first(where: { $0.sessionId == id })?.cwd ?? session.cwd
         }
-        MemoryGenerationCenter.shared.start(
-            session: session,
-            scope: choice,
-            messages: messages,
-            apiScope: choice.apiScope,
-            targetPath: targetPath,
-            targetSessionId: choice.sessionId,
-            client: client
-        )
-        dismiss()
+        isSubmitting = true
+        Task {
+            if autoEnabled {
+                let components = Calendar.current.dateComponents([.hour, .minute], from: autoTime)
+                let trigger: AutoMemoryTrigger = triggerKind == .turns
+                    ? .turns(every: every)
+                    : .daily(hour: components.hour ?? 22, minute: components.minute ?? 0)
+                let path = autoScope == .project ? session.cwd : nil
+                let scope = autoScope == .project && path != nil ? "project" : "global"
+                do {
+                    _ = try await client.createAutoTask(
+                        sessionId: session.sessionId,
+                        title: session.displayTitle,
+                        trigger: trigger,
+                        scope: scope,
+                        path: path,
+                        enabled: true,
+                        lastTurn: rounds.count
+                    )
+                } catch {
+                    isSubmitting = false
+                    errorMessage = error.localizedDescription
+                    return
+                }
+                onAutoTaskCreated?()
+            }
+            MemoryGenerationCenter.shared.start(
+                session: session,
+                scope: choice,
+                messages: messages,
+                apiScope: choice.apiScope,
+                targetPath: targetPath,
+                targetSessionId: choice.sessionId,
+                client: client
+            )
+            dismiss()
+        }
     }
 
     /// 只保留「用户消息 + 每轮最后一条 assistant 正文」。
