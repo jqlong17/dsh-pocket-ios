@@ -69,6 +69,21 @@ final class MemoryModel {
     private(set) var injected = true
     /// 宿主上的记忆文件绝对路径（由 host 返回；拿不到时为 nil）。
     private(set) var file: String?
+    private(set) var fileSize = 0
+    private(set) var journeySize = 0
+
+    var fileSizeText: String { Self.sizeText(fileSize) }
+    var journeySizeText: String { Self.sizeText(journeySize) }
+
+    private static let byteFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+
+    private static func sizeText(_ bytes: Int) -> String {
+        byteFormatter.string(fromByteCount: Int64(bytes))
+    }
     private(set) var isLoading = false
     private(set) var didLoad = false
     private(set) var isOffline = false
@@ -123,6 +138,8 @@ final class MemoryModel {
             enabled = snapshot.enabled
             injected = snapshot.injected
             file = snapshot.file
+            fileSize = snapshot.fileSize
+            journeySize = snapshot.journeySize
             isOffline = false
             didLoad = true
             errorMessage = nil
@@ -174,6 +191,19 @@ final class MemoryModel {
         guard let client else { return false }
         do {
             try await client.deleteMemory(id: id)
+            await load()
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    /// 清理旅程（keepEntries=true）或重置全部记忆（false）。
+    func reset(keepEntries: Bool) async -> Bool {
+        guard let client else { return false }
+        do {
+            _ = try await client.resetMemory(keepEntries: keepEntries)
             await load()
             return true
         } catch {

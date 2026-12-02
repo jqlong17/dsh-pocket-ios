@@ -412,6 +412,19 @@ export class MemoryStore {
     return this.#store.entries.length
   }
 
+  /** fact.json / journey.jsonl 的字节数；文件不存在按 0。 */
+  async sizes() {
+    const sizeOf = async path => {
+      try {
+        return (await stat(path)).size
+      } catch {
+        return 0
+      }
+    }
+    const [factBytes, journeyBytes] = await Promise.all([sizeOf(this.#file), sizeOf(this.#historyFile)])
+    return { factBytes, journeyBytes }
+  }
+
   async #persist() {
     const tmp = `${this.#file}.${process.pid}.tmp`
     await mkdir(dirname(this.#file), { recursive: true })
@@ -538,6 +551,39 @@ export class MemoryStore {
         event: changed ? { at: new Date().toISOString(), action: 'enable', enabled: this.#store.enabled } : null,
       }
     })
+  }
+
+  /**
+   * 清理旅程 / 重置全部。
+   *
+   * - keepEntries=true：只清空 journey.jsonl，保留当前记忆；文件里留一条 clear 事件做标记。
+   * - keepEntries=false：记忆和旅程一起清空；同样留一条 clear 事件，回放时能解释「这里被清过」。
+   *
+   * 关闭记忆时也允许调用：用户需要能删掉数据，不能因为开关关了就被锁住。
+   */
+  reset(options = {}) {
+    if (!this.#loaded) throw new Error('memory store 尚未加载')
+    const keepEntries = options.keepEntries === true
+    const run = this.#queue.then(async () => {
+      const keptEntries = keepEntries ? this.#store.entries.length : 0
+      const event = {
+        at: new Date().toISOString(),
+        action: 'clear',
+        mode: keepEntries ? 'history' : 'all',
+        keptEntries,
+        source: 'user',
+      }
+      await mkdir(dirname(this.#historyFile), { recursive: true })
+      await writeFile(this.#historyFile, `${JSON.stringify(event)}\n`, 'utf8')
+      if (!keepEntries) {
+        this.#store = { ...this.#store, entries: [] }
+        await this.#persist()
+      }
+      this.#journey = [event]
+      return { entries: this.#store.entries.length, journey: 1, keptEntries }
+    })
+    this.#queue = run.then(() => {}, () => {})
+    return run
   }
 
   /** 导出成 zip：当前状态 + 可读列表 + 变更历史 + 元数据。 */

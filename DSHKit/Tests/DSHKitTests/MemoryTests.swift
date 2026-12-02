@@ -206,4 +206,25 @@ func testTranscriptTrimDropsEmptyAndKeepsShortOnes() {
     XCTAssertEqual(MemoryTranscript.trimmed(messages).map { $0["role"] }, ["user", "assistant"])
 }
 
+func testResetMemoryPostsKeepEntries() async throws {
+    let transport = FlakyHTTPTransport { _ in
+        .success((200, Data("{\"ok\":true,\"entries\":0,\"journey\":1}".utf8)))
+    }
+    let count = try await client(transport).resetMemory(keepEntries: false)
+    XCTAssertEqual(count, 0)
+    XCTAssertEqual(transport.requests.last?.url?.path, "/dsh-pocket-ios/memory/reset")
+    let sent = try JSONSerialization.jsonObject(with: transport.requests.last?.httpBody ?? Data()) as? [String: Any]
+    XCTAssertEqual(sent?["keepEntries"] as? Bool, false)
+}
+
+func testSnapshotDecodesFileSizes() throws {
+    let json = """
+    {"entries":[],"enabled":true,"injected":true,"file":"/f","fileSize":123,"journeyFile":"/j","journeySize":456}
+    """
+    let snapshot = try MemoryDecoding.snapshot(from: Data(json.utf8))
+    XCTAssertEqual(snapshot.fileSize, 123)
+    XCTAssertEqual(snapshot.journeyFile, "/j")
+    XCTAssertEqual(snapshot.journeySize, 456)
+}
+
 }

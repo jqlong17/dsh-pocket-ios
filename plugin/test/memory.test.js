@@ -325,3 +325,65 @@ test('export markdown keeps different workspaces apart', () => {
   assert.match(md, /## Workspace: \/p1/)
   assert.match(md, /## Workspace: \/p2/)
 })
+
+test('reset with keepEntries clears only the journey and leaves a clear event', async () => {
+  const file = tempFile()
+  const history = `${file}.journey`
+  const store = new MemoryStore(file, history)
+  await store.load()
+  await store.setEnabled(true)
+  await store.add({ text: 'A', scope: 'global' })
+
+  const result = await store.reset({ keepEntries: true })
+  assert.equal(result.entries, 1)
+  assert.equal(result.journey, 1)
+  assert.equal(store.snapshot().entries.length, 1)
+
+  const events = store.journeyEvents()
+  assert.equal(events.length, 1)
+  assert.equal(events[0].action, 'clear')
+  assert.equal(events[0].mode, 'history')
+  assert.equal(events[0].keptEntries, 1)
+  assert.equal(fs.readFileSync(history, 'utf8').trim().split('\n').length, 1)
+
+  const reloaded = new MemoryStore(file, history)
+  await reloaded.load()
+  assert.equal(reloaded.snapshot().entries.length, 1)
+  assert.equal(reloaded.journeyEvents()[0].action, 'clear')
+})
+
+test('reset without keepEntries clears entries and journey', async () => {
+  const file = tempFile()
+  const history = `${file}.journey`
+  const store = new MemoryStore(file, history)
+  await store.load()
+  await store.setEnabled(true)
+  await store.add({ text: 'A', scope: 'global' })
+
+  const result = await store.reset({ keepEntries: false })
+  assert.equal(result.entries, 0)
+  assert.equal(store.snapshot().entries.length, 0)
+  assert.equal(store.journeyEvents()[0].mode, 'all')
+
+  const reloaded = new MemoryStore(file, history)
+  await reloaded.load()
+  assert.equal(reloaded.snapshot().entries.length, 0)
+  assert.equal(reloaded.journeyEvents().length, 1)
+  assert.equal(reloaded.journeyEvents()[0].action, 'clear')
+})
+
+test('sizes reports fact and journey byte counts', async () => {
+  const file = tempFile()
+  const history = `${file}.journey`
+  const store = new MemoryStore(file, history)
+  await store.load()
+  await store.setEnabled(true)
+  await store.add({ text: 'A', scope: 'global' })
+  const sizes = await store.sizes()
+  assert.ok(sizes.factBytes > 0)
+  assert.ok(sizes.journeyBytes > 0)
+  const empty = tempFile()
+  const zero = await new MemoryStore(empty, `${empty}.journey`).sizes()
+  assert.equal(zero.factBytes, 0)
+  assert.equal(zero.journeyBytes, 0)
+})

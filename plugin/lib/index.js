@@ -16,7 +16,7 @@ import { probe } from './reachability.js'
 import { resolvePairBase } from './pair-base.js'
 import { listPeerSessions, sayToPeer } from './peer-client.js'
 import { registerRemoteTools } from './remote-tools.js'
-import { MemoryStore, MEMORY_FACT_PATH, installMemoryPrompt, registerMemoryTool, MemoryError } from './memory.js'
+import { MemoryStore, MEMORY_FACT_PATH, MEMORY_JOURNEY_PATH, installMemoryPrompt, registerMemoryTool, MemoryError } from './memory.js'
 import { generateMemoryCandidates, relevantExisting } from './memory-generate.js'
 import { BODY_MAX, GENERATE_BODY_MAX, readBody, readRawBody } from './http-body.js'
 import net from 'node:net'
@@ -2035,6 +2035,7 @@ export function apply(ctx) {
         return
       }
       if (!id && req.method === 'GET') {
+        const sizes = await memoryStore.sizes()
         send(res, 200, {
           ok: true,
           enabled: memoryStore.enabled,
@@ -2042,12 +2043,24 @@ export function apply(ctx) {
           injected: memoryState.injected,
           // 绝对路径由宿主给出：App 不知道对方的 home 在哪，也不该猜。
           file: MEMORY_FACT_PATH,
+          fileSize: sizes.factBytes,
+          journeyFile: MEMORY_JOURNEY_PATH,
+          journeySize: sizes.journeyBytes,
         })
         return
       }
       // 关闭时只允许看，不允许改：避免用户以为「没生效」却留下了改动。
-      if (!memoryStore.enabled && req.method !== 'GET') {
+      // 例外：清理/重置数据必须能执行，否则关了开关就永远删不掉。
+      const isReset = id === 'reset' && req.method === 'POST'
+      if (!memoryStore.enabled && req.method !== 'GET' && !isReset) {
         fail(409, 'disabled', '记忆未开启，请先在设置里开启')
+        return
+      }
+      if (isReset) {
+        const payload = await readPayload()
+        if (!payload) return
+        const result = await memoryStore.reset({ keepEntries: payload.keepEntries === true })
+        send(res, 200, { ok: true, ...result })
         return
       }
       // 从一段对话里生成候选记忆：模型调用在宿主，App 只发送筛好的文本。

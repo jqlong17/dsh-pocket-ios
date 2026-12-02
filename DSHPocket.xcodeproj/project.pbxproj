@@ -87,6 +87,7 @@
 		A1B2C3D4E5F60718293A4D10 /* MemoryJobsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D0F /* MemoryJobsSection.swift */; };
 		A1B2C3D4E5F60718293A4D12 /* MemoryCandidatesSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D11 /* MemoryCandidatesSheet.swift */; };
 		A1B2C3D4E5F60718293A4D14 /* MemorySessionPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D13 /* MemorySessionPickerSheet.swift */; };
+		A1B2C3D4E5F60718293A4D18 /* MemoryDataActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D17 /* MemoryDataActions.swift */; };
 		A1B2C3D4E5F60718293A4D16 /* Localization+Memory.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D15 /* Localization+Memory.swift */; };
 		2BC40278314E436BB15FA154 /* AppTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0316A240BA3410E87055E6D /* AppTab.swift */; };
 		D1CFA11E000000000000004E /* RenameSessionSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E000000000000004D /* RenameSessionSheet.swift */; };
@@ -237,6 +238,7 @@
 		A1B2C3D4E5F60718293A4D0F /* MemoryJobsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryJobsSection.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4D11 /* MemoryCandidatesSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryCandidatesSheet.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4D13 /* MemorySessionPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemorySessionPickerSheet.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4D17 /* MemoryDataActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryDataActions.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4D15 /* Localization+Memory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Localization+Memory.swift"; sourceTree = "<group>"; };
 		A0316A240BA3410E87055E6D /* AppTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppTab.swift"; sourceTree = "<group>"; };
 		D1CFA11E000000000000004D /* RenameSessionSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenameSessionSheet.swift; sourceTree = "<group>"; };
@@ -497,6 +499,7 @@
 				A1B2C3D4E5F60718293A4D0F /* MemoryJobsSection.swift */,
 				A1B2C3D4E5F60718293A4D11 /* MemoryCandidatesSheet.swift */,
 				A1B2C3D4E5F60718293A4D13 /* MemorySessionPickerSheet.swift */,
+				A1B2C3D4E5F60718293A4D17 /* MemoryDataActions.swift */,
 				91B78B4F581F4025F6DCD0CE /* AttachmentThumbnail.swift */,
 				663AD79AC0134C7169F385DB /* CameraPicker.swift */,
 				1C85905E6E369E84E7C80FB1 /* ConnectView.swift */,
@@ -777,6 +780,7 @@
 				A1B2C3D4E5F60718293A4D10 /* MemoryJobsSection.swift in Sources */,
 				A1B2C3D4E5F60718293A4D12 /* MemoryCandidatesSheet.swift in Sources */,
 				A1B2C3D4E5F60718293A4D14 /* MemorySessionPickerSheet.swift in Sources */,
+				A1B2C3D4E5F60718293A4D18 /* MemoryDataActions.swift in Sources */,
 				A1B2C3D4E5F60718293A4D16 /* Localization+Memory.swift in Sources */,
 				2BC40278314E436BB15FA154 /* AppTab.swift in Sources */,
 				D1CFA11E000000000000004E /* RenameSessionSheet.swift in Sources */,

@@ -68,6 +68,15 @@ public extension DSHClient {
         return candidates
     }
 
+    /// 清理旅程（keepEntries=true）或重置全部记忆（false）。返回剩余条目数。
+    @discardableResult
+    func resetMemory(keepEntries: Bool, timeout: TimeInterval = 15) async throws -> Int {
+        let data = try await memoryData(method: "POST", path: "dsh-pocket-ios/memory/reset",
+                                        body: ["keepEntries": keepEntries], timeout: timeout)
+        let root = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return root?["entries"] as? Int ?? 0
+    }
+
     /// 导出记忆 zip（当前状态 + 可读列表 + 变更历史 + 元数据）。
     func exportMemory(timeout: TimeInterval = 30) async throws -> Data {
         let base = baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))

@@ -32,12 +32,22 @@ public struct MemorySnapshot: Equatable, Sendable {
     public let injected: Bool
     /// 宿主上的绝对路径（只有读得到时才显示）。
     public let file: String?
+    /// fact.json 的字节数。
+    public let fileSize: Int
+    /// journey.jsonl 的绝对路径与字节数。
+    public let journeyFile: String?
+    public let journeySize: Int
 
-    public init(entries: [MemoryEntry], enabled: Bool, injected: Bool, file: String? = nil) {
+    public init(entries: [MemoryEntry], enabled: Bool, injected: Bool,
+                file: String? = nil, fileSize: Int = 0,
+                journeyFile: String? = nil, journeySize: Int = 0) {
         self.entries = entries
         self.enabled = enabled
         self.injected = injected
         self.file = file
+        self.fileSize = fileSize
+        self.journeyFile = journeyFile
+        self.journeySize = journeySize
     }
 }
 
@@ -94,7 +104,10 @@ public enum MemoryDecoding {
             entries: rawEntries.compactMap(entry(from:)),
             enabled: root["enabled"] as? Bool ?? false,
             injected: root["injected"] as? Bool ?? true,
-            file: root["file"] as? String
+            file: root["file"] as? String,
+            fileSize: (root["fileSize"] as? NSNumber)?.intValue ?? 0,
+            journeyFile: root["journeyFile"] as? String,
+            journeySize: (root["journeySize"] as? NSNumber)?.intValue ?? 0
         )
     }
 

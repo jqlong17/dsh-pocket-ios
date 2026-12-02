@@ -100,20 +100,8 @@ struct MemoryTabView: View {
                 } message: {
                     Text(exportError ?? "")
                 }
-                .confirmationDialog(
-                    L10n.t("删除这条记忆？"),
-                    isPresented: Binding(
-                        get: { pendingDelete != nil },
-                        set: { if !$0 { pendingDelete = nil } }
-                    ),
-                    presenting: pendingDelete
-                ) { entry in
-                    Button(L10n.t("删除"), role: .destructive) {
-                        Task { _ = await memory.delete(id: entry.id) }
-                    }
-                    Button(L10n.t("取消"), role: .cancel) {}
-                } message: { entry in
-                    Text(entry.text)
+                .memoryDeleteConfirmation($pendingDelete) { entry in
+                    Task { _ = await memory.delete(id: entry.id) }
                 }
         }
     }
@@ -164,6 +152,9 @@ struct MemoryTabView: View {
                 Text(L10n.t("开启前不会读取、也不会注入任何记忆。"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+
+                MemoryDataActions(memory: memory)
+                    .buttonStyle(.bordered)
             }
             .padding(20)
         }
@@ -246,6 +237,8 @@ struct MemoryTabView: View {
                     pathRow(file)
                 }
             }
+
+            MemoryDataSection(memory: memory)
         }
         .listStyle(.insetGrouped)
     }
@@ -287,6 +280,9 @@ struct MemoryTabView: View {
                     .lineLimit(2)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
+                Text(L10n.tf("当前 %@ · 历史 %@", memory.fileSizeText, memory.journeySizeText))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.tertiary)
             }
             Spacer(minLength: 0)
             Button {
@@ -382,6 +378,9 @@ struct MemoryTabView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20)
+
+                MemoryDataActions(memory: memory)
+                    .buttonStyle(.bordered)
             }
             .padding(.vertical, 24)
         }
