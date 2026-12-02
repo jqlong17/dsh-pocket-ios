@@ -23,8 +23,24 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var languageRevision = 0
     @State private var showingOnboarding = false
-    @State private var showingAppSettings = false
+    @State private var selectedTab: AppTab = .sessions
     var body: some View {
+        TabView(selection: $selectedTab) {
+            sessionsTab
+                .tabItem { Label(AppTab.sessions.title, systemImage: AppTab.sessions.symbol) }
+                .tag(AppTab.sessions)
+            SettingsTabView(model: model)
+                .tabItem { Label(AppTab.settings.title, systemImage: AppTab.settings.symbol) }
+                .tag(AppTab.settings)
+        }
+        .tint(Color(red: 0.08, green: 0.48, blue: 0.37))
+    }
+
+    /// 会话 tab：**原封不动**搬过来（含 .task/.onAppear/.onChange 等所有修饰符），
+    /// 这次只加外壳，绝不动连接层 —— 上一次就是在换壳时打乱了这些修饰符的时序。
+    @ViewBuilder
+    private var sessionsTab: some View {
+
         NavigationStack(path: $sessionStore.navigationPath) {
             Group {
                 // 三态：还没确定（占位）→ 已连接（列表）→ 确定未连接（连接页）。
@@ -53,22 +69,10 @@ struct RootView: View {
                 DiagFileLog.log("root-appear footprint=\(Int(Diagnostics.memoryFootprintMB()))MB")
             }
             .onChange(of: reduceMotion) { _, value in PocketMotion.reduceMotion = value }
-            .toolbar {
-                // 设置从右上角移到左上角；图标用三条横线（用户指定的样式）。
-                // 语义仍是「设置」，所以无障碍标签照旧，不读成「菜单」。
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { showingAppSettings = true } label: {
-                        HamburgerGlyph()
-                    }
-                    .accessibilityLabel(L10n.t("设置"))
-                }
-            }
-            .sheet(isPresented: $showingAppSettings) { AppSettingsSheet(model: model) }
             // 重看引导：先关设置，再全屏弹引导（否则 cover 会被设置 sheet 带走）
             .onChange(of: model.replayOnboardingRequested) { _, requested in
                 guard requested else { return }
                 model.replayOnboardingRequested = false
-                showingAppSettings = false
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(350))
                     showingOnboarding = true
@@ -104,7 +108,6 @@ struct RootView: View {
         }
         .onAppear {
 #if DEBUG
-            if DebugLaunch.showSettings { showingAppSettings = true }
 #endif
         }
         .onChange(of: scenePhase) { _, phase in
@@ -135,6 +138,7 @@ struct RootView: View {
             }
         }
     }
+
 
     /// 恢复超时兜底：`fetchSessions` 可能因网络问题长时间挂起，
     /// 没有兜底就会停在没有任何文字与转圈的占位页——用户只会觉得 App 死了。

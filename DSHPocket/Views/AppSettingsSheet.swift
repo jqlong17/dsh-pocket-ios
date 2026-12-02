@@ -17,6 +17,8 @@ import UserNotifications
 
 struct AppSettingsSheet: View {
     @Bindable var model: ConnectionModel
+    /// tab 模式下不需要「完成」（没有 sheet 可关）；默认 true 保持原行为。
+    var showsDoneButton: Bool = true
     @AppStorage("dsh-pocket.session-list-mode") private var sessionListModeRaw = SessionListMode.grouped.rawValue
     /// 复制诊断后的短暂反馈：按钮图标从听诊器变成对勾。
     /// 放在设置里而不是会话页，是因为连不上时根本没有会话可进——
@@ -300,8 +302,10 @@ struct AppSettingsSheet: View {
             .navigationTitle(L10n.t("设置"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(L10n.t("完成")) { dismiss() }
+                if showsDoneButton {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(L10n.t("完成")) { dismiss() }
+                    }
                 }
             }
             .sheet(item: $reorderContext) { context in
