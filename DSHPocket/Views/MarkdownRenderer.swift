@@ -121,7 +121,6 @@ struct MarkdownRenderer: View, Equatable {
                 Text(code)
                     .font(.system(.footnote, design: .monospaced))
                     .foregroundStyle(foreground)
-                    .textSelection(.enabled)
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -211,7 +210,6 @@ struct MarkdownTable: View {
             }
         }
         // 单元格文字可长按选择（每格各自可选；跨格做不到，所以另给「复制整表」）
-        .textSelection(.enabled)
         .background(tint.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
         .overlay(
             RoundedRectangle(cornerRadius: 6).stroke(tint.opacity(0.12), lineWidth: 0.5)

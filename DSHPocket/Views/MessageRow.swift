@@ -28,8 +28,6 @@ struct MessageRow: View {
     @State private var copied = false
     /// 打开纯文本选择面板（长按选不中时的兜底，2026-11-26）。
     @State private var showingSelectableText = false
-    /// 点一下进入原生选择（该条消息）。
-    @State private var isSelectingText = false
     /// 只在"复制成功"时递增，避免图标恢复时再触发一次触感。
     @State private var copyHapticTick = 0
 
@@ -78,10 +76,7 @@ struct MessageRow: View {
     }
     @ViewBuilder
     private var markdownContent: some View {
-        if isSelectingText {
-            SelectableMessageText(markdown: message.text, isUser: message.isUser)
-                .accessibilityIdentifier("message-selectable-text")
-        } else if isCompact {
+        if isCompact {
             compactContent
         } else if message.isUser, let quoted = leadingQuote {
             userQuotedContent(quoted)
@@ -107,7 +102,6 @@ struct MessageRow: View {
                     switch segment {
                     case .text(let markdown):
                         MarkdownBody(text: markdown, foreground: .white).equatable()
-                            .textSelection(.enabled)
                             .tint(Color(red: 0.10, green: 0.35, blue: 0.95))
                     case .image(let url, let caption):
                         RemoteMarkdownImage(url: url, caption: caption,
@@ -141,7 +135,6 @@ struct MessageRow: View {
                     Text(text)
                         .font(.body)
                         .foregroundStyle(message.isUser ? .white : .primary)
-                        .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 case .table(let header, let rows):
                     CompactTable(header: header, rows: rows,
@@ -311,7 +304,6 @@ struct MessageRow: View {
                     MarkdownBody(text: markdown, foreground: message.isUser ? .white : .primary)
                 .equatable()
                 .layoutDebug("C4", text: LayoutDebug.font(.body))
-                        .textSelection(.enabled)
                         // 绿色气泡里选区高亮默认取全局绿色 tint → 选中几乎看不出来。
                         // 保持同一绿色色系，用更浅的薄荷绿做选区高亮，和深绿气泡形成明暗对比；
                         .tint(message.isUser ? Color(red: 0.66, green: 0.95, blue: 0.84) : nil)
@@ -482,8 +474,9 @@ struct MessageRow: View {
             if message.isUser { avatar }
         }
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
-        // 长按弹操作菜单；「选择文本」打开原始 Markdown 面板（UITextView，原生选中）。
-        // 注意：7f446b5 曾只加按钮、漏了 .sheet，导致点「选择文本」毫无反应（2026-12-02）。
+        // 长按弹操作菜单；「选择文本」打开可选中面板（正文/原文，单个 UITextView）。
+        // 注意：气泡内不再启用 .textSelection——它会抢走长按，菜单就弹不出来（2026-12-02 真机）。
+        .contextMenu { messageActions }
         .sheet(isPresented: $showingSelectableText) {
             SelectableTextSheet(text: message.text)
         }
@@ -562,7 +555,6 @@ private struct CompactCode: View {
             Text(code)
                 .font(.footnote.monospaced())
                 .foregroundStyle(tint.opacity(0.92))
-                .textSelection(.enabled)
                 .padding(10)
         }
         .background(Color.primary.opacity(0.05),

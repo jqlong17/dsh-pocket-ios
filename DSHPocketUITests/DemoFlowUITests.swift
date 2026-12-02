@@ -211,4 +211,21 @@ final class DemoFlowUITests: XCTestCase {
         XCTAssertTrue(sent.exists, "回复到达后用户消息不应消失")
         XCTAssertLessThan(sent.frame.minY, reply.frame.minY, "用户消息应排在回复上方")
     }
+    /// 回归：长按消息必须弹菜单（不能被文本选择抢走），「选择文本」必须打开面板。
+    func testLongPressShowsSelectMenuAndPanel() {
+        let app = XCUIApplication()
+        app.launchEnvironment["DSH_DEMO"] = "1"
+        app.launchEnvironment["DSH_RESET"] = "1"
+        app.launchEnvironment["DSH_OPEN"] = "demo-1"
+        app.launch()
+        let target = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "搞定了")).firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: 15), "示例消息没出现")
+        target.press(forDuration: 1.2)
+        let select = app.buttons["选择文本"].firstMatch
+        XCTAssertTrue(select.waitForExistence(timeout: 5), "长按没有弹出菜单（被文本选择抢走了？）")
+        select.tap()
+        XCTAssertTrue(app.navigationBars["选择文本"].waitForExistence(timeout: 5), "「选择文本」面板没有打开")
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "select-panel"; shot.lifetime = .keepAlways; add(shot)
+    }
+
 }
