@@ -18,6 +18,8 @@ import UserNotifications
 struct ConnectedView: View {
     @Bindable var model: ConnectionModel
     @AppStorage("dsh-pocket.session-list-mode") private var sessionListModeRaw = SessionListMode.grouped.rawValue
+    /// 连接报错是否展开：默认收起，只占一行。
+    @State private var showsErrorDetail = false
     @AppStorage("dsh-pocket.collapsed-groups") private var collapsedGroupsRaw = ""
     @State private var renamingSession: PocketSession?
     @State private var didAutoOpen = false
@@ -154,18 +156,41 @@ struct ConnectedView: View {
             }
             if let error = model.connection.errorMessage {
                 Section {
-                    HStack(alignment: .top, spacing: 8) {
-                        Label(error, systemImage: "exclamationmark.circle.fill").foregroundStyle(.red)
-                        Spacer(minLength: 0)
-                        Button(L10n.t("重试")) {
-                            Task { await model.loadSessions() }
+                    // 报错默认只占一行：完整文案常有 40–70 字，铺开会在首屏吃掉三四行，
+                    // 把会话列表挤到看不见。点一下就地展开，动作（重试/重新选地址）也放展开区——
+                    // 折叠态只回答「出了什么事」，不塞两个小按钮进同一行。
+                    Button {
+                        withAnimation(.snappy(duration: 0.18)) { showsErrorDetail.toggle() }
+                    } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                            Text(error)
+                                .font(.footnote)
+                                .foregroundStyle(.primary)
+                                .lineLimit(showsErrorDetail ? nil : 1)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
+                            Image(systemName: showsErrorDetail ? "chevron.up" : "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tertiary)
                         }
-                        .font(.footnote)
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.tint)
+                        .contentShape(Rectangle())
                     }
-                    if model.connection.addressNeedsRescan {
-                        Button(L10n.t("重新选择连接地址")) { model.disconnect() }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("connection-error-row")
+                    if showsErrorDetail {
+                        HStack(spacing: 16) {
+                            Button(L10n.t("重试")) {
+                                Task { await model.loadSessions() }
+                            }
+                            if model.connection.addressNeedsRescan {
+                                Button(L10n.t("重新选择连接地址")) { model.disconnect() }
+                            }
+                        }
+                        .font(.footnote.weight(.semibold))
                     }
                 }
             }
@@ -331,6 +356,8 @@ struct ConnectedView: View {
             }
         }
         .refreshable { await model.loadSessions() }
+        // 报错被下一条覆盖时回到收起态：旧文案的展开状态会让人误读成「新错误已展开」。
+        .onChange(of: model.connection.errorMessage) { _, _ in showsErrorDetail = false }
         .safeAreaInset(edge: .bottom) { searchBar }
         // 搜索框在底部固定条里，不在 List 内部，scrollDismissesKeyboard 管不到；
         // 改听 List 自己的滚动阶段：一开滚就收键盘。
