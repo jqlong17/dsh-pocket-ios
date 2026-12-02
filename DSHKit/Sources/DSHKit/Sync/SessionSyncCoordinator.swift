@@ -115,12 +115,10 @@ public actor SessionSyncCoordinator {
                 self.connection = connection
                 setState(.connected)
                 attempt = 0
-                // HTTP 基线（失败不致命，WS snapshot 可补）。
+                // HTTP 基线：历史的主要来源。失败后重试一次，仍失败要发信号（不再静默）。
                 // 已有缓存的会话不再走这一趟：少一次整页拉取，WS 快照足够补齐。
-                if config.fetchHTTPBaseline,
-                   let page = try? await transport.snapshotPage(sessionId: sessionId,
-                                                                maxMessages: config.maxMessages) {
-                    applyPage(page, emitSnapshot: !emittedSnapshot)
+                if config.fetchHTTPBaseline {
+                    await loadBaseline(emitSnapshotOnSuccess: !emittedSnapshot)
                 }
                 try await receiveLoop(connection)
             } catch {
@@ -139,6 +137,43 @@ public actor SessionSyncCoordinator {
     private func backoffDelay(attempt: Int) -> Duration {
         let seconds = min(pow(2.0, Double(max(0, attempt - 1))), Double(config.maxBackoff.components.seconds))
         return .seconds(max(seconds, 1))
+    }
+
+    // MARK: - HTTP 基线
+
+    /// 基线重试次数（首次 + 1 次重试）。真机失败多是一次握手/隧道抖动，再给一次机会能救回绝大多数；
+    /// 不无限重试：弱网下会持续打服务器，而且用户还有手动的「重试」入口。
+    private static let baselineRetries = 2
+    /// 两次尝试之间的间隔。用协调器的 `clock` 而不是 `Task.sleep`，单测里才能瞬时完成。
+    private static let baselineRetryDelay: Duration = .milliseconds(300)
+
+    /// 拉 HTTP 历史基线。失败会重试；**最终失败必须发信号**。
+    ///
+    /// 为什么不能像以前那样 `try?` 吞掉：基线是历史的主要来源，WS 快照只覆盖连上后的尾部。
+    /// 静默失败的表现是「打开会话只剩最后一条消息、没有任何提示」（2026-12-02 真机反馈），
+    /// 用户会以为历史丢了——这是本产品最伤信任的一类故障。
+    private func loadBaseline(emitSnapshotOnSuccess: Bool) async {
+        var lastError: Error?
+        for attempt in 1...Self.baselineRetries {
+            do {
+                let page = try await transport.snapshotPage(sessionId: sessionId,
+                                                            maxMessages: config.maxMessages)
+                applyPage(page, emitSnapshot: emitSnapshotOnSuccess && !emittedSnapshot)
+                emit(.baselineLoaded)
+                return
+            } catch {
+                lastError = error
+                if attempt < Self.baselineRetries {
+                    try? await clock.sleep(Self.baselineRetryDelay)
+                }
+            }
+        }
+        emit(.baselineFailed(reason: String(describing: lastError ?? SyncError.timeout)))
+    }
+
+    /// 用户点「重试」时调用：只补历史，不重连、不清空已经显示的消息。
+    public func retryBaseline() async {
+        await loadBaseline(emitSnapshotOnSuccess: true)
     }
 
     private func receiveLoop(_ connection: DSHWebSocketConnection) async throws {

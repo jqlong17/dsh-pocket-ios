@@ -343,6 +343,27 @@ extension ConnectionModel {
             updateSessionTitle(title)
         case .assistantDelta:
             break
+        case .baselineLoaded:
+            conversation.historyLoadFailed = false
+            recordDiagnostic("历史基线已加载（\(messages.count) 条）")
+        case .baselineFailed(let reason):
+            // 不再静默：界面给「重试」入口，诊断里留原因。
+            conversation.historyLoadFailed = true
+            recordDiagnostic("历史基线失败：\(reason)")
+        }
+    }
+
+    /// 用户点「更早的历史没加载出来 · 重试」：只补历史，不重连。
+    @MainActor
+    func retryHistoryLoad() {
+        guard let conversation = activeConversation else { return }
+        conversation.historyLoadFailed = false
+        conversation.isLoadingConversation = messages.isEmpty
+        if let coordinator = conversation.coordinator {
+            Task { await coordinator.retryBaseline() }
+        } else if let session = sessionStore.selected {
+            // 没有协调器（地址异常时的 HTTP 兜底路径）只能整页重来一次。
+            Task { await loadConversation(session) }
         }
     }
 

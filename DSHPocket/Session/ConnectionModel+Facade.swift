@@ -35,6 +35,11 @@ extension ConnectionModel {
         get { activeConversation?.isLoadingConversation ?? false }
         set { activeConversation?.isLoadingConversation = newValue }
     }
+    /// 打开会话时历史基线最终失败（视图据此显示「重试」）。
+    var historyLoadFailed: Bool {
+        get { activeConversation?.historyLoadFailed ?? false }
+        set { activeConversation?.historyLoadFailed = newValue }
+    }
     var conversationError: String? {
         get { activeConversation?.conversationError }
         set { activeConversation?.conversationError = newValue }

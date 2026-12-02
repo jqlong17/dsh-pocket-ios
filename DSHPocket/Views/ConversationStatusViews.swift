@@ -120,3 +120,69 @@ private extension ConversationActivityBar {
         return seconds < 60 ? "\(seconds) \(L10n.t("秒"))" : "\(seconds / 60) \(L10n.t("分")) \(seconds % 60) \(L10n.t("秒"))"
     }
 }
+
+/// 会话列表顶部三态：加载中 / 历史基线失败 / 空会话。
+///
+/// 抽成组件而不是留在 `ConversationView`：
+/// 一是那里 600 行阈值已经顶到边（2026-12-02 架构检查报 640）；
+/// 二是这三块都是「这一页现在是什么状态」，与消息渲染无关，放在状态视图一起才对。
+struct ConversationListHeader: View {
+    let isLoading: Bool
+    let isLoadingOlder: Bool
+    /// 历史基线最终失败（且已切换完成）：给「重试」，不能装作历史本来就是空的。
+    let historyLoadFailed: Bool
+    let isSwitchedToSession: Bool
+    let isEmpty: Bool
+    let topPadding: CGFloat
+    var onRetry: () -> Void
+
+    /// 空态只在「真的没有消息」时显示；基线失败时不显示——那时「空」不代表「没有消息」。
+    private var showsStartHint: Bool {
+        isEmpty && !isLoading && isSwitchedToSession && !historyLoadFailed
+    }
+
+    var body: some View {
+        Group {
+            if isLoadingOlder {
+                HStack(spacing: 6) {
+                    ProgressView().scaleEffect(0.7)
+                    Text(L10n.t("加载更早消息…"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 2)
+            }
+            if isLoading {
+                ProgressView().padding(.top, topPadding)
+            }
+            if historyLoadFailed {
+                retryRow
+            }
+            if showsStartHint {
+                ContentUnavailableView(L10n.t("开始对话"), systemImage: "text.bubble",
+                                       description: Text(L10n.t("发送第一条消息。")))
+            }
+        }
+    }
+
+    /// 位置在列表顶部：缺失的内容就在上面，提示飘在别处等于没提示。
+    private var retryRow: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "clock.arrow.circlepath")
+                .foregroundStyle(.secondary)
+            Text(L10n.t("更早的历史没加载出来"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Button(L10n.t("重试"), action: onRetry)
+                .font(.caption.weight(.semibold))
+                .accessibilityIdentifier("retry-history")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.top, 4)
+    }
+}

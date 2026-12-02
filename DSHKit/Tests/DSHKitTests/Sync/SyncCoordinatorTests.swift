@@ -339,3 +339,129 @@ final class SyncCoordinatorTests: XCTestCase {
         await coordinator.stop()
     }
 }
+
+// MARK: - HTTP 基线：重试与失败信号（2026-12-02）
+
+/// 收集 `updates` 的容器。流本身是无限的，测试只能累积后断言。
+private actor UpdateBox {
+    private var items: [SessionUpdate] = []
+    func add(_ item: SessionUpdate) { items.append(item) }
+    func all() -> [SessionUpdate] { items }
+}
+
+/// 可切换「这次是否失败」的开关，用于「失败后手动重试」。
+private final class FailSwitch: @unchecked Sendable {
+    var shouldFail = true
+}
+
+extension SyncCoordinatorTests {
+    /// 把协调者的 updates 收到一个盒子里，返回（盒子, 任务）。
+    private func collectUpdates(_ coordinator: SessionSyncCoordinator) -> (UpdateBox, Task<Void, Never>) {
+        let box = UpdateBox()
+        let task = Task { for await update in coordinator.updates { await box.add(update) } }
+        return (box, task)
+    }
+
+    private func hasBaselineFailure(_ updates: [SessionUpdate]) -> Bool {
+        updates.contains { if case .baselineFailed = $0 { return true } else { return false } }
+    }
+
+    // T1：基线连续失败 → 调 2 次、发 baselineFailed，且 WS 消息仍可用
+    func testBaselineFailureAfterRetriesEmitsSignal() async throws {
+        let transport = MockSyncTransport(connections: [MockSyncConnection()],
+                                          snapshotPage: { _ in throw SyncError.timeout })
+        let coordinator = SessionSyncCoordinator(sessionId: "s", transport: transport,
+                                                 clock: FakeSyncClock(mode: .never))
+        let (box, task) = collectUpdates(coordinator)
+        await coordinator.start()
+        await waitUntil("baseline failed") { let all = await box.all(); return self.hasBaselineFailure(all) }
+        XCTAssertEqual(transport.snapshotPageCalls, 2, "失败后应重试一次（共 2 次）")
+
+        // 基线失败不等于实时流坏掉：后续事件必须照常进来。
+        let event: [String: Any] = ["type": "user/message", "seq": 7,
+                                    "data": ["content": [["type": "text", "text": "仍然可用"]],
+                                             "source": ["kind": "user"]]]
+        try await coordinator.handleFrame(try eventFrame(event))
+        await waitUntil("live message") { await coordinator.currentMessages().contains { $0.text == "仍然可用" } }
+        await coordinator.stop()
+        task.cancel()
+    }
+
+    // T2：第一次失败、第二次成功 → 有 baselineLoaded、没有 baselineFailed，历史已合并
+    func testBaselineRetrySucceedsAndLoadsHistory() async throws {
+        let page = DSHDecoding.page(fromValue: try fixtureJSON("session_page"))
+        let transport = MockSyncTransport(connections: [MockSyncConnection()], snapshotPage: { call in
+            if call == 1 { throw SyncError.timeout }
+            return page
+        })
+        let coordinator = SessionSyncCoordinator(sessionId: "s", transport: transport,
+                                                 clock: FakeSyncClock(mode: .never))
+        let (box, task) = collectUpdates(coordinator)
+        await coordinator.start()
+        await waitUntil("baseline loaded") { await box.all().contains { $0 == .baselineLoaded } }
+        XCTAssertEqual(transport.snapshotPageCalls, 2)
+        let afterRetry = await box.all()
+        XCTAssertFalse(hasBaselineFailure(afterRetry), "重试成功后不应再报失败")
+        let loaded = await coordinator.currentMessages()
+        XCTAssertGreaterThanOrEqual(loaded.count, 3)
+        await coordinator.stop()
+        task.cancel()
+    }
+
+    // T3：首次即成功 → 只调 1 次
+    func testBaselineSuccessEmitsLoadedOnce() async throws {
+        let page = DSHDecoding.page(fromValue: try fixtureJSON("session_page"))
+        let transport = MockSyncTransport(connections: [MockSyncConnection()], snapshotPage: { _ in page })
+        let coordinator = SessionSyncCoordinator(sessionId: "s", transport: transport,
+                                                 clock: FakeSyncClock(mode: .never))
+        let (box, task) = collectUpdates(coordinator)
+        await coordinator.start()
+        await waitUntil("baseline loaded") { await box.all().contains { $0 == .baselineLoaded } }
+        XCTAssertEqual(transport.snapshotPageCalls, 1)
+        let current = await box.all()
+        XCTAssertFalse(hasBaselineFailure(current))
+        await coordinator.stop()
+        task.cancel()
+    }
+
+    // T4：关闭基线（已有缓存的会话）→ 一次都不该请求
+    func testBaselineSkippedWhenDisabled() async throws {
+        let transport = MockSyncTransport(connections: [MockSyncConnection()],
+                                          snapshotPage: { _ in throw SyncError.timeout })
+        let config = SyncConfig(fetchHTTPBaseline: false)
+        let coordinator = SessionSyncCoordinator(sessionId: "s", transport: transport,
+                                                 config: config, clock: FakeSyncClock(mode: .never))
+        let (box, task) = collectUpdates(coordinator)
+        await coordinator.start()
+        await waitUntil("connected") { await coordinator.currentState() == .connected }
+        try? await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(transport.snapshotPageCalls, 0)
+        let updates = await box.all()
+        XCTAssertFalse(updates.contains { $0 == .baselineLoaded })
+        XCTAssertFalse(hasBaselineFailure(updates))
+        await coordinator.stop()
+        task.cancel()
+    }
+
+    // T5：失败后手动重试 → 补上历史并清除失败态
+    func testRetryBaselineRecoversAfterFailure() async throws {
+        let page = DSHDecoding.page(fromValue: try fixtureJSON("session_page"))
+        let flag = FailSwitch()
+        let transport = MockSyncTransport(connections: [MockSyncConnection()], snapshotPage: { _ in
+            if flag.shouldFail { throw SyncError.timeout }
+            return page
+        })
+        let coordinator = SessionSyncCoordinator(sessionId: "s", transport: transport,
+                                                 clock: FakeSyncClock(mode: .never))
+        let (box, task) = collectUpdates(coordinator)
+        await coordinator.start()
+        await waitUntil("baseline failed") { let all = await box.all(); return self.hasBaselineFailure(all) }
+
+        flag.shouldFail = false
+        await coordinator.retryBaseline()
+        await waitUntil("history recovered") { await coordinator.currentMessages().count >= 3 }
+        await waitUntil("baseline loaded") { await box.all().contains { $0 == .baselineLoaded } }
+        await coordinator.stop()
+        task.cancel()
+    }
+}

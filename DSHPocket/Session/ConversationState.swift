@@ -26,6 +26,8 @@ final class ConversationState {
     var messages: [PocketMessage] = []
     var steps: [PocketStep] = []
     var isLoadingConversation = false
+    /// 打开会话时 HTTP 历史基线最终失败：界面要给出「重试」，不能装作历史本来就是空的。
+    var historyLoadFailed = false
     var conversationError: String?
     var isTurnRunning = false
     var turnStartedAt: Date?

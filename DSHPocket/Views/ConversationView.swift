@@ -82,6 +82,12 @@ struct ConversationView: View {
         }
     }
 
+    /// 历史没拉下来：说得明确 + 给一键补拉。
+    ///
+    /// 单独成 `some View` 不是洁癖：内联进 ScrollView 的 VStack 会让整个表达式
+    /// 类型检查超时（2026-12-02 实测，设置页拆分时踩过同一个坑）。
+    /// 位置在列表顶部：缺失的内容就在上面，提示飘在别处等于没提示。
+    /// 空态是否显示「开始对话」。判定独立成属性：条件堆在 ViewBuilder 里会拖慢类型检查。
     var body: some View {
         VStack(spacing: 0) {
             // 连接状态与错误提示已拆到 ConversationStatusViews.swift。
@@ -103,21 +109,15 @@ struct ConversationView: View {
                     // 所以：**要虚拟化就得像 Orbis 那样自己做行高**，不能直接换容器。
                     VStack(spacing: 0) {
                         Color.clear.frame(height: 1).id(Self.topAnchorID)
-                        if model.isLoadingOlder {
-                            HStack(spacing: 6) {
-                                ProgressView().scaleEffect(0.7)
-                                Text(L10n.t("加载更早消息…")).font(.caption).foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 2)
-                        }
-                        if model.isLoadingConversation && model.messages.isEmpty && model.steps.isEmpty {
-                            ProgressView().padding(.top, 36)
-                        }
-                        // 切换完成前不要显示空态，否则会闪一下「开始对话」。
-                        if entries.isEmpty && !model.isLoadingConversation, isSwitchedToSession {
-                            ContentUnavailableView(L10n.t("开始对话"), systemImage: "text.bubble", description: Text(L10n.t("发送第一条消息。")))
-                        }
+                        ConversationListHeader(
+                            isLoading: model.isLoadingConversation,
+                            isLoadingOlder: model.isLoadingOlder,
+                            historyLoadFailed: model.historyLoadFailed && isSwitchedToSession,
+                            isSwitchedToSession: isSwitchedToSession,
+                            isEmpty: entries.isEmpty,
+                            topPadding: 36,
+                            onRetry: { model.retryHistoryLoad() }
+                        )
                         ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                             let topGap = index == 0 ? 0 : Self.messageSpacing(previous: entries[index - 1], current: entry)
                             if let message = entry.message {

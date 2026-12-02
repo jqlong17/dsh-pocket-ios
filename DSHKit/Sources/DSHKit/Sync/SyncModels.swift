@@ -21,6 +21,13 @@ public enum SessionUpdate: Equatable, Sendable {
     case connection(SyncConnectionState)
     /// 更早历史是否还有（true = 还能继续 loadOlder）。
     case hasMore(Bool)
+    /// HTTP 历史基线拉取成功（含重试后成功）。
+    ///
+    /// 为什么要单独发：基线失败会让会话只剩 WS 快照的尾部几条，界面看起来像「历史丢了」。
+    /// 上层要靠这个信号把「历史没加载出来」的提示收起来。
+    case baselineLoaded
+    /// HTTP 历史基线重试后仍失败。`reason` 只进诊断日志，不直接展示给用户。
+    case baselineFailed(reason: String)
 }
 
 public struct SyncConfig: Sendable {
