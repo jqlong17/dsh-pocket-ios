@@ -156,11 +156,7 @@ struct MemoryGenerateSheet: View {
             return
         }
         do {
-            let page = try await client.page(sessionId: session.sessionId, maxMessages: 2000)
-            let messages = page.records.compactMap { record -> DSHMessage? in
-                if case .message(let message) = record { return message }
-                return nil
-            }
+            let messages = try await client.allMessages(sessionId: session.sessionId)
             rounds = Self.buildRounds(messages)
             recentCount = min(max(1, rounds.count), 10)
             if let cwd = session.cwd,
