@@ -389,6 +389,29 @@ struct MessageRow: View {
         }
     }
 
+    /// 每条消息的操作（复制整条 / 选择文本 / 引用）。
+    ///
+    /// **不为它新增任何可见元素**：长按消息弹出。
+    /// 「选择文本」打开原始 Markdown 面板（原生 UITextView，可跨段选中并复制）。
+    /// 气泡内的 `.textSelection` 在 iOS 上只能按 `Text` 各自选，长按也常不生效，
+    /// 所以这个面板才是可靠的复制出口（2026-11-26/2026-12-02 两次确认）。
+    @ViewBuilder
+    private var messageActions: some View {
+        Button {
+            UIPasteboard.general.string = message.text
+            copyHapticTick &+= 1
+            AccessibilityAnnouncer.announce(L10n.t("已复制整条消息"))
+        } label: {
+            Label(L10n.t("复制"), systemImage: "doc.on.doc")
+        }
+        Button { showingSelectableText = true } label: {
+            Label(L10n.t("选择文本"), systemImage: "text.cursor")
+        }
+        Button { model.beginQuote(message) } label: {
+            Label(L10n.t("引用"), systemImage: "quote.bubble")
+        }
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             if !message.isUser { avatar }
@@ -453,22 +476,13 @@ struct MessageRow: View {
             }
             if message.isUser { avatar }
         }
-        .contextMenu {
-            Button {
-                UIPasteboard.general.string = message.text
-                copyHapticTick &+= 1
-                AccessibilityAnnouncer.announce(L10n.t("已复制整条消息"))
-            } label: {
-                Label(L10n.t("复制"), systemImage: "doc.on.doc")
-            }
-            Button { showingSelectableText = true } label: {
-                Label(L10n.t("选择文本"), systemImage: "text.cursor")
-            }
-            Button { model.beginQuote(message) } label: {
-                Label(L10n.t("引用"), systemImage: "quote.bubble")
-            }
-        }
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
+        // 长按弹操作菜单；「选择文本」打开原始 Markdown 面板（UITextView，原生选中）。
+        // 注意：7f446b5 曾只加按钮、漏了 .sheet，导致点「选择文本」毫无反应（2026-12-02）。
+        .contextMenu { messageActions }
+        .sheet(isPresented: $showingSelectableText) {
+            SelectableTextSheet(text: message.text)
+        }
         .fullScreenCover(item: $previewItem) { item in
             FullscreenImageViewer(image: item.image)
         }
