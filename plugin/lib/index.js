@@ -1946,6 +1946,17 @@ export function apply(ctx) {
   // 异步注册并留下日志：工具是否真的挂上，只能从日志确认（模型看不到注册过程）。
   // 之前漏了 import 导致 ReferenceError → 整个插件加载失败（两台机器同时挂），
   // 所以这里必须保证 registerRemoteTools 在模块顶层被导入。
+  // 服务器（无面板）场景：启动后查一次更新，写进 DSH 日志。
+  // 延迟 15 秒，避免和启动时的隧道/探测抢时间；查不到就什么都不做。
+  setTimeout(() => {
+    void pluginUpdateStatus().then(async (status) => {
+      if (!status.updateAvailable) return
+      const hint = `插件有新版本 ${status.latest}（当前 ${status.current}）：运行 dsh plugin add dsh-pocket-ios@latest，然后重启 DSH。`
+      ctx?.logger?.info?.(`dsh-pocket-ios: ${hint}`)
+      await logLine(hint)
+    }).catch(() => { /* 离线/超时：不打扰 */ })
+  }, 15_000).unref?.()
+
   void registerRemoteTools(ctx, { readPeers, log: logLine }).catch((error) => {
     ctx?.logger?.warn?.(`dsh-pocket-ios: 注册跨机器工具失败: ${error?.message ?? error}`)
     void logLine(`注册跨机器工具抛出异常: ${error?.message ?? error}`)
@@ -2221,6 +2232,8 @@ export function apply(ctx) {
                 error: status.error,
                 pinSet: status.pinSet,
                 modes: MODES,
+                // 服务器没有面板：CLI 靠这个字段判断「已安装的插件是哪个版本」。
+                version: await readPluginVersion(),
               },
             },
           })

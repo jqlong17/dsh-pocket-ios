@@ -27,6 +27,18 @@ DSH 不轮询 npm，pnpm 也不会自动升级已装依赖。用户不手动执�
    - 缓存：成功 6 小时、失败 10 分钟（避免每次开面板都打 registry）。
 3. `plugin/client/client.js`：面板挂载后调一次 `update.status`，有更新时渲染提示条。
 
+## 服务器（无面板）场景
+
+Linux 服务器上没有设置页，所以提示放在三处：
+
+1. **CLI `status`**：`cli.status` 现在返回插件版本；CLI 查一次 registry（1.5s 超时），
+   有新版本时在末尾打印「插件有新版本 x（已装 y）」+ 升级命令；`--json` 里带 `update` 字段。
+2. **插件启动日志**：DSH 启动 15 秒后查一次，有更新就写进 DSH 日志
+   （`ctx.logger.info` + 插件日志文件），管理员能从服务器日志里看到。
+3. 面板提示（有 GUI 的机器）。
+
+三处共用 `plugin/lib/update-check.js` 的比较逻辑；都只提示、不自动装。
+
 ## 隐私
 
 只请求包元数据（GET 一个公开 JSON），不上报设备、账号或使用信息。

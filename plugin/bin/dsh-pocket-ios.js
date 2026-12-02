@@ -16,6 +16,7 @@
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { isNewer } from '../lib/update-check.js'
 
 const DEFAULT_PORT = Number(process.env.DSH_POCKET_IOS_PROXY_PORT ?? 3091)
 const CHANNEL = '/dsh-pocket-ios'
@@ -69,6 +70,24 @@ async function pairUrl({ host, port }) {
 
 const CHANNEL_PREFIX = CHANNEL
 
+/** 查 npm 上的最新版本；1.5 秒超时，查不到就当没有（服务器可能没有外网）。 */
+async function latestVersion() {
+  try {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 1500)
+    const res = await fetch('https://registry.npmjs.org/dsh-pocket-ios/latest', {
+      signal: controller.signal,
+      headers: { accept: 'application/json' },
+    })
+    clearTimeout(timer)
+    if (!res.ok) return null
+    const json = await res.json()
+    return typeof json.version === 'string' ? json.version : null
+  } catch {
+    return null
+  }
+}
+
 /** 调 /cli.status 拿当前连接方式状态。 */
 async function fetchStatus({ host, port }) {
   const base = `http://${host}:${port}`
@@ -107,7 +126,18 @@ function printStatus(v) {
   if (v.error) console.log(`  错误      ${v.error}`)
   console.log(`  访问密码  ${v.pinSet ? '已设置' : '未设置'}`)
   console.log(`  可选方式  ${(v.modes ?? []).join(' / ')}`)
+  if (v.version) console.log(`  插件版本  ${v.version}`)
   console.log('')
+}
+
+/** 有新版本时打一行提示（服务器没有面板，这是唯一的发现途径）。 */
+function printUpdateHint(installed, latest) {
+  if (!installed || !latest) return null
+  if (!isNewer(latest, installed)) return null
+  console.log(`  ⬆ 插件有新版本 ${latest}（已装 ${installed}）`)
+  console.log('    运行 dsh plugin add dsh-pocket-ios@latest，然后重启 DSH')
+  console.log('')
+  return { installed, latest }
 }
 
 /** 诊断：状态 + 各方式的依赖是否装好。 */
@@ -186,8 +216,16 @@ async function main() {
 
   if (opts.command === 'status') {
     const v = await fetchStatus({ host: opts.host, port: opts.port })
-    if (opts.format === 'json') { console.log(JSON.stringify(v, null, 2)); return }
+    const latest = await latestVersion()
+    if (opts.format === 'json') {
+      const update = latest && v.version && isNewer(latest, v.version)
+        ? { available: true, installed: v.version, latest }
+        : { available: false, installed: v.version ?? null, latest }
+      console.log(JSON.stringify({ ...v, update }, null, 2))
+      return
+    }
     printStatus(v)
+    printUpdateHint(v.version, latest)
     return
   }
   if (opts.command === 'doctor') {
