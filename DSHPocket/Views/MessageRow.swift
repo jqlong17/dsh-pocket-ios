@@ -395,12 +395,6 @@ struct MessageRow: View {
             VStack(alignment: message.isUser ? .trailing : .leading, spacing: PocketChrome.messageSpacing) {
             // 8 → 4：真机反馈消息头里图标之间偏散。
             HStack(spacing: 4) {
-                if !message.isUser {
-                    Image(systemName: "sparkle").foregroundStyle(PocketChrome.brandText)
-                        .layoutDebug("C6", gap: "8pt", text: LayoutDebug.font(.caption2))
-                }
-                Text(message.isUser ? L10n.t("你") : "DSH").foregroundStyle(.secondary)
-                    .layoutDebug("C7", text: LayoutDebug.font(.caption2))
                 if !message.text.isEmpty {
                     Button {
                         UIPasteboard.general.string = message.text
