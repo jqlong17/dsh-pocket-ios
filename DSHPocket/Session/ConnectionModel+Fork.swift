@@ -14,7 +14,7 @@ extension ConnectionModel {
         if isDemoMode {
             let child = PocketSession(
                 sessionId: "demo-fork-\(Int(Date().timeIntervalSince1970))",
-                updatedAt: Date().timeIntervalSince1970,
+                updatedAt: Date().timeIntervalSince1970 * 1000,
                 running: false, blank: false,
                 title: (session.title ?? "会话") + "（分叉）",
                 cwd: session.cwd, origin: session.origin,
@@ -40,7 +40,7 @@ extension ConnectionModel {
             }
             // 列表还没刷到：造一个占位，进页面后由历史加载补全。
             let child = PocketSession(
-                sessionId: newId, updatedAt: Date().timeIntervalSince1970,
+                sessionId: newId, updatedAt: Date().timeIntervalSince1970 * 1000,
                 running: false, blank: true,
                 title: (session.title ?? L10n.t("会话")) + L10n.t("（分叉）"),
                 cwd: session.cwd, origin: session.origin,
