@@ -487,6 +487,15 @@ struct MessageRow: View {
         .sheet(isPresented: $showingSelectableText) {
             SelectableTextSheet(text: message.text)
         }
+#if DEBUG
+        .onAppear {
+            // 截图/自测入口：没有手势自动化时也能看到面板的样子。
+            if DebugLaunch.selectLastMessage, !message.isUser,
+               message.id == model.messages.last?.id {
+                showingSelectableText = true
+            }
+        }
+#endif
         .fullScreenCover(item: $previewItem) { item in
             FullscreenImageViewer(image: item.image)
         }

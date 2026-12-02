@@ -24,6 +24,8 @@ enum DebugLaunch {
         return Int(raw) ?? (raw == "1" ? 1 : 0)
     }
     static var showConnect: Bool { environment["DSH_CONNECT"] == "1" }
+    /// 截图/自测：打开会话后直接弹出最后一条助手消息的「选择文本」面板。
+    static var selectLastMessage: Bool { environment["DSH_SELECT"] == "1" }
     static var attachPath: String? { environment["DSH_ATTACH"] ?? value(for: "--dsh-attach") }
     static var demoMode: Bool { environment["DSH_DEMO"] == "1" }
     /// 调试/UI 测试：演示会话里带一条发送失败的消息，用来验证「重发 / 删除」。

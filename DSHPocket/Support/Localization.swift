@@ -349,6 +349,8 @@ enum L10n {
         "更早的历史没加载出来": "Earlier history didn't load",
         "今天": "Today",
         "消息操作": "Message actions",
+        "正文": "Text",
+        "原文": "Markdown",
         "昨天": "Yesterday",
         "实时连接": "Live",
         "发送消息": "Message",
