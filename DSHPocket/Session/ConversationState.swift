@@ -30,6 +30,11 @@ final class ConversationState {
     var historyLoadFailed = false
     /// 当前处于「就地选择文本」状态的消息 id（长按进入，点完成退出）。
     var selectingMessageId: String?
+    /// 每条消息在窗口坐标里的 frame（长按命中测试用）。
+    var messageFrames: [String: CGRect] = [:]
+    /// 长按命中时的触点（消息局部坐标）与切换前高度。
+    var messagePressPoint: CGPoint?
+    var messageRenderedHeight: CGFloat = 0
     var conversationError: String?
     var isTurnRunning = false
     var turnStartedAt: Date?

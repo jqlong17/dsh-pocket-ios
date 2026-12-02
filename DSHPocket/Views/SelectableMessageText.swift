@@ -21,6 +21,16 @@ import DSHKit
 struct SelectableMessageText: UIViewRepresentable {
     let markdown: String
     let isUser: Bool
+    /// 长按那一刻的触点（切换前内容的局部坐标）。
+    var initialSelectionPoint: CGPoint?
+    /// 切换前的内容高度：用来把「按在旧内容的位置」按比例映射到新内容。
+    var renderedHeight: CGFloat = 0
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        var didLocate = false
+    }
 
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
@@ -48,7 +58,42 @@ struct SelectableMessageText: UIViewRepresentable {
             || view.attributedText.length != attributed.length {
             view.attributedText = attributed
         }
+        if let point = initialSelectionPoint, !context.coordinator.didLocate {
+            context.coordinator.didLocate = true
+            DispatchQueue.main.async {
+                Self.locate(point: point, in: view, renderedHeight: renderedHeight)
+            }
+        }
+    }
 
+    /// 把「在旧内容里按下的位置」按高度比例映射到新内容，选中那里的词并滚进可视区。
+    private static func locate(point: CGPoint, in view: UITextView, renderedHeight: CGFloat) {
+        view.layoutIfNeeded()
+        let newHeight = max(view.bounds.height, 1)
+        let ratio = renderedHeight > 0 ? newHeight / renderedHeight : 1
+        let mapped = CGPoint(x: min(max(point.x, 0), max(view.bounds.width - 1, 0)),
+                             y: min(max(point.y * ratio, 0), max(newHeight - 1, 0)))
+        guard let position = view.closestPosition(to: mapped) else { return }
+        guard let range = view.tokenizer.rangeEnclosingPosition(position, with: .word,
+                                                                inDirection: .storage(.forward)) else { return }
+        let start = view.offset(from: view.beginningOfDocument, to: range.start)
+        let length = view.offset(from: range.start, to: range.end)
+        view.selectedRange = NSRange(location: start, length: length)
+        view.becomeFirstResponder()
+        reveal(range: range, in: view)
+    }
+
+    /// 把选区滚进外层滚动视图的可视区（留一点上下文）。
+    private static func reveal(range: UITextRange, in view: UITextView) {
+        let caret = view.caretRect(for: range.start)
+        guard !caret.isNull, let scrollView = view.enclosingScrollView() else { return }
+        let rect = view.convert(caret, to: scrollView)
+        let visible = scrollView.bounds.insetBy(dx: 0, dy: 120)
+        guard !visible.contains(rect) else { return }
+        var target = scrollView.contentOffset
+        target.y += rect.minY - visible.minY - 20
+        target.y = max(0, min(target.y, max(scrollView.contentSize.height - scrollView.bounds.height, 0)))
+        scrollView.setContentOffset(target, animated: false)
     }
 
 
@@ -224,4 +269,16 @@ struct SelectableMessageText: UIViewRepresentable {
         ]))
     }
 
+}
+
+
+private extension UIView {
+    func enclosingScrollView() -> UIScrollView? {
+        var current: UIView? = superview
+        while let view = current {
+            if let scroll = view as? UIScrollView { return scroll }
+            current = view.superview
+        }
+        return nil
+    }
 }

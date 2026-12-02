@@ -196,6 +196,11 @@ struct ConversationView: View {
                     }
                 }
                 .defaultScrollAnchor(.bottom)
+                .background(
+                    LongPressOnScrollView { windowPoint in
+                        model.handleMessageLongPress(at: windowPoint)
+                    }
+                )
                 // 量列表宽度：气泡的最大宽度 = 行宽 - 32（列表左右 padding）- 44（气泡左侧最小留白）。
                 // 必须在**容器**上量，不能量气泡自己：气泡是自适应宽度，量出来会让「可用宽度」
                 // 随内容变化，多图消息正好绕回原来的溢出问题。
@@ -595,4 +600,74 @@ struct ConversationView: View {
         }
     }
 
+}
+
+
+// MARK: - 长按识别（窗口坐标）
+
+/// 在所在的 `UIScrollView` 上装一个长按识别器，把「窗口坐标」回传给 SwiftUI。
+///
+/// 为什么不用 SwiftUI 的 `onLongPressGesture`：它不提供坐标；而组合手势（长按 + drag）
+/// 在「按住不动」时不会触发。长按识别器 `cancelsTouchesInView = false`，
+/// 不影响点击与滚动。
+private struct LongPressOnScrollView: UIViewRepresentable {
+    let onLongPress: (CGPoint) -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        DispatchQueue.main.async {
+            // 挂在 window 上：SwiftUI 的 `.background` 视图不一定在 UIScrollView 的子树里，
+            // 按窗口坐标命中消息 frame 更稳；cancelsTouchesInView=false 不影响点击与滚动。
+            guard let window = view.window else { return }
+            context.coordinator.attach(to: window)
+        }
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(onLongPress: onLongPress) }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private let onLongPress: (CGPoint) -> Void
+        private weak var recognizer: UILongPressGestureRecognizer?
+
+        init(onLongPress: @escaping (CGPoint) -> Void) {
+            self.onLongPress = onLongPress
+        }
+
+        func attach(to host: UIView) {
+            guard recognizer == nil else { return }
+            let press = UILongPressGestureRecognizer(target: self, action: #selector(handle(_:)))
+            press.minimumPressDuration = 0.45
+            press.cancelsTouchesInView = false
+            press.delegate = self
+            host.addGestureRecognizer(press)
+            recognizer = press
+        }
+
+        @objc private func handle(_ gesture: UILongPressGestureRecognizer) {
+            guard gesture.state == .began else { return }
+            let windowPoint = gesture.location(in: gesture.view?.window)
+            onLongPress(windowPoint)
+        }
+
+        /// 与滚动/点击共存：不抢手势。
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            true
+        }
+    }
+}
+
+private extension UIView {
+    func enclosingScrollView() -> UIScrollView? {
+        var current: UIView? = superview
+        while let view = current {
+            if let scroll = view as? UIScrollView { return scroll }
+            current = view.superview
+        }
+        return nil
+    }
 }

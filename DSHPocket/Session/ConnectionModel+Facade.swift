@@ -35,6 +35,19 @@ extension ConnectionModel {
         get { activeConversation?.isLoadingConversation ?? false }
         set { activeConversation?.isLoadingConversation = newValue }
     }
+    var messageFrames: [String: CGRect] {
+        get { activeConversation?.messageFrames ?? [:] }
+        set { activeConversation?.messageFrames = newValue }
+    }
+    var messagePressPoint: CGPoint? {
+        get { activeConversation?.messagePressPoint }
+        set { activeConversation?.messagePressPoint = newValue }
+    }
+    var messageRenderedHeight: CGFloat {
+        get { activeConversation?.messageRenderedHeight ?? 0 }
+        set { activeConversation?.messageRenderedHeight = newValue }
+    }
+
     /// 当前处于「就地选择文本」状态的消息 id（长按进入，点完成退出）。
     var selectingMessageId: String? {
         get { activeConversation?.selectingMessageId }

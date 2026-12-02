@@ -78,7 +78,10 @@ struct MessageRow: View {
     private var markdownContent: some View {
         if isSelecting {
             // 选择模式：整条换成可选中文本（长按进入；「完成」退出）。
-            SelectableMessageText(markdown: message.text, isUser: message.isUser)
+            SelectableMessageText(markdown: message.text,
+                                  isUser: message.isUser,
+                                  initialSelectionPoint: model.messagePressPoint,
+                                  renderedHeight: model.messageRenderedHeight)
         } else if isCompact {
             compactContent
         } else if message.isUser, let quoted = leadingQuote {
@@ -445,10 +448,12 @@ struct MessageRow: View {
                 // 兜底：气泡内容再宽也不能超过「行宽 - 44」，否则会把整页撑宽、
                 // 把底部输入栏的发送按钮推出屏幕（2026-11-24）。这里只封顶、不强制撑满，
                 .frame(maxWidth: maxBubbleWidth, alignment: .leading)
-                .onLongPressGesture(minimumDuration: 0.45) {
-                    guard !isSelecting else { return }
-                    // 只切换到可选中文本，不预选任何内容。
-                    model.selectingMessageId = message.id
+                // 长按由 ConversationView 在滚动视图上统一识别（要拿窗口坐标做定位）。
+                // 这里只登记自己的窗口 frame，供命中测试用。
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .global)
+                } action: { frame in
+                    model.messageFrames[message.id] = frame
                 }
                 if !message.isUser { Spacer(minLength: 44) }
             }
