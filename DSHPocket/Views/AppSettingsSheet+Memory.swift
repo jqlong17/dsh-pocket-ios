@@ -17,6 +17,14 @@ extension AppSettingsSheet {
                         .foregroundStyle(.secondary)
                 }
             }
+            Toggle(isOn: $showMemoryTab) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("显示记忆"))
+                    Text(L10n.t("只控制界面，不改变是否生效"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
             NavigationLink {
                 MemoryExplainerView()
             } label: {
@@ -30,7 +38,7 @@ extension AppSettingsSheet {
         } header: {
             Text(L10n.t("记忆"))
         } footer: {
-            Text(L10n.t("开启后，记忆会在每次对话前注入。它会改写你看到的回答，所以默认关闭。"))
+            Text(L10n.t("「开启记忆」决定是否注入；「显示记忆」只决定 tab 是否出现，两者互不影响。"))
         }
         .task { await loadMemorySetting() }
     }

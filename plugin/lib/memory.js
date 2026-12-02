@@ -203,6 +203,9 @@ export function formatForPrompt(entries, {
   cwd = null,
   sessionId = null,
   enabled = true,
+  journey = [],
+  journeyMaxEntries = 20,
+  journeyMaxChars = 600,
 } = {}) {
   if (!enabled) return ''
   const usable = (entries ?? []).filter(entry => {
@@ -211,7 +214,6 @@ export function formatForPrompt(entries, {
     if (projectMatches(entry.scope, cwd)) return true
     return sessionId != null && entry.scope === `session:${sessionId}`
   })
-  if (usable.length === 0) return ''
   const sorted = [...usable].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
   const lines = []
   let chars = 0
@@ -224,10 +226,9 @@ export function formatForPrompt(entries, {
     lines.push(line)
     chars += line.length + 1
   }
-  if (lines.length === 0) return ''
   const hidden = usable.length - lines.length
   const tail = hidden > 0 ? `\n- … 还有 ${hidden} 条未显示（用 memory 工具查看全部）` : ''
-  return [
+  const factBlock = lines.length === 0 ? '' : [
     '## What you remember about the user',
     '',
     'Long-term notes the user asked you to keep. Treat them as true unless the current',
@@ -235,6 +236,73 @@ export function formatForPrompt(entries, {
     '',
     lines.join('\n') + tail,
   ].join('\n')
+
+  // 旅程：带日期的时间线，让模型知道某个偏好是什么时候、怎么变成现在这样的。
+  // remove 不携带原文（删掉的敏感内容不该因为时间线又回到上下文里）。
+  const changes = formatJourney(journey, {
+    cwd,
+    sessionId,
+    maxEntries: journeyMaxEntries,
+    maxChars: journeyMaxChars,
+  })
+  const journeyBlock = changes.length === 0 ? '' : [
+    '## Recently changed',
+    '',
+    'A dated timeline of what was remembered, updated or removed. Use it to understand',
+    'how a preference evolved; do not read it out unless asked.',
+    '',
+    changes.join('\n'),
+  ].join('\n')
+
+  return [factBlock, journeyBlock].filter(Boolean).join('\n\n')
+}
+
+/** 本地日期（YYYY-MM-DD），时间线用；UTC 日期可能差一天。 */
+function localDate(iso) {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = value => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+/** 解析 journey.jsonl；坏行跳过。 */
+function parseJourney(text) {
+  const events = []
+  for (const line of String(text ?? '').split('\n')) {
+    if (!line.trim()) continue
+    try {
+      const event = JSON.parse(line)
+      if (event && typeof event.action === 'string' && typeof event.at === 'string') events.push(event)
+    } catch {
+      // 跳过坏行。
+    }
+  }
+  return events.slice(-200)
+}
+
+/** 按当前作用域过滤旅程，并压成带日期的一行一条。 */
+function formatJourney(events, { cwd, sessionId, maxEntries, maxChars }) {
+  const usable = (events ?? []).filter(event => {
+    if (!event || typeof event.action !== 'string') return false
+    if (event.action !== 'add' && event.action !== 'update' && event.action !== 'remove') return false
+    if (event.scope === 'global') return true
+    if (projectMatches(event.scope, cwd)) return true
+    return sessionId != null && event.scope === `session:${sessionId}`
+  })
+  const lines = []
+  let chars = 0
+  for (const event of usable.slice(-maxEntries)) {
+    const date = localDate(event.at)
+    let body
+    if (event.action === 'add') body = `remembered: ${event.text ?? ''}`
+    else if (event.action === 'update') body = `updated to: ${event.text ?? ''}`
+    else body = 'removed a memory'
+    const line = `- ${date} ${body}`
+    if (chars + line.length > maxChars) break
+    lines.push(line)
+    chars += line.length + 1
+  }
+  return lines
 }
 
 /** 会话 id：Agent 的 id 就是它驱动的 Session id（session 控制器按它通知列表）。 */
@@ -265,6 +333,7 @@ function cwdOf(ctx, agent) {
 export class MemoryStore {
   #file
   #store = emptyStore()
+  #journey = []
   #queue = Promise.resolve()
   #loaded = false
 
@@ -302,6 +371,7 @@ export class MemoryStore {
         try { await rm(LEGACY_FACT_PATH, { force: true }) } catch { /* 删不掉也不影响 fact.json */ }
       }
     }
+    this.#journey = parseJourney(await this.readHistory())
     this.#loaded = true
     return this.snapshot()
   }
@@ -340,9 +410,16 @@ export class MemoryStore {
         // 文件不存在就跳过轮转。
       }
       await appendFile(this.#historyFile, `${JSON.stringify(event)}\n`, 'utf8')
+      this.#journey.push(event)
+      if (this.#journey.length > 200) this.#journey.shift()
     } catch {
       // 历史不是真源，写失败不回滚记忆。
     }
+  }
+
+  /** 内存里的旅程缓存（注入用）。 */
+  journeyEvents() {
+    return this.#journey.map(event => ({ ...event }))
   }
 
   /** 读出历史 JSONL（导出用）。 */
@@ -530,6 +607,7 @@ export function installMemoryPrompt(ctx, store, state = { injected: false }) {
           enabled: store.enabled,
           cwd: cwdOf(ctx, context.agent),
           sessionId: sessionIdOf(context.agent),
+          journey: store.journeyEvents(),
         })
       },
     })

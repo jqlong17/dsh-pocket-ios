@@ -29,6 +29,8 @@ struct ConnectedView: View {
     @State private var showingPlugins = false
     /// 记忆是否开启：决定长按菜单里是否出现「生成记忆」。
     @State private var memoryEnabled = false
+    /// 记忆 tab 是否显示；关闭时不显示长按菜单里的记忆入口。
+    @AppStorage("dsh-pocket.show-memory-tab") private var showMemoryTab = true
     /// 正在为哪个会话生成记忆（nil 表示没有弹窗）。
     @State private var generatingSession: PocketSession?
     /// 正在拖动的工作区分组 id（cwd 路径）；nil 表示没在拖。
@@ -332,7 +334,7 @@ struct ConnectedView: View {
                     isPinned: isPinned
                 ))
                 .contextMenu {
-                    if memoryEnabled {
+                    if memoryEnabled && showMemoryTab {
                         Button {
                             generatingSession = session
                         } label: {

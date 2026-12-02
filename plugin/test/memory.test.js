@@ -255,3 +255,43 @@ test('session scope needs a non-empty id', () => {
     (error) => error instanceof MemoryError && error.code === 'invalid-scope',
   )
 })
+
+test('journey is injected with dates and scope filtering', () => {
+  const entries = [{ text: '先给结论', scope: 'global', updatedAt: 1 }]
+  const journey = [
+    { at: '2026-12-01T08:00:00Z', action: 'add', scope: 'global', text: '先给结论' },
+    { at: '2026-12-02T08:00:00Z', action: 'update', scope: 'global', text: '先给结论，再给理由' },
+    { at: '2026-12-02T09:00:00Z', action: 'remove', scope: 'global', text: '敏感内容' },
+    { at: '2026-12-02T10:00:00Z', action: 'add', scope: 'project:/Users/me/other', text: '别的项目' },
+    { at: '2026-12-02T11:00:00Z', action: 'enable', enabled: true },
+  ]
+  const text = formatForPrompt(entries, { journey, cwd: '/Users/me/proj' })
+  assert.match(text, /## Recently changed/)
+  assert.match(text, /2026-12-01 remembered: 先给结论/)
+  assert.match(text, /2026-12-02 updated to: 先给结论，再给理由/)
+  assert.match(text, /removed a memory/)
+  assert.equal(text.includes('敏感内容'), false)
+  assert.equal(text.includes('别的项目'), false)
+  assert.equal(text.includes('enable'), false)
+})
+
+test('journey is not injected when memory is disabled', () => {
+  const journey = [{ at: '2026-12-02T08:00:00Z', action: 'add', scope: 'global', text: 'A' }]
+  assert.equal(formatForPrompt([{ text: 'A', scope: 'global', updatedAt: 1 }], { journey, enabled: false }), '')
+})
+
+test('store caches journey events across reloads', async () => {
+  const file = tempFile()
+  const history = `${file}.journey`
+  const store = new MemoryStore(file, history)
+  await store.load()
+  await store.setEnabled(true)
+  await store.add({ text: '先给结论', scope: 'global' })
+  const before = store.journeyEvents().filter(event => event.action === 'add')
+  assert.equal(before.length, 1)
+  const reloaded = new MemoryStore(file, history)
+  await reloaded.load()
+  const after = reloaded.journeyEvents().filter(event => event.action === 'add')
+  assert.equal(after.length, 1)
+  assert.equal(after[0].text, '先给结论')
+})

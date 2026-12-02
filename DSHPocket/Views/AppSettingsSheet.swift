@@ -54,6 +54,8 @@ struct AppSettingsSheet: View {
     @State var showingScanner = false
     /// 记忆总开关（host 端状态，进设置时读一次）。
     @State var memoryEnabled = false
+    /// 记忆 tab 是否显示：纯本地展示开关，和 host 的「是否开启」独立。
+    @AppStorage("dsh-pocket.show-memory-tab") var showMemoryTab = true
     @State var memoryToggleError: String?
 
     struct ReorderContext: Identifiable {

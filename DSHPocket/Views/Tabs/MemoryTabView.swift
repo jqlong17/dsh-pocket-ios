@@ -21,6 +21,8 @@ struct MemoryTabView: View {
     @State private var isExporting = false
     @State private var exportError: String?
     @State private var reviewingJob: MemoryGenerationCenter.Job?
+    @State private var showingSessionPicker = false
+    @State private var generatingSession: PocketSession?
 
     private let generation = MemoryGenerationCenter.shared
 
@@ -43,7 +45,14 @@ struct MemoryTabView: View {
                             .disabled(isExporting || memory.isOffline || memory.isEmpty)
                             .accessibilityLabel(L10n.t("导出记忆"))
 
-                            Button { beginAdd() } label: {
+                            Menu {
+                                Button { beginAdd() } label: {
+                                    Label(L10n.t("手动输入"), systemImage: "square.and.pencil")
+                                }
+                                Button { showingSessionPicker = true } label: {
+                                    Label(L10n.t("从会话生成"), systemImage: "sparkles")
+                                }
+                            } label: {
                                 Image(systemName: "plus")
                             }
                             .disabled(memory.isOffline)
@@ -66,6 +75,18 @@ struct MemoryTabView: View {
                     MemoryCandidatesSheet(job: job, model: model) {
                         Task { await reload() }
                     }
+                }
+                .sheet(isPresented: $showingSessionPicker) {
+                    MemorySessionPickerSheet(sessions: recentSessions) { session in
+                        showingSessionPicker = false
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(300))
+                            generatingSession = session
+                        }
+                    }
+                }
+                .sheet(item: $generatingSession) { session in
+                    MemoryGenerateSheet(session: session, model: model)
                 }
                 .sheet(item: $exportFile) { file in
                     ShareSheet(items: [file.url])

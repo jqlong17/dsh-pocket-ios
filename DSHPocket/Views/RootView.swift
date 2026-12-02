@@ -25,21 +25,28 @@ struct RootView: View {
     @State private var showingOnboarding = false
     @State private var selectedTab: AppTab = .sessions
     @AppStorage(TextSizePreference.storageKey) private var textSizeRaw = TextSizePreference.small.rawValue
+    /// 只控制记忆 tab 是否出现；和 host 上「是否开启记忆」互不影响。
+    @AppStorage("dsh-pocket.show-memory-tab") private var showMemoryTab = true
     @State private var showingConnect = false
     var body: some View {
         TabView(selection: $selectedTab) {
             sessionsTab
                 .tabItem { Label(AppTab.sessions.title, systemImage: AppTab.sessions.symbol) }
                 .tag(AppTab.sessions)
-            MemoryTabView(model: model) { selectedTab = .settings }
-                .tabItem { Label(AppTab.memory.title, systemImage: AppTab.memory.symbol) }
-                .tag(AppTab.memory)
+            if showMemoryTab {
+                MemoryTabView(model: model) { selectedTab = .settings }
+                    .tabItem { Label(AppTab.memory.title, systemImage: AppTab.memory.symbol) }
+                    .tag(AppTab.memory)
+            }
             SettingsTabView(model: model)
                 .tabItem { Label(AppTab.settings.title, systemImage: AppTab.settings.symbol) }
                 .tag(AppTab.settings)
         }
         .tint(Color(red: 0.08, green: 0.48, blue: 0.37))
         .dynamicTypeSize((TextSizePreference(rawValue: textSizeRaw) ?? .small).dynamicTypeSize)
+        .onChange(of: showMemoryTab) { _, visible in
+            if !visible, selectedTab == .memory { selectedTab = .sessions }
+        }
     }
 
     /// 会话 tab：**原封不动**搬过来（含 .task/.onAppear/.onChange 等所有修饰符），
