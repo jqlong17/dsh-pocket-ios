@@ -34,7 +34,10 @@ final class ConversationState {
     var messageFrames: [String: CGRect] = [:]
     /// 长按命中时的触点（消息局部坐标）与切换前高度。
     var messagePressPoint: CGPoint?
+    var messagePressWindowPoint: CGPoint?
     var messageRenderedHeight: CGFloat = 0
+    /// 触点对应的原文字符偏移（逐行映射算出来；nil 时退回按比例映射）。
+    var messageSelectionRawOffset: Int?
     var conversationError: String?
     var isTurnRunning = false
     var turnStartedAt: Date?

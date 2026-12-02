@@ -30,6 +30,8 @@ struct MessageRow: View {
     /// 只在"复制成功"时递增，避免图标恢复时再触发一次触感。
     @State private var copyHapticTick = 0
     private var isSelecting: Bool { model.selectingMessageId == message.id }
+    /// 旧渲染里每个文本 run 的窗口位置与纯文本（逐行映射用）。
+    @State private var runFrames: [MarkdownRunFrame] = []
 
     private var hasUserImages: Bool {
         message.isUser && (!message.localImages.isEmpty || !message.images.isEmpty)
@@ -75,13 +77,48 @@ struct MessageRow: View {
         .accessibilityHidden(true)
     }
     @ViewBuilder
+    /// 触点 → 原文偏移：先在旧渲染的文本 run 里定位到字符，再按该行文字在原文里查找。
+    /// 找不到时返回 nil，由 SelectableMessageText 退回按比例映射。
+    private func rawOffsetForPress() -> Int? {
+        guard let point = model.messagePressWindowPoint,
+              let run = runFrames.first(where: { $0.frame.contains(point) }),
+              run.frame.width > 1 else { return nil }
+        let local = CGPoint(x: point.x - run.frame.minX, y: point.y - run.frame.minY)
+
+        let probe = UITextView()
+        probe.font = UIFont.preferredFont(forTextStyle: .body)
+        probe.textContainerInset = .zero
+        probe.textContainer.lineFragmentPadding = 0
+        probe.isScrollEnabled = false
+        probe.text = run.plainText
+        probe.frame = CGRect(origin: .zero, size: CGSize(width: run.frame.width, height: 20000))
+        probe.layoutIfNeeded()
+        guard let position = probe.closestPosition(to: local) else { return nil }
+        let index = probe.offset(from: probe.beginningOfDocument, to: position)
+
+        // 找该字符所在行，用行首文字在原文里定位。
+        var offset = 0
+        for line in run.plainText.components(separatedBy: "\n") {
+            if index <= offset + line.count {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard trimmed.count >= 3,
+                      let range = message.text.range(of: String(trimmed.prefix(12))) else { return nil }
+                return message.text.distance(from: message.text.startIndex, to: range.lowerBound)
+            }
+            offset += line.count + 1
+        }
+        return nil
+    }
+
+    @ViewBuilder
     private var markdownContent: some View {
         if isSelecting {
             // 选择模式：整条换成可选中文本（长按进入；「完成」退出）。
             SelectableMessageText(markdown: message.text,
                                   isUser: message.isUser,
                                   initialSelectionPoint: model.messagePressPoint,
-                                  renderedHeight: model.messageRenderedHeight)
+                                  renderedHeight: model.messageRenderedHeight,
+                                  initialSelectionOffset: model.messageSelectionRawOffset)
         } else if isCompact {
             compactContent
         } else if message.isUser, let quoted = leadingQuote {
@@ -454,6 +491,13 @@ struct MessageRow: View {
                     proxy.frame(in: .global)
                 } action: { frame in
                     model.messageFrames[message.id] = frame
+                }
+                .onPreferenceChange(MarkdownRunFramesKey.self) { frames in
+                    runFrames = frames
+                }
+                .onChange(of: isSelecting) { _, selecting in
+                    guard selecting else { return }
+                    model.messageSelectionRawOffset = rawOffsetForPress()
                 }
                 if !message.isUser { Spacer(minLength: 44) }
             }

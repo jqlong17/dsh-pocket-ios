@@ -25,6 +25,42 @@ struct SelectableMessageText: UIViewRepresentable {
     var initialSelectionPoint: CGPoint?
     /// 切换前的内容高度：用来把「按在旧内容的位置」按比例映射到新内容。
     var renderedHeight: CGFloat = 0
+    /// 触点对应的原文字符偏移（逐行映射得出，优先于比例映射）。
+    var initialSelectionOffset: Int?
+
+    @AppStorage(TextSizePreference.storageKey) private var textSizeRaw = TextSizePreference.small.rawValue
+
+    /// 与 App 的字号偏好对齐：SwiftUI 用 `.dynamicTypeSize`，UITextView 不继承，
+    /// 不显式换算的话选择视图会比正文大一档（用户 2026-12-02 实测）。
+    private var contentSizeCategory: UIContentSizeCategory {
+        switch TextSizePreference(rawValue: textSizeRaw) ?? .small {
+        case .small: return .small
+        case .medium: return .medium
+        case .large: return .large
+        }
+    }
+
+    private func font(_ textStyle: UIFont.TextStyle, weight: UIFont.Weight = .regular) -> UIFont {
+        let base: CGFloat
+        switch textStyle {
+        case .title2: base = 22
+        case .title3: base = 20
+        case .headline: base = 17
+        case .footnote: base = 13
+        case .caption2: base = 11
+        default: base = 17
+        }
+        let system = UIFont.systemFont(ofSize: base, weight: weight)
+        let trait = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+        return UIFontMetrics(forTextStyle: textStyle).scaledFont(for: system, compatibleWith: trait)
+    }
+
+    private func monospaced(_ textStyle: UIFont.TextStyle) -> UIFont {
+        let base = font(textStyle)
+        let trait = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+        let mono = UIFont.monospacedSystemFont(ofSize: base.pointSize, weight: .regular)
+        return UIFontMetrics(forTextStyle: textStyle).scaledFont(for: mono, compatibleWith: trait)
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -41,6 +77,7 @@ struct SelectableMessageText: UIViewRepresentable {
         view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
         view.adjustsFontForContentSizeCategory = true
+        view.traitOverrides.preferredContentSizeCategory = contentSizeCategory
         view.setContentCompressionResistancePriority(.required, for: .vertical)
         // TextKit 1：NSTextTable 只在 TextKit 1 下渲染。访问 layoutManager 会强制回退。
         _ = view.layoutManager
@@ -53,17 +90,46 @@ struct SelectableMessageText: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
-        let attributed = Self.attributed(markdown, isUser: isUser)
+        view.traitOverrides.preferredContentSizeCategory = contentSizeCategory
+        let attributed = attributed(markdown, isUser: isUser)
         if view.attributedText.string != attributed.string
             || view.attributedText.length != attributed.length {
             view.attributedText = attributed
         }
-        if let point = initialSelectionPoint, !context.coordinator.didLocate {
+        guard !context.coordinator.didLocate else { return }
+        if let offset = initialSelectionOffset {
+            context.coordinator.didLocate = true
+            DispatchQueue.main.async { Self.selectWord(at: offset, in: view) }
+        } else if let point = initialSelectionPoint {
             context.coordinator.didLocate = true
             DispatchQueue.main.async {
                 Self.locate(point: point, in: view, renderedHeight: renderedHeight)
             }
         }
+    }
+
+    /// 按原文偏移选中该处的词（逐行映射的入口，优先于比例映射）。
+    private static func selectWord(at offset: Int, in view: UITextView) {
+        view.layoutIfNeeded()
+        let length = (view.text as NSString).length
+        guard length > 0 else { return }
+        let clamped = min(max(offset, 0), length - 1)
+        let range: UITextRange?
+        if let position = view.position(from: view.beginningOfDocument, offset: clamped) {
+            range = view.tokenizer.rangeEnclosingPosition(position, with: .word, inDirection: .storage(.forward))
+                ?? view.tokenizer.rangeEnclosingPosition(position, with: .paragraph, inDirection: .storage(.forward))
+        } else {
+            range = nil
+        }
+        guard let range else {
+            view.selectedRange = NSRange(location: clamped, length: 0)
+            return
+        }
+        let start = view.offset(from: view.beginningOfDocument, to: range.start)
+        let count = view.offset(from: range.start, to: range.end)
+        view.selectedRange = NSRange(location: start, length: count)
+        view.becomeFirstResponder()
+        reveal(range: range, in: view)
     }
 
     /// 把「在旧内容里按下的位置」按高度比例映射到新内容，选中那里的词并滚进可视区。
@@ -134,11 +200,11 @@ struct SelectableMessageText: UIViewRepresentable {
     /// 选择模式的内容：**原始 Markdown 原样显示**（`**`、`#`、反引号都保留），
     /// 只有表格仍按表格渲染（边框 + 表头底色 + 列对齐），因为原始 `| --- |` 不可读。
     /// 不做任何行内高亮（用户明确不要）。
-    private static func attributed(_ markdown: String, isUser: Bool) -> NSAttributedString {
-        let palette = palette(isUser: isUser)
+    private func attributed(_ markdown: String, isUser: Bool) -> NSAttributedString {
+        let palette = Self.palette(isUser: isUser)
         var result = NSMutableAttributedString()
 
-        let bodyFont = UIFont.preferredFont(forTextStyle: .body)
+        let bodyFont = font(.body)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 3
         let base: [NSAttributedString.Key: Any] = [
@@ -165,7 +231,7 @@ struct SelectableMessageText: UIViewRepresentable {
                     tableLines.append(candidate)
                     index += 1
                 }
-                let parsed = tableLines.map { splitRow($0) }
+                let parsed = tableLines.map { Self.splitRow($0) }
                 guard let header = parsed.first else { continue }
                 let rows = Array(parsed.dropFirst()).filter { row in
                     // 跳过 | --- | --- | 这种分隔行
@@ -174,7 +240,7 @@ struct SelectableMessageText: UIViewRepresentable {
                         return c.isEmpty || c.allSatisfy { $0 == "-" || $0 == ":" }
                     }
                 }
-                appendTable(header: header, rows: rows, palette: palette, into: result)
+                Self.appendTable(header: header, rows: rows, palette: palette, into: result)
                 continue
             }
             appendRaw(line)

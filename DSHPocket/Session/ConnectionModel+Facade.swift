@@ -43,6 +43,14 @@ extension ConnectionModel {
         get { activeConversation?.messagePressPoint }
         set { activeConversation?.messagePressPoint = newValue }
     }
+    var messagePressWindowPoint: CGPoint? {
+        get { activeConversation?.messagePressWindowPoint }
+        set { activeConversation?.messagePressWindowPoint = newValue }
+    }
+    var messageSelectionRawOffset: Int? {
+        get { activeConversation?.messageSelectionRawOffset }
+        set { activeConversation?.messageSelectionRawOffset = newValue }
+    }
     var messageRenderedHeight: CGFloat {
         get { activeConversation?.messageRenderedHeight ?? 0 }
         set { activeConversation?.messageRenderedHeight = newValue }

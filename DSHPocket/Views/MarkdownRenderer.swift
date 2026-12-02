@@ -28,6 +28,20 @@ import UIKit
 /// - 代码块没有语法高亮（Textual 走 JavaScriptCore + Prism，复刻没意义）；
 /// - 表格样式更朴素；
 /// - 复杂嵌套（列表套列表、引用套代码）按平铺处理。
+/// 一个文本 run 在窗口里的位置 + 它的纯文本（行内标记已去掉）。
+struct MarkdownRunFrame: Equatable {
+    let index: Int
+    let frame: CGRect
+    let plainText: String
+}
+
+struct MarkdownRunFramesKey: PreferenceKey {
+    static var defaultValue: [MarkdownRunFrame] = []
+    static func reduce(value: inout [MarkdownRunFrame], nextValue: () -> [MarkdownRunFrame]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
 struct MarkdownRenderer: View, Equatable {
     let text: String
     var foreground: Color = .primary
@@ -41,17 +55,48 @@ struct MarkdownRenderer: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(MarkdownTextRuns.group(MarkdownBlockParser.blocks(from: text)).enumerated()),
-                    id: \.offset) { _, run in
+                    id: \.offset) { index, run in
                 switch run {
                 case .text(let blocks):
                     // 一个 run = 一个 Text = 一段连续的可选择文本。
                     Text(mergedText(blocks))
+                        .background(
+                            GeometryReader { proxy in
+                                Color.clear.preference(
+                                    key: MarkdownRunFramesKey.self,
+                                    value: [MarkdownRunFrame(index: index,
+                                                             frame: proxy.frame(in: .global),
+                                                             plainText: Self.plainText(blocks))]
+                                )
+                            }
+                        )
                 case .block(let block):
                     blockView(block)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// run 的纯文本（行内标记去掉，块之间换行）。用于「触点 → 原文偏移」的定位。
+    static func plainText(_ blocks: [MarkdownBlock]) -> String {
+        blocks.map { block -> String in
+            switch block {
+            case .heading(_, let text), .paragraph(let text), .quote(let text):
+                return InlineMarkdownParser.runs(from: text).map(\.text).joined()
+            case .listItem(let marker, let text, let depth):
+                let indent = String(repeating: "  ", count: max(0, depth))
+                return indent + marker + " " + InlineMarkdownParser.runs(from: text).map(\.text).joined()
+            case .code(let code):
+                return code
+            case .table(let header, let rows):
+                return ([header] + rows).map { $0.joined(separator: " | ") }.joined(separator: "\n")
+            case .image(_, let alt):
+                return alt
+            case .divider:
+                return "———"
+            }
+        }.joined(separator: "\n")
     }
 
     /// 把一个 run 里的文本块拼成一个 AttributedString（样式写进各自的 range）。

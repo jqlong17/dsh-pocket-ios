@@ -505,6 +505,8 @@ extension ConnectionModel {
         guard let hit = messageFrames.first(where: { $0.value.contains(windowPoint) }) else { return }
         messagePressPoint = CGPoint(x: windowPoint.x - hit.value.minX,
                                     y: windowPoint.y - hit.value.minY)
+        messagePressWindowPoint = windowPoint
+        messageSelectionRawOffset = nil
         messageRenderedHeight = hit.value.height
         selectingMessageId = hit.key
         recordDiagnostic("长按消息进入选择：y=\(Int(messagePressPoint?.y ?? 0))/h\(Int(messageRenderedHeight))")
