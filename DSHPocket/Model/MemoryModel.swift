@@ -166,10 +166,12 @@ final class MemoryModel {
     private struct Cache: Codable {
         var entries: [MemoryEntry]
         var injected: Bool
+        /// 旧缓存没有这个字段；nil 按关闭处理，不误报「已开启」。
+        var enabled: Bool?
     }
 
     private func saveCache() {
-        let cache = Cache(entries: entries, injected: injected)
+        let cache = Cache(entries: entries, injected: injected, enabled: enabled)
         guard let data = try? JSONEncoder().encode(cache) else { return }
         UserDefaults.standard.set(data, forKey: cacheKey)
     }
@@ -180,5 +182,6 @@ final class MemoryModel {
               let cache = try? JSONDecoder().decode(Cache.self, from: data) else { return }
         entries = cache.entries.sorted { $0.updatedAt > $1.updatedAt }
         injected = cache.injected
+        enabled = cache.enabled ?? false
     }
 }
