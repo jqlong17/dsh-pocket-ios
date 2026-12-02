@@ -1938,8 +1938,16 @@ export function apply(ctx) {
         return null
       }
     }
-    /** 把 scope/path 转成存储里的作用域字符串。 */
+    /** 把 scope/path/sessionId 转成存储里的作用域字符串。 */
     const scopeFrom = (payload) => {
+      if (payload.scope === 'session') {
+        const id = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : ''
+        if (!id) {
+          fail(400, 'invalid-scope', '会话记忆需要会话 id')
+          return null
+        }
+        return `session:${id}`
+      }
       if (payload.scope !== 'project') return 'global'
       const path = typeof payload.path === 'string' ? payload.path.trim() : ''
       if (!path.startsWith('/')) {
@@ -1982,19 +1990,14 @@ export function apply(ctx) {
         if (!payload) return
         const scope = scopeFrom(payload)
         if (scope === null) return
-        const result = await memoryStore.add({
-          text: payload.text,
-          category: payload.category,
-          scope,
-          source: 'user',
-        })
+        const result = await memoryStore.add({ text: payload.text, scope, source: 'user' })
         send(res, 200, { ok: true, entry: result.entry, duplicate: result.duplicate })
         return
       }
       if (id && req.method === 'PATCH') {
         const payload = await readPayload()
         if (!payload) return
-        const patch = { text: payload.text, category: payload.category }
+        const patch = { text: payload.text }
         if (payload.scope !== undefined) {
           const scope = scopeFrom(payload)
           if (scope === null) return

@@ -4,18 +4,16 @@ import Foundation
 public struct MemoryEntry: Identifiable, Equatable, Codable, Sendable {
     public let id: String
     public var text: String
-    public var category: String
-    /// `global` 或 `project:<绝对路径>`。决定它只影响所有会话，还是某个工作区。
+    /// `global`、`project:<绝对路径>` 或 `session:<会话 id>`。决定它在哪里生效。
     public var scope: String
     public var source: String
     public var createdAt: TimeInterval
     public var updatedAt: TimeInterval
 
-    public init(id: String, text: String, category: String, scope: String = "global",
+    public init(id: String, text: String, scope: String = "global",
                 source: String, createdAt: TimeInterval, updatedAt: TimeInterval) {
         self.id = id
         self.text = text
-        self.category = category
         self.scope = scope
         self.source = source
         self.createdAt = createdAt
@@ -78,7 +76,6 @@ public enum MemoryDecoding {
         return MemoryEntry(
             id: id,
             text: text,
-            category: raw["category"] as? String ?? "other",
             scope: raw["scope"] as? String ?? "global",
             source: raw["source"] as? String ?? "user",
             createdAt: createdAt,

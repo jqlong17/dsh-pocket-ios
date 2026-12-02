@@ -24,7 +24,7 @@ function tempFile() {
 function storeWith(...texts) {
   let store = { version: 1, entries: [] }
   for (const text of texts) {
-    store = addEntry(store, { text, category: 'preference', at: 1000 }).store
+    store = addEntry(store, { text, at: 1000 }).store
   }
   return store
 }
@@ -32,13 +32,12 @@ function storeWith(...texts) {
 test('add normalizes whitespace and records source', () => {
   const { entry, duplicate } = addEntry({ version: 1, entries: [] }, {
     text: '  先给结论，\n再给理由  ',
-    category: 'preference',
     source: 'agent',
     at: 1234,
   })
   assert.equal(duplicate, false)
   assert.equal(entry.text, '先给结论， 再给理由')
-  assert.equal(entry.category, 'preference')
+  assert.equal(entry.scope, 'global')
   assert.equal(entry.source, 'agent')
   assert.equal(entry.createdAt, 1234)
   assert.ok(entry.id.startsWith('m_'))
@@ -71,13 +70,13 @@ test('the store refuses the entry past the cap', () => {
   )
 })
 
-test('update changes text and category but keeps the id', () => {
+test('update changes text and scope but keeps the id', () => {
   const store = storeWith('先给结论')
   const id = store.entries[0].id
-  const result = updateEntry(store, id, { text: '先给结论，再给理由', category: 'about' })
+  const result = updateEntry(store, id, { text: '先给结论，再给理由', scope: 'project:/Users/me/proj' })
   assert.equal(result.entry.id, id)
   assert.equal(result.entry.text, '先给结论，再给理由')
-  assert.equal(result.entry.category, 'about')
+  assert.equal(result.entry.scope, 'project:/Users/me/proj')
   assert.ok(result.entry.updatedAt >= result.entry.createdAt)
 })
 
@@ -100,7 +99,7 @@ test('remove drops exactly one entry', () => {
 test('parseStore survives dirty data and drops duplicates', () => {
   const parsed = parseStore(JSON.stringify({
     entries: [
-      { text: 'A', category: 'wat' },
+      { text: 'A' },
       { text: ' A ' },
       null,
       { text: '' },
@@ -108,33 +107,32 @@ test('parseStore survives dirty data and drops duplicates', () => {
     ],
   }))
   assert.equal(parsed.entries.length, 2)
-  assert.equal(parsed.entries[0].category, 'other')
+  assert.equal(parsed.entries[0].scope, 'global')
   assert.equal(parsed.entries[1].source, 'agent')
   assert.equal(parsed.entries[1].createdAt, 9)
 })
 
 test('parseStore returns an empty store for broken JSON', () => {
-  assert.deepEqual(parseStore('{not json'), { version: 2, enabled: false, entries: [] })
+  assert.deepEqual(parseStore('{not json'), { version: 3, enabled: false, entries: [] })
 })
 
 test('prompt text is empty when there is nothing to remember', () => {
   assert.equal(formatForPrompt([]), '')
 })
 
-test('prompt text lists entries with category prefixes', () => {
+test('prompt text lists global and project entries', () => {
   const text = formatForPrompt([
-    { text: '先给结论', category: 'preference', scope: 'global', updatedAt: 2 },
-    { text: '用户叫 Ruska', category: 'about', scope: 'global', updatedAt: 1 },
-  ])
+    { text: '先给结论', scope: 'global', updatedAt: 2 },
+    { text: '用 pnpm', scope: 'project:/Users/me/proj', updatedAt: 1 },
+  ], { cwd: '/Users/me/proj' })
   assert.match(text, /What you remember about the user/)
-  assert.match(text, /- \[preference\] 先给结论/)
-  assert.match(text, /- \[about\] 用户叫 Ruska/)
+  assert.match(text, /- 先给结论/)
+  assert.match(text, /- \[this project\] 用 pnpm/)
 })
 
 test('prompt text truncates by count and says how many are hidden', () => {
   const entries = Array.from({ length: 5 }, (_, i) => ({
     text: `事实 ${i}`,
-    category: 'other',
     scope: 'global',
     updatedAt: i,
   }))
@@ -147,8 +145,8 @@ test('prompt text truncates by count and says how many are hidden', () => {
 
 test('prompt text truncates by characters', () => {
   const entries = [
-    { text: 'x'.repeat(80), category: 'other', scope: 'global', updatedAt: 2 },
-    { text: 'y'.repeat(80), category: 'other', scope: 'global', updatedAt: 1 },
+    { text: 'x'.repeat(80), scope: 'global', updatedAt: 2 },
+    { text: 'y'.repeat(80), scope: 'global', updatedAt: 1 },
   ]
   const text = formatForPrompt(entries, { maxChars: 100 })
   assert.equal(text.includes('xxxx'), true)
@@ -196,16 +194,16 @@ test('memory is off by default and can be toggled', async () => {
 })
 
 test('prompt text is empty when memory is disabled', () => {
-  const entries = [{ text: '先给结论', category: 'preference', scope: 'global', updatedAt: 1 }]
+  const entries = [{ text: '先给结论', scope: 'global', updatedAt: 1 }]
   assert.equal(formatForPrompt(entries, { enabled: false }), '')
   assert.match(formatForPrompt(entries, { enabled: true }), /先给结论/)
 })
 
 test('project memories only appear in their own directory', () => {
   const entries = [
-    { text: '全局偏好', category: 'preference', scope: 'global', updatedAt: 3 },
-    { text: '项目约定', category: 'project', scope: 'project:/Users/me/proj', updatedAt: 2 },
-    { text: '别的项目', category: 'project', scope: 'project:/Users/me/other', updatedAt: 1 },
+    { text: '全局偏好', scope: 'global', updatedAt: 3 },
+    { text: '项目约定', scope: 'project:/Users/me/proj', updatedAt: 2 },
+    { text: '别的项目', scope: 'project:/Users/me/other', updatedAt: 1 },
   ]
   const inside = formatForPrompt(entries, { cwd: '/Users/me/proj/src' })
   assert.match(inside, /全局偏好/)
@@ -233,8 +231,27 @@ test('the same text may live in different scopes', () => {
 
 test('old memory files without enabled stay off', () => {
   const parsed = parseStore(JSON.stringify({
-    entries: [{ text: 'A', category: 'preference' }],
+    entries: [{ text: 'A' }],
   }))
   assert.equal(parsed.enabled, false)
   assert.equal(parsed.entries[0].scope, 'global')
+})
+
+test('session memories only appear in their own session', () => {
+  const entries = [
+    { text: '全局', scope: 'global', updatedAt: 3 },
+    { text: '本会话', scope: 'session:s1', updatedAt: 2 },
+    { text: '别的会话', scope: 'session:s2', updatedAt: 1 },
+  ]
+  const text = formatForPrompt(entries, { sessionId: 's1' })
+  assert.match(text, /全局/)
+  assert.match(text, /本会话/)
+  assert.equal(text.includes('别的会话'), false)
+})
+
+test('session scope needs a non-empty id', () => {
+  assert.throws(
+    () => addEntry({ version: 3, enabled: true, entries: [] }, { text: 'X', scope: 'session:' }),
+    (error) => error instanceof MemoryError && error.code === 'invalid-scope',
+  )
 })

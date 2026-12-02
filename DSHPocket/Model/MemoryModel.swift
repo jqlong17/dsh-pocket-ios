@@ -2,35 +2,48 @@ import Foundation
 import Observation
 import DSHKit
 
-/// 记忆的四种分类。host 只存字符串，中文标题属于 App 的展示层。
-enum MemoryCategory: String, CaseIterable, Identifiable, Sendable {
-    case about
-    case preference
-    case project
-    case other
+/// 记忆的作用域。只有这一根轴：它决定这条记忆在哪些会话里生效。
+enum MemoryScopeChoice: Hashable, Sendable {
+    case global
+    case session(String)
+    case project(String)
 
-    var id: String { rawValue }
-
-    var title: String {
+    /// 传给 host 的作用域词：global / project / session（路径与 id 另传）。
+    var apiScope: String {
         switch self {
-        case .about: return L10n.t("关于你")
-        case .preference: return L10n.t("偏好")
-        case .project: return L10n.t("项目")
-        case .other: return L10n.t("其他")
+        case .global: return "global"
+        case .session: return "session"
+        case .project: return "project"
         }
     }
 
-    var symbol: String {
+    /// 存储里的完整作用域字符串。
+    var scopeValue: String {
         switch self {
-        case .about: return "person"
-        case .preference: return "slider.horizontal.3"
-        case .project: return "folder"
-        case .other: return "ellipsis.circle"
+        case .global: return "global"
+        case .session(let id): return "session:\(id)"
+        case .project(let path): return "project:\(path)"
         }
     }
 
-    static func from(_ raw: String) -> MemoryCategory {
-        MemoryCategory(rawValue: raw) ?? .other
+    var sessionId: String? {
+        if case .session(let id) = self { return id }
+        return nil
+    }
+
+    var projectPath: String? {
+        if case .project(let path) = self { return path }
+        return nil
+    }
+
+    static func from(scope: String) -> MemoryScopeChoice {
+        if scope.hasPrefix("session:") {
+            return .session(String(scope.dropFirst("session:".count)))
+        }
+        if scope.hasPrefix("project:") {
+            return .project(String(scope.dropFirst("project:".count)))
+        }
+        return .global
     }
 }
 
@@ -59,24 +72,33 @@ final class MemoryModel {
         self.client = client
     }
 
-    /// 全局记忆（`scope == "global"`）。
+    /// 全局记忆。
     var globalEntries: [MemoryEntry] {
         entries.filter { $0.scope == "global" }.sorted { $0.updatedAt > $1.updatedAt }
     }
 
     /// 按项目分组的记忆，按路径排序；组内按更新时间倒序。
     var projectGroups: [(path: String, entries: [MemoryEntry])] {
-        var byPath: [String: [MemoryEntry]] = [:]
-        for entry in entries where entry.scope.hasPrefix("project:") {
-            let path = String(entry.scope.dropFirst("project:".count))
-            byPath[path, default: []].append(entry)
-        }
-        return byPath.keys.sorted().map { path in
-            (path, byPath[path, default: []].sorted { $0.updatedAt > $1.updatedAt })
-        }
+        grouped(prefix: "project:").map { (path: $0.key, entries: $0.entries) }
+    }
+
+    /// 按会话分组的记忆，按会话 id 排序；组内按更新时间倒序。
+    var sessionGroups: [(id: String, entries: [MemoryEntry])] {
+        grouped(prefix: "session:").map { (id: $0.key, entries: $0.entries) }
     }
 
     var isEmpty: Bool { entries.isEmpty }
+
+    private func grouped(prefix: String) -> [(key: String, entries: [MemoryEntry])] {
+        var buckets: [String: [MemoryEntry]] = [:]
+        for entry in entries where entry.scope.hasPrefix(prefix) {
+            let key = String(entry.scope.dropFirst(prefix.count))
+            buckets[key, default: []].append(entry)
+        }
+        return buckets.keys.sorted().map { key in
+            (key, buckets[key, default: []].sorted { $0.updatedAt > $1.updatedAt })
+        }
+    }
 
     func load() async {
         guard let client else {
@@ -104,15 +126,14 @@ final class MemoryModel {
         }
     }
 
-    func add(text: String, category: MemoryCategory,
-             projectPath: String? = nil) async -> Bool {
+    func add(text: String, choice: MemoryScopeChoice) async -> Bool {
         guard let client else { return false }
         do {
             _ = try await client.addMemory(
                 text: text,
-                category: category.rawValue,
-                scope: projectPath == nil ? "global" : "project",
-                projectPath: projectPath
+                scope: choice.apiScope,
+                projectPath: choice.projectPath,
+                sessionId: choice.sessionId
             )
             await load()
             return true
@@ -122,29 +143,17 @@ final class MemoryModel {
         }
     }
 
-    func update(id: String, text: String, category: MemoryCategory,
-                projectPath: String? = nil) async -> Bool {
+    func update(id: String, text: String, choice: MemoryScopeChoice) async -> Bool {
         guard let client else { return false }
         do {
             _ = try await client.updateMemory(
                 id: id,
                 text: text,
-                category: category.rawValue,
-                scope: projectPath == nil ? "global" : "project",
-                projectPath: projectPath
+                scope: choice.apiScope,
+                projectPath: choice.projectPath,
+                sessionId: choice.sessionId
             )
             await load()
-            return true
-        } catch {
-            errorMessage = error.localizedDescription
-            return false
-        }
-    }
-
-    func setEnabled(_ value: Bool) async -> Bool {
-        guard let client else { return false }
-        do {
-            enabled = try await client.setMemoryEnabled(value)
             return true
         } catch {
             errorMessage = error.localizedDescription
@@ -157,6 +166,17 @@ final class MemoryModel {
         do {
             try await client.deleteMemory(id: id)
             await load()
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func setEnabled(_ value: Bool) async -> Bool {
+        guard let client else { return false }
+        do {
+            enabled = try await client.setMemoryEnabled(value)
             return true
         } catch {
             errorMessage = error.localizedDescription

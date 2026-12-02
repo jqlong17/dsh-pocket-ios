@@ -4,8 +4,8 @@ import DSHKit
 
 /// 第三个 tab：它记得你什么。
 ///
-/// 记忆会改写每一轮请求（注入系统提示），所以默认关闭；关闭时这里只做解释和引导。
-/// 设计取舍见 spec/2026-12-02-1530-memory-tab.md。
+/// 只有一根轴：作用域（全局 / 工作区 / 会话）。早先的 about/preference/... 分类
+/// 不改变任何行为，已删除。记忆会改写每一轮请求，所以默认关闭。
 struct MemoryTabView: View {
     @Bindable var model: ConnectionModel
     /// 关闭态下「去设置开启」：交给 RootView 切到设置 tab。
@@ -90,7 +90,7 @@ struct MemoryTabView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    bullet("brain", L10n.t("它记得什么：关于你、偏好、项目约定，都可以在这里看到和修改。"))
+                    bullet("brain", L10n.t("它记得什么：你主动让它记下的事，可以在这里看到和修改。"))
                     bullet("arrow.triangle.branch", L10n.t("怎么运作：每次对话前，这些会一起告诉它；关掉之后完全不注入。"))
                     bullet("lock", L10n.t("隐私：记忆存在你自己的电脑上，随请求发给你配置的模型。"))
                 }
@@ -161,12 +161,22 @@ struct MemoryTabView: View {
                         row(entry)
                     }
                 } header: {
-                    Label(projectTitle(group.path), systemImage: "folder")
+                    Label("\(L10n.t("工作区")) · \(projectTitle(group.path))", systemImage: "folder")
+                }
+            }
+
+            ForEach(memory.sessionGroups, id: \.id) { group in
+                Section {
+                    ForEach(group.entries) { entry in
+                        row(entry)
+                    }
+                } header: {
+                    Label("\(L10n.t("会话")) · \(sessionTitle(group.id))", systemImage: "bubble.left")
                 }
             }
 
             Section {
-                Text(L10n.t("全局记忆适用于所有会话；项目记忆只在那个项目里生效。"))
+                Text(L10n.t("全局记忆适用于所有会话；工作区记忆只在该项目；会话记忆只在当前会话。"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Text(L10n.t("这些只存在你自己的电脑上；每次对话前会随请求发给你配置的模型。"))
@@ -217,11 +227,6 @@ struct MemoryTabView: View {
                     .lineLimit(2)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
-                if memory.isEmpty {
-                    Text(L10n.t("第一次保存后才会生成这个文件。"))
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
             }
             Spacer(minLength: 0)
             Button {
@@ -249,13 +254,9 @@ struct MemoryTabView: View {
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.leading)
                     .lineLimit(3)
-                HStack(spacing: 6) {
-                    Text(entry.isFromAgent ? L10n.t("它记的") : L10n.t("你说的"))
-                    Text("·")
-                    Text(MemoryCategory.from(entry.category).title)
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                Text(entry.isFromAgent ? L10n.t("它记的") : L10n.t("你说的"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -302,7 +303,7 @@ struct MemoryTabView: View {
                             beginAdd(prefill: suggestion.0)
                         } label: {
                             HStack(alignment: .top, spacing: 10) {
-                                Image(systemName: suggestion.1.symbol)
+                                Image(systemName: "brain")
                                     .foregroundStyle(.tint)
                                     .frame(width: 20)
                                 Text(suggestion.0)
@@ -326,11 +327,11 @@ struct MemoryTabView: View {
         }
     }
 
-    private var suggestions: [(String, MemoryCategory)] {
+    private var suggestions: [(String, MemoryScopeChoice)] {
         [
-            (L10n.t("先给结论，再给理由"), .preference),
-            (L10n.t("我在做 DSH Pocket，一个 iOS 客户端"), .project),
-            (L10n.t("不要自动格式化代码"), .preference),
+            (L10n.t("先给结论，再给理由"), .global),
+            (L10n.t("我在做 DSH Pocket，一个 iOS 客户端"), .global),
+            (L10n.t("不要自动格式化代码"), .global),
         ]
     }
 
@@ -340,6 +341,14 @@ struct MemoryTabView: View {
         }
         let name = URL(fileURLWithPath: path).lastPathComponent
         return name.isEmpty ? path : name
+    }
+
+    private func sessionTitle(_ id: String) -> String {
+        if let title = model.sessionStore.sessions.first(where: { $0.sessionId == id })?.displayTitle,
+           !title.isEmpty {
+            return title
+        }
+        return String(id.prefix(8))
     }
 
     // MARK: - 编辑
@@ -360,13 +369,13 @@ struct MemoryTabView: View {
         MemoryEditorSheet(
             entry: editingEntry,
             initialText: initialText,
-            projects: model.workspaces
-        ) { text, category, projectPath in
+            projects: model.workspaces,
+            selectedSession: model.sessionStore.selected
+        ) { text, choice in
             if let entry = editingEntry {
-                return await memory.update(id: entry.id, text: text, category: category,
-                                           projectPath: projectPath)
+                return await memory.update(id: entry.id, text: text, choice: choice)
             }
-            return await memory.add(text: text, category: category, projectPath: projectPath)
+            return await memory.add(text: text, choice: choice)
         }
     }
 
@@ -376,28 +385,28 @@ struct MemoryTabView: View {
     }
 }
 
-/// 新增 / 编辑一条记忆。
+/// 新增 / 编辑一条记忆。只有作用域一个选择。
 private struct MemoryEditorSheet: View {
     let entry: MemoryEntry?
     let projects: [WorkspaceSummary]
-    let onSave: (String, MemoryCategory, String?) async -> Bool
+    let selectedSession: PocketSession?
+    let onSave: (String, MemoryScopeChoice) async -> Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var text: String
-    @State private var category: MemoryCategory
-    /// nil = 全局；非 nil = 项目路径。
-    @State private var projectPath: String?
+    @State private var choice: MemoryScopeChoice
     @State private var isSaving = false
     @State private var errorMessage: String?
 
-    init(entry: MemoryEntry?, initialText: String, projects: [WorkspaceSummary],
-         onSave: @escaping (String, MemoryCategory, String?) async -> Bool) {
+    init(entry: MemoryEntry?, initialText: String,
+         projects: [WorkspaceSummary], selectedSession: PocketSession?,
+         onSave: @escaping (String, MemoryScopeChoice) async -> Bool) {
         self.entry = entry
         self.projects = projects
+        self.selectedSession = selectedSession
         self.onSave = onSave
         _text = State(initialValue: entry?.text ?? initialText)
-        _category = State(initialValue: MemoryCategory.from(entry?.category ?? MemoryCategory.about.rawValue))
-        _projectPath = State(initialValue: Self.path(of: entry))
+        _choice = State(initialValue: entry.map { MemoryScopeChoice.from(scope: $0.scope) } ?? .global)
     }
 
     var body: some View {
@@ -428,19 +437,13 @@ private struct MemoryEditorSheet: View {
                 }
 
                 Section {
-                    Picker(L10n.t("分类"), selection: $category) {
-                        ForEach(MemoryCategory.allCases) { item in
-                            Label(item.title, systemImage: item.symbol).tag(item)
-                        }
-                    }
-                    Picker(L10n.t("作用域"), selection: $projectPath) {
-                        Text(L10n.t("所有会话")).tag(String?.none)
-                        ForEach(options, id: \.path) { option in
-                            Text(option.title).tag(Optional(option.path))
+                    Picker(L10n.t("作用域"), selection: $choice) {
+                        ForEach(scopeOptions, id: \.self) { option in
+                            Text(label(for: option)).tag(option)
                         }
                     }
                 } footer: {
-                    Text(L10n.t("「所有会话」适用于任何项目；选一个项目则只在该项目里生效。"))
+                    Text(L10n.t("「所有会话」适用于任何项目；选一个工作区或本会话则只在对应范围生效。"))
                 }
 
                 if let errorMessage {
@@ -468,24 +471,41 @@ private struct MemoryEditorSheet: View {
         .presentationDetents([.medium, .large])
     }
 
-    /// 项目列表 + 当前条目所在的项目（工作区可能已经被移除）。
-    private var options: [WorkspaceSummary] {
-        var list = projects
-        if let path = projectPath, !list.contains(where: { $0.path == path }) {
-            list.append(WorkspaceSummary(workspaceId: path, path: path,
-                                         title: URL(fileURLWithPath: path).lastPathComponent,
-                                         sessionCount: 0))
+    /// 全局 + 当前会话 + 工作区；编辑旧条目时把它自己的作用域也补进来。
+    private var scopeOptions: [MemoryScopeChoice] {
+        var list: [MemoryScopeChoice] = [.global]
+        if let selectedSession {
+            list.append(.session(selectedSession.sessionId))
+        }
+        if case .session(let id) = choice, selectedSession?.sessionId != id {
+            list.append(.session(id))
+        }
+        for project in projects {
+            list.append(.project(project.path))
+        }
+        if case .project(let path) = choice, !projects.contains(where: { $0.path == path }) {
+            list.append(.project(path))
         }
         return list
     }
 
-    private var trimmed: String {
-        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func label(for option: MemoryScopeChoice) -> String {
+        switch option {
+        case .global:
+            return L10n.t("所有会话")
+        case .session(let id):
+            return id == selectedSession?.sessionId ? L10n.t("本会话") : "\(L10n.t("会话")) · \(id.prefix(8))"
+        case .project(let path):
+            if let title = projects.first(where: { $0.path == path })?.title, !title.isEmpty {
+                return title
+            }
+            let name = URL(fileURLWithPath: path).lastPathComponent
+            return name.isEmpty ? path : name
+        }
     }
 
-    private static func path(of entry: MemoryEntry?) -> String? {
-        guard let scope = entry?.scope, scope.hasPrefix("project:") else { return nil }
-        return String(scope.dropFirst("project:".count))
+    private var trimmed: String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func save() {
@@ -493,7 +513,7 @@ private struct MemoryEditorSheet: View {
         isSaving = true
         errorMessage = nil
         Task {
-            let ok = await onSave(trimmed, category, projectPath)
+            let ok = await onSave(trimmed, choice)
             isSaving = false
             if ok {
                 dismiss()

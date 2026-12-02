@@ -22,7 +22,7 @@ final class MemoryTests: XCTestCase {
             "injected": true,
             "file": "/Users/me/.dsh/dsh-pocket-ios/memory.json",
             "entries": [
-                ["id": "m_1", "text": "先给结论", "category": "preference", "scope": "global",
+                ["id": "m_1", "text": "先给结论", "scope": "global",
                  "source": "user", "createdAt": 10, "updatedAt": 20],
                 ["id": "m_2", "text": "我在做 DSH Pocket", "category": "project",
                  "source": "agent", "createdAt": 11, "updatedAt": 12],
@@ -35,7 +35,6 @@ final class MemoryTests: XCTestCase {
         XCTAssertEqual(snapshot.file, "/Users/me/.dsh/dsh-pocket-ios/memory.json")
         XCTAssertEqual(snapshot.entries[0].scope, "global")
         XCTAssertEqual(snapshot.entries[0].text, "先给结论")
-        XCTAssertEqual(snapshot.entries[0].category, "preference")
         XCTAssertFalse(snapshot.entries[0].isFromAgent)
         XCTAssertTrue(snapshot.entries[1].isFromAgent)
         XCTAssertEqual(snapshot.entries[1].updatedAt, 12)
@@ -67,8 +66,8 @@ final class MemoryTests: XCTestCase {
         let body = json([
             "ok": true,
             "injected": false,
-            "entries": [["id": "m_1", "text": "先给结论", "category": "preference",
-                         "source": "user", "createdAt": 1, "updatedAt": 2]],
+            "entries": [["id": "m_1", "text": "先给结论",
+                         "scope": "global", "source": "user", "createdAt": 1, "updatedAt": 2]],
         ])
         let transport = FlakyHTTPTransport { _ in .success((200, body)) }
         let snapshot = try await client(transport).memory()
@@ -82,7 +81,7 @@ final class MemoryTests: XCTestCase {
         let body = json(["ok": false, "error": ["code": "duplicate", "message": "已经有一条一样的记忆了"]])
         let transport = FlakyHTTPTransport { _ in .success((409, body)) }
         do {
-            _ = try await client(transport).addMemory(text: "先给结论", category: "preference")
+            _ = try await client(transport).addMemory(text: "先给结论", scope: "global")
             XCTFail("409 应当抛错")
         } catch let error as MemoryAPIFailure {
             XCTAssertEqual(error, .server(code: "duplicate", message: "已经有一条一样的记忆了"))
@@ -94,16 +93,15 @@ final class MemoryTests: XCTestCase {
     func testAddSendsJSONBody() async throws {
         let body = json([
             "ok": true,
-            "entry": ["id": "m_9", "text": "先给结论", "category": "preference",
+            "entry": ["id": "m_9", "text": "先给结论", "scope": "global",
                       "source": "user", "createdAt": 1, "updatedAt": 1],
         ])
         let transport = FlakyHTTPTransport { _ in .success((200, body)) }
-        let entry = try await client(transport).addMemory(text: "先给结论", category: "preference")
+        let entry = try await client(transport).addMemory(text: "先给结论", scope: "global")
         XCTAssertEqual(entry.id, "m_9")
         XCTAssertEqual(transport.requests.last?.httpMethod, "POST")
         let sent = try JSONSerialization.jsonObject(with: transport.requests.last?.httpBody ?? Data()) as? [String: Any]
         XCTAssertEqual(sent?["text"] as? String, "先给结论")
-        XCTAssertEqual(sent?["category"] as? String, "preference")
     }
 }
 
@@ -122,13 +120,13 @@ extension MemoryTests {
     func testProjectScopeSendsPath() async throws {
         let body = (try? JSONSerialization.data(withJSONObject: [
             "ok": true,
-            "entry": ["id": "m_3", "text": "用 pnpm", "category": "project",
+            "entry": ["id": "m_3", "text": "用 pnpm",
                       "scope": "project:/Users/me/proj", "source": "user",
                       "createdAt": 1, "updatedAt": 1],
         ])) ?? Data()
         let transport = FlakyHTTPTransport { _ in .success((200, body)) }
         let entry = try await client(transport).addMemory(
-            text: "用 pnpm", category: "project",
+            text: "用 pnpm",
             scope: "project", projectPath: "/Users/me/proj"
         )
         XCTAssertEqual(entry.scope, "project:/Users/me/proj")

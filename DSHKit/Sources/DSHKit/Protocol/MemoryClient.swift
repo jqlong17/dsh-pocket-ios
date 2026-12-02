@@ -10,11 +10,12 @@ public extension DSHClient {
     }
 
     @discardableResult
-    func addMemory(text: String, category: String,
-                   scope: String = "global", projectPath: String? = nil,
+    func addMemory(text: String, scope: String = "global",
+                   projectPath: String? = nil, sessionId: String? = nil,
                    timeout: TimeInterval = 15) async throws -> MemoryEntry {
-        var body: [String: Any] = ["text": text, "category": category, "scope": scope]
+        var body: [String: Any] = ["text": text, "scope": scope]
         if let projectPath { body["path"] = projectPath }
+        if let sessionId { body["sessionId"] = sessionId }
         let data = try await memoryData(method: "POST", path: "dsh-pocket-ios/memory",
                                         body: body, timeout: timeout)
         return try entry(from: data)
@@ -30,14 +31,15 @@ public extension DSHClient {
     }
 
     @discardableResult
-    func updateMemory(id: String, text: String?, category: String?,
+    func updateMemory(id: String, text: String?,
                       scope: String? = nil, projectPath: String? = nil,
+                      sessionId: String? = nil,
                       timeout: TimeInterval = 15) async throws -> MemoryEntry {
         var body: [String: Any] = [:]
         if let text { body["text"] = text }
-        if let category { body["category"] = category }
         if let scope { body["scope"] = scope }
         if let projectPath { body["path"] = projectPath }
+        if let sessionId { body["sessionId"] = sessionId }
         let data = try await memoryData(method: "PATCH", path: "dsh-pocket-ios/memory/\(encoded(id))",
                                         body: body, timeout: timeout)
         return try entry(from: data)

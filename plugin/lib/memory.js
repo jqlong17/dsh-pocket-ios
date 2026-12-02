@@ -4,9 +4,9 @@
 // 换一台手机、重装 App 都还在；而且 agent 要能自己读写（memory 工具）。
 //
 // 设计取舍见 spec/2026-12-02-1530-memory-tab.md：
+// - 只有一根轴：作用域（global / project:<路径> / session:<id>）；
+//   早先的 about/preference/project/other 分类不改变任何行为，已删除。
 // - 小列表、常驻上下文，不做向量检索；
-// - 每条一件事，来源分 user / agent，用户在 App 里可删可改；
-// - 作用域分 global（所有会话）与 project:<路径>（只在该工作区）；
 // - 默认关闭：它改写了用户的每一轮请求，必须由用户显式打开；
 // - 注入有上限（条数与字数），超出的按最近更新截断。
 
@@ -17,9 +17,6 @@ import { randomUUID } from 'node:crypto'
 
 /** 记忆文件：与连接器其它状态放在同一目录。 */
 export const MEMORY_PATH = join(homedir(), '.dsh', 'dsh-pocket-ios', 'memory.json')
-
-/** 分类固定四种，顺序即 App 里的分组顺序。 */
-export const CATEGORIES = ['about', 'preference', 'project', 'other']
 
 /** 存储上限：超过拒绝新增，避免记忆无限膨胀。 */
 export const MAX_ENTRIES = 100
@@ -42,14 +39,10 @@ const nowSeconds = () => Math.floor(Date.now() / 1000)
 
 function emptyStore() {
   // enabled 默认 false：记忆会改写每一轮请求，必须用户显式打开。
-  return { version: 2, enabled: false, entries: [] }
+  return { version: 3, enabled: false, entries: [] }
 }
 
-function normalizeCategory(value) {
-  return CATEGORIES.includes(value) ? value : 'other'
-}
-
-/** 作用域：global，或 project:<绝对路径>。 */
+/** 作用域：global、project:<绝对路径>、session:<会话 id>。 */
 export function normalizeScope(value) {
   const raw = String(value ?? '').trim()
   if (!raw || raw === 'global') return 'global'
@@ -58,6 +51,11 @@ export function normalizeScope(value) {
     if (!path.startsWith('/')) throw new MemoryError('invalid-scope', '项目记忆需要绝对路径')
     if (path.length > 1024) throw new MemoryError('invalid-scope', '项目路径过长')
     return `project:${path}`
+  }
+  if (raw.startsWith('session:')) {
+    const id = raw.slice('session:'.length).trim()
+    if (!id) throw new MemoryError('invalid-scope', '会话记忆缺少会话 id')
+    return `session:${id}`
   }
   throw new MemoryError('invalid-scope', '未知的记忆作用域')
 }
@@ -81,7 +79,7 @@ export function normalizeText(raw) {
 
 /**
  * 把磁盘上的任意 JSON 解析成合法 store。脏数据逐条丢弃，不整份失败。
- * 旧文件没有 enabled 时按关闭处理。
+ * 旧文件里的 category 等字段在这一步丢掉（已没有行为意义）。
  * @param {unknown} raw
  */
 export function parseStore(raw) {
@@ -113,7 +111,6 @@ export function parseStore(raw) {
     entries.push({
       id: typeof item.id === 'string' && item.id ? item.id : `m_${randomUUID()}`,
       text,
-      category: normalizeCategory(item.category),
       scope,
       source: item.source === 'agent' ? 'agent' : 'user',
       createdAt,
@@ -121,14 +118,14 @@ export function parseStore(raw) {
     })
     if (entries.length >= MAX_ENTRIES) break
   }
-  return { version: 2, enabled: object.enabled === true, entries }
+  return { version: 3, enabled: object.enabled === true, entries }
 }
 
 /**
  * 新增一条。同一作用域内同文本已存在时返回已有条目，不重复写。
  * @returns {{store: object, entry: object, duplicate: boolean}}
  */
-export function addEntry(store, { text, category, source = 'user', scope = 'global', at = nowSeconds() } = {}) {
+export function addEntry(store, { text, source = 'user', scope = 'global', at = nowSeconds() } = {}) {
   const normalized = normalizeText(text)
   const normalizedScope = normalizeScope(scope)
   const key = dedupeKey(normalized, normalizedScope)
@@ -140,7 +137,6 @@ export function addEntry(store, { text, category, source = 'user', scope = 'glob
   const entry = {
     id: `m_${randomUUID()}`,
     text: normalized,
-    category: normalizeCategory(category),
     scope: normalizedScope,
     source: source === 'agent' ? 'agent' : 'user',
     createdAt: at,
@@ -150,10 +146,10 @@ export function addEntry(store, { text, category, source = 'user', scope = 'glob
 }
 
 /**
- * 改一条的正文、分类或作用域。
+ * 改一条的正文或作用域。
  * @returns {{store: object, entry: object}}
  */
-export function updateEntry(store, id, { text, category, scope, at = nowSeconds() } = {}) {
+export function updateEntry(store, id, { text, scope, at = nowSeconds() } = {}) {
   const index = store.entries.findIndex(entry => entry.id === id)
   if (index < 0) throw new MemoryError('not-found', '没有这条记忆')
   const current = store.entries[index]
@@ -162,13 +158,7 @@ export function updateEntry(store, id, { text, category, scope, at = nowSeconds(
   const key = dedupeKey(normalized, normalizedScope)
   const clash = store.entries.find((entry, i) => i !== index && dedupeKey(entry.text, entry.scope) === key)
   if (clash) throw new MemoryError('duplicate', '已经有一条一样的记忆了')
-  const entry = {
-    ...current,
-    text: normalized,
-    category: normalizeCategory(category ?? current.category),
-    scope: normalizedScope,
-    updatedAt: at,
-  }
+  const entry = { ...current, text: normalized, scope: normalizedScope, updatedAt: at }
   const entries = [...store.entries]
   entries[index] = entry
   return { store: { ...store, entries }, entry }
@@ -196,26 +186,32 @@ export function projectMatches(scope, cwd) {
 /**
  * 按「最近更新优先」生成注入文本。关闭、空记忆、没有匹配项时返回空字符串。
  * @param {Array<object>} entries
- * @param {{maxEntries?: number, maxChars?: number, cwd?: string|null, enabled?: boolean}} [options]
+ * @param {{maxEntries?: number, maxChars?: number, cwd?: string|null,
+ *          sessionId?: string|null, enabled?: boolean}} [options]
  */
 export function formatForPrompt(entries, {
   maxEntries = PROMPT_MAX_ENTRIES,
   maxChars = PROMPT_MAX_CHARS,
   cwd = null,
+  sessionId = null,
   enabled = true,
 } = {}) {
   if (!enabled) return ''
   const usable = (entries ?? []).filter(entry => {
     if (!entry || typeof entry.text !== 'string' || !entry.text) return false
-    return entry.scope === 'global' || projectMatches(entry.scope, cwd)
+    if (entry.scope === 'global') return true
+    if (projectMatches(entry.scope, cwd)) return true
+    return sessionId != null && entry.scope === `session:${sessionId}`
   })
   if (usable.length === 0) return ''
   const sorted = [...usable].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
   const lines = []
   let chars = 0
   for (const entry of sorted.slice(0, maxEntries)) {
-    const where = entry.scope === 'global' ? '' : ' · this project'
-    const line = `- [${normalizeCategory(entry.category)}${where}] ${entry.text}`
+    const label = entry.scope === 'global'
+      ? ''
+      : entry.scope.startsWith('session:') ? '[this session] ' : '[this project] '
+    const line = `- ${label}${entry.text}`
     if (chars + line.length + 1 > maxChars) break
     lines.push(line)
     chars += line.length + 1
@@ -231,6 +227,14 @@ export function formatForPrompt(entries, {
     '',
     lines.join('\n') + tail,
   ].join('\n')
+}
+
+/** 会话 id：Agent 的 id 就是它驱动的 Session id（session 控制器按它通知列表）。 */
+function sessionIdOf(agent) {
+  if (!agent) return null
+  if (typeof agent.id === 'string' && agent.id) return agent.id
+  const id = agent.session?.id
+  return typeof id === 'string' && id ? id : null
 }
 
 /** 取 agent 当前工作目录：优先 workingDirectory 投影，退回会话头里的初始 cwd。 */
@@ -281,7 +285,7 @@ export class MemoryStore {
 
   snapshot() {
     return {
-      version: 2,
+      version: 3,
       enabled: this.#store.enabled === true,
       entries: this.#store.entries.map(entry => ({ ...entry })),
     }
@@ -350,7 +354,7 @@ export class MemoryStore {
  * 把记忆注册成系统提示的一段。宿主没有 systemPrompt 时静默跳过，
  * 记忆仍可读写，只是不生效（App 会显示 injected:false）。
  *
- * 注入内容按 agent 的当前工作目录过滤项目记忆；关闭时返回空串。
+ * 注入内容按 agent 的当前工作目录与会话 id 过滤；关闭时返回空串。
  * @param {object} ctx 插件上下文
  * @param {MemoryStore} store
  * @param {{injected: boolean}} state 可变的挂载状态（回调可能异步执行）
@@ -369,6 +373,7 @@ export function installMemoryPrompt(ctx, store, state = { injected: false }) {
         return formatForPrompt(store.snapshot().entries, {
           enabled: store.enabled,
           cwd: cwdOf(ctx, context.agent),
+          sessionId: sessionIdOf(context.agent),
         })
       },
     })
@@ -386,12 +391,27 @@ const MEMORY_TOOL_DESCRIPTION = [
   'passwords, tokens, one-off task details, or anything you merely inferred. One fact per',
   'entry, under 200 characters, in the user\'s own language.',
   '',
-  'Scope "global" is about the user and applies everywhere. Scope "project" applies only',
-  'while working in the current project directory — use it for conventions, decisions and',
-  'facts about this codebase.',
+  'Scope "global" applies everywhere. "project" applies only while working in the current',
+  'project directory — use it for conventions, decisions and facts about this codebase.',
+  '"session" applies only to the current conversation — use it for temporary constraints.',
   '',
   'Use "remove" when the user asks you to forget something.',
 ].join('\n')
+
+/** 把工具里的 scope 词转成存储作用域；project/session 需要当前 agent 的上下文。 */
+function scopeFor(ctx, agent, requested) {
+  if (requested === 'project') {
+    const cwd = cwdOf(ctx, agent)
+    if (!cwd) throw new Error('memory: project scope needs a working directory')
+    return `project:${cwd}`
+  }
+  if (requested === 'session') {
+    const id = sessionIdOf(agent)
+    if (!id) throw new Error('memory: session scope needs a session')
+    return `session:${id}`
+  }
+  return 'global'
+}
 
 /** 把 memory 工具注册到宿主。没有 tools 服务时静默跳过。 */
 export async function registerMemoryTool(ctx, store, { log } = {}) {
@@ -413,8 +433,11 @@ export async function registerMemoryTool(ctx, store, { log } = {}) {
     parameters: {
       action: { type: 'string', enum: ['list', 'add', 'update', 'remove'], required: true, description: 'what to do' },
       text: { type: 'string', description: 'the fact to remember (add/update)' },
-      category: { type: 'string', enum: CATEGORIES, description: 'about | preference | project | other' },
-      scope: { type: 'string', enum: ['global', 'project'], description: 'global = about the user; project = this project only' },
+      scope: {
+        type: 'string',
+        enum: ['global', 'project', 'session'],
+        description: 'global = everywhere; project = this workspace; session = this conversation only',
+      },
       id: { type: 'string', description: 'entry id (update/remove), as list returned it' },
     },
     output: {
@@ -430,38 +453,22 @@ export async function registerMemoryTool(ctx, store, { log } = {}) {
           const entries = store.snapshot().entries
           if (entries.length === 0) return 'No memories yet.'
           return entries
-            .map(entry => `${entry.id}  [${entry.scope}] [${entry.category}]  ${entry.text}${entry.source === 'agent' ? '  (you saved)' : ''}`)
+            .map(entry => `${entry.id}  [${entry.scope}]  ${entry.text}${entry.source === 'agent' ? '  (you saved)' : ''}`)
             .join('\n')
         }
         case 'add': {
-          let scope = 'global'
-          if (args.scope === 'project') {
-            const cwd = cwdOf(ctx, exec?.agent)
-            if (!cwd) throw new Error('memory: project scope needs a working directory')
-            scope = `project:${cwd}`
-          }
-          const result = await store.add({
-            text: args.text,
-            category: args.category,
-            scope,
-            source: 'agent',
-          })
+          const scope = scopeFor(ctx, exec?.agent, args.scope)
+          const result = await store.add({ text: args.text, scope, source: 'agent' })
           return result.duplicate
             ? `Already remembered: ${result.entry.text}`
-            : `Saved (${result.entry.id}): [${result.entry.scope}] [${result.entry.category}] ${result.entry.text}`
+            : `Saved (${result.entry.id}): [${result.entry.scope}] ${result.entry.text}`
         }
         case 'update': {
           if (!args.id) throw new Error('memory update needs an id from list')
-          const patch = { text: args.text, category: args.category }
-          if (args.scope === 'project') {
-            const cwd = cwdOf(ctx, exec?.agent)
-            if (!cwd) throw new Error('memory: project scope needs a working directory')
-            patch.scope = `project:${cwd}`
-          } else if (args.scope === 'global') {
-            patch.scope = 'global'
-          }
+          const patch = { text: args.text }
+          if (args.scope !== undefined) patch.scope = scopeFor(ctx, exec?.agent, args.scope)
           const result = await store.update(args.id, patch)
-          return `Updated (${result.entry.id}): [${result.entry.scope}] [${result.entry.category}] ${result.entry.text}`
+          return `Updated (${result.entry.id}): [${result.entry.scope}] ${result.entry.text}`
         }
         case 'remove': {
           if (!args.id) throw new Error('memory remove needs an id from list')
