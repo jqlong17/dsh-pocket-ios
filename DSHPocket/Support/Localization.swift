@@ -74,6 +74,8 @@ enum L10n {
         String(format: t(format), arguments: args)
     }
     static let en: [String: String] = [
+        "正在重连…": "Reconnecting…",
+        "会话还在，连上后会自动刷新": "Your sessions are still here; the list refreshes once connected.",
         "展开地址": "Show addresses",
         "收起地址": "Hide addresses",
         "点一行即切换；点右侧箭头可展开这台机器的地址，直接选一条连。左滑可重命名或删除整台。": "Tap a row to switch; tap the arrow to reveal this machine's addresses and pick one directly. Swipe to rename or delete the whole machine.",
