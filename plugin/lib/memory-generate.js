@@ -310,6 +310,8 @@ export async function generateMemoryCandidates(ctx, {
 
   const { text: basePrompt, source: promptSource } = await loadBasePrompt(promptPath)
   let output = ''
+  let finishReason = null
+  let usage = null
   const stream = llm.stream({
     provider: selection.provider,
     model: selection.model,
