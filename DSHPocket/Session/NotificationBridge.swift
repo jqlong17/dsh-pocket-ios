@@ -21,7 +21,9 @@ extension ConnectionModel {
     /// 打开/回复后清掉「已完成待回复」红点（与原 providers.clearFinishedAwaiting 行为一致）。
     @MainActor
     func clearFinishedAwaiting(_ sessionId: String) {
-        if finishedAwaitingSessionIds.remove(sessionId) != nil { persistFinishedAwaiting() }
+        let removed = finishedAwaitingSessionIds.remove(sessionId) != nil
+        removeFinishedAwaitingTime(sessionId)
+        if removed { persistFinishedAwaiting() }
     }
 
     /// 通知 / Apple Watch 直接回复：把文本作为 prompt 发回指定会话。
