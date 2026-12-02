@@ -3,17 +3,66 @@
 // 走宿主自己的 ctx.llm（一次性调用），不新建会话、不污染对话历史。
 // 只接收 App 已经筛好的 user + 最终 assistant 文本，宿主不再读会话文件。
 
-const SYSTEM_PROMPT = [
-  'You extract long-term memories from a conversation between a user and an assistant.',
-  'Return ONLY a JSON array of strings — no markdown fence, no commentary.',
-  'Each string is one durable fact, preference, or project convention worth remembering',
-  'in future sessions. Keep each under 200 characters, in the user\'s language.',
-  'Do not include secrets, credentials, one-off task details, or anything merely inferred.',
-  'Return at most 8 entries. If nothing qualifies, return [].',
+/** 记忆的价值判断：四道门都过了才值得写。 */
+const BASE_SYSTEM_PROMPT = [
+  'You are the long-term memory of an AI assistant. You read one conversation and decide',
+  'what is worth carrying into future conversations, then write it down so it changes how',
+  'the assistant behaves next time.',
+  '',
+  'Keep an entry only if ALL four are true:',
+  '1. Durable — it will still be true and useful weeks from now.',
+  '2. Specific — it is about this user or this project, not general knowledge.',
+  '3. Actionable — knowing it would change an answer, a default, or a decision.',
+  '4. Evidenced — the user said it, or the conversation shows it directly.',
+  '',
+  'What qualifies:',
+  '- Who the user is: role, context, constraints, ongoing projects.',
+  '- Preferences and rules: how they want answers, formats, tools, boundaries.',
+  '- Project conventions and decisions: stack, commands, layouts, things to avoid.',
+  '- Recurring workflows that will come up again.',
+  '',
+  'What does not:',
+  '- One-off task progress, status, results, or "we just fixed X".',
+  '- Tool output, code blocks, logs, raw data, URLs, file paths (unless a convention).',
+  '- Secrets, credentials, tokens, IDs, or other people\'s personal data.',
+  '- General knowledge, or anything the assistant could look up.',
+  '- Inferences the user did not state; "probably likes" is not a memory.',
+  '',
+  'Write each entry as one self-contained sentence in the user\'s language, under 200',
+  'characters, concrete enough to act on. Prefer the user\'s own words for rules.',
+  'Example: "回答先给结论，再给理由" — not "用户喜欢简洁的回答".',
+  '',
+  'Do not repeat or paraphrase anything under "Already remembered". If the conversation',
+  'clearly updates one of them, output the updated version instead of the old one.',
+  '',
+  'Prefer 0–5 high-value entries. Never more than 8. Return ONLY a JSON array of strings.',
 ].join('\n')
 
+const SCOPE_GUIDANCE = {
+  global: [
+    'Target: global memory.',
+    'Write facts and preferences about the user that apply in every conversation.',
+    'Do not include project-specific details.',
+  ].join('\n'),
+  project: [
+    'Target: project memory.',
+    'Write conventions, decisions and facts about this project.',
+    'Avoid personal facts that belong in global memory.',
+  ].join('\n'),
+  session: [
+    'Target: session memory.',
+    'Write temporary constraints for this conversation only.',
+    'Do not include durable facts that belong in global or project memory.',
+  ].join('\n'),
+}
+
+/** 目标作用域对应的系统提示。 */
+export function systemPromptFor(scope = 'global') {
+  return `${BASE_SYSTEM_PROMPT}\n\n${SCOPE_GUIDANCE[scope] ?? SCOPE_GUIDANCE.global}`
+}
+
 /**
- * 从模型输出里取出字符串数组。容忍 markdown 代码块与前后废话。
+ * 从模型输出里取出字符串数组。容忍 markdown 代码块、前后废话、对象包一层。
  * @param {string} text
  * @param {number} [max]
  * @returns {string[]}
@@ -24,8 +73,7 @@ export function parseCandidates(text, max = 8) {
   const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim()
   const tryParse = (value) => {
     try {
-      const parsed = JSON.parse(value)
-      return Array.isArray(parsed) ? parsed : null
+      return JSON.parse(value)
     } catch {
       return null
     }
@@ -48,17 +96,17 @@ export function parseCandidates(text, max = 8) {
   const seen = new Set()
   const out = []
   for (const item of array) {
-    const raw = typeof item === 'string'
+    const value = typeof item === 'string'
       ? item
       : item && typeof item === 'object'
         ? (item.text ?? item.memory ?? item.content ?? '')
         : ''
-    const value = String(raw).replace(/\s+/g, ' ').trim()
-    if (!value || value.length > 200) continue
-    const key = value.toLowerCase()
+    const normalized = String(value).replace(/\s+/g, ' ').trim()
+    if (!normalized || normalized.length > 200) continue
+    const key = normalized.toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
-    out.push(value)
+    out.push(normalized)
     if (out.length >= max) break
   }
   return out
@@ -116,12 +164,75 @@ export function buildTranscript(messages, maxChars = 12000) {
 }
 
 /**
+ * 选出与目标作用域会同时生效的已有记忆。
+ *
+ * 为什么要过滤：全局、项目、会话三层在注入时会叠加；生成时只关心「会被一起看到的那几层」，
+ * 否则要么漏掉真正冲突的项目约定，要么被无关项目的记忆带偏。
+ * @param {Array<object>} entries
+ * @param {{scope?: string, path?: string|null, sessionId?: string|null}} target
+ * @returns {string[]}
+ */
+export function relevantExisting(entries, { scope = 'global', path = null, sessionId = null } = {}) {
+  const project = typeof path === 'string' && path.startsWith('/')
+    ? `project:${path.replace(/\/+$/, '')}`
+    : null
+  return (entries ?? [])
+    .filter(entry => {
+      if (entry?.scope === 'global') return true
+      if (entry?.scope?.startsWith('project:')) {
+        return project !== null && entry.scope === project
+      }
+      if (entry?.scope?.startsWith('session:')) {
+        return scope === 'session' && sessionId !== null && entry.scope === `session:${sessionId}`
+      }
+      return false
+    })
+    .map(entry => entry.text)
+    .filter(text => typeof text === 'string' && text.length > 0)
+}
+
+/** 已记住的条目，最多 60 条 / 3000 字，避免把 prompt 撑爆。 */
+export function formatExisting(entries, maxEntries = 60, maxChars = 3000) {
+  const lines = []
+  let total = 0
+  for (const text of entries ?? []) {
+    const line = `- ${text}`
+    if (lines.length >= maxEntries || total + line.length > maxChars) break
+    lines.push(line)
+    total += line.length + 1
+  }
+  return lines.join('\n')
+}
+
+/** 用户消息：已有记忆 + 对话。 */
+export function buildUserContent({ existing = [], transcript }) {
+  const remembered = formatExisting(existing)
+  return [
+    '## Already remembered',
+    remembered || '(Nothing yet.)',
+    '',
+    '## Conversation',
+    transcript,
+  ].join('\n')
+}
+
+/**
  * 调一次模型，返回候选记忆。
  * @param {object} ctx 插件上下文
- * @param {{sessionId?: string, messages: Array<{role: string, text: string}>, maxEntries?: number}} input
+ * @param {{sessionId?: string, messages: Array<{role: string, text: string}>,
+ *          scope?: string, existing?: string[], maxEntries?: number,
+ *          signal?: AbortSignal, log?: (line: string) => Promise<void>|void}} input
  * @returns {Promise<string[]>}
  */
-export async function generateMemoryCandidates(ctx, { sessionId, messages, maxEntries = 8, signal, log } = {}) {
+export async function generateMemoryCandidates(ctx, {
+  sessionId,
+  messages,
+  scope = 'global',
+  existing = [],
+  maxEntries = 8,
+  signal,
+  log,
+} = {}) {
   const llm = typeof ctx?.get === 'function' ? ctx.get('llm') : undefined
   if (!llm || typeof llm.stream !== 'function') {
     throw new Error('这台电脑没有可用的模型服务')
@@ -130,12 +241,13 @@ export async function generateMemoryCandidates(ctx, { sessionId, messages, maxEn
   if (!selection) throw new Error('找不到可用模型，请先在 DSH 里选择一个模型')
   const transcript = buildTranscript(messages)
   if (!transcript) return []
+
   let output = ''
   const stream = llm.stream({
     provider: selection.provider,
     model: selection.model,
-    system: SYSTEM_PROMPT,
-    messages: [{ role: 'user', content: [{ type: 'text', text: transcript }] }],
+    system: systemPromptFor(scope),
+    messages: [{ role: 'user', content: [{ type: 'text', text: buildUserContent({ existing, transcript }) }] }],
     maxTokens: 900,
     temperature: 0.2,
     ...(signal === undefined ? {} : { signal }),
@@ -152,7 +264,7 @@ export async function generateMemoryCandidates(ctx, { sessionId, messages, maxEn
   if (candidates.length === 0) {
     await log?.(`memory generate: 0 candidates, output=${output.length} chars: ${output.slice(0, 200).replace(/\s+/g, ' ')}`)
   } else {
-    await log?.(`memory generate: ${candidates.length} candidates`)
+    await log?.(`memory generate: ${candidates.length} candidates (existing=${existing.length})`)
   }
   return candidates
 }

@@ -183,8 +183,23 @@ struct MemoryGenerateSheet: View {
             errorMessage = L10n.t("没有可用于生成的消息")
             return
         }
+        let targetPath: String?
+        switch choice {
+        case .global:
+            targetPath = nil
+        case .project(let path):
+            targetPath = path
+        case .session(let id):
+            targetPath = model.sessionStore.sessions.first(where: { $0.sessionId == id })?.cwd ?? session.cwd
+        }
         MemoryGenerationCenter.shared.start(
-            session: session, scope: choice, messages: messages, client: client
+            session: session,
+            scope: choice,
+            messages: messages,
+            apiScope: choice.apiScope,
+            targetPath: targetPath,
+            targetSessionId: choice.sessionId,
+            client: client
         )
         dismiss()
     }

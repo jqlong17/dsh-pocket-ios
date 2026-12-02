@@ -5,6 +5,7 @@ import {
   buildTranscript,
   generateMemoryCandidates,
   parseCandidates,
+  relevantExisting,
   resolveModel,
 } from '../lib/memory-generate.js'
 
@@ -104,4 +105,49 @@ test('generateMemoryCandidates fails clearly without a model', async () => {
     () => generateMemoryCandidates({ get: () => undefined }, { messages: [{ role: 'user', text: 'x' }] }),
     /模型服务/,
   )
+})
+
+test('relevantExisting keeps global and only the target project/session', () => {
+  const entries = [
+    { scope: 'global', text: '先给结论' },
+    { scope: 'project:/Users/me/proj', text: '用 pnpm' },
+    { scope: 'project:/Users/me/other', text: '别的项目' },
+    { scope: 'session:s1', text: '本会话不要动数据库' },
+    { scope: 'session:s2', text: '别的会话' },
+  ]
+  assert.deepEqual(
+    relevantExisting(entries, { scope: 'project', path: '/Users/me/proj' }),
+    ['先给结论', '用 pnpm'],
+  )
+  assert.deepEqual(
+    relevantExisting(entries, { scope: 'session', path: '/Users/me/proj', sessionId: 's1' }),
+    ['先给结论', '用 pnpm', '本会话不要动数据库'],
+  )
+  assert.deepEqual(relevantExisting(entries, { scope: 'global' }), ['先给结论'])
+})
+
+test('generateMemoryCandidates includes existing memories and scope guidance', async () => {
+  let captured = null
+  const llm = {
+    stream(options) {
+      captured = options
+      return (async function* () {
+        yield { type: 'text-delta', text: '[]' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      })()
+    },
+  }
+  const agent = { model: { current: () => ({ provider: 'p', model: 'm' }) }, options: {} }
+  const ctx = {
+    get: (name) => name === 'llm' ? llm : name === 'agents' ? { get: () => agent, list: () => [agent] } : undefined,
+  }
+  await generateMemoryCandidates(ctx, {
+    messages: [{ role: 'user', text: '这个项目用 pnpm' }],
+    scope: 'project',
+    existing: ['先给结论'],
+  })
+  assert.match(captured.system, /Target: project memory/)
+  assert.match(captured.messages[0].content[0].text, /## Already remembered/)
+  assert.match(captured.messages[0].content[0].text, /- 先给结论/)
+  assert.match(captured.messages[0].content[0].text, /## Conversation/)
 })

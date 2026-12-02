@@ -167,12 +167,16 @@ extension MemoryTests {
         let transport = FlakyHTTPTransport { _ in .success((200, body)) }
         let candidates = try await client(transport).generateMemories(
             sessionId: "s1",
-            messages: [["role": "user", "text": "先给结论"], ["role": "assistant", "text": "好"]]
+            messages: [["role": "user", "text": "先给结论"], ["role": "assistant", "text": "好"]],
+            scope: "project", path: "/Users/me/proj", scopeSessionId: "s2"
         )
         XCTAssertEqual(candidates, ["先给结论", "用 pnpm"])
         XCTAssertEqual(transport.requests.last?.url?.path, "/dsh-pocket-ios/memory/generate")
         let sent = try JSONSerialization.jsonObject(with: transport.requests.last?.httpBody ?? Data()) as? [String: Any]
         XCTAssertEqual(sent?["sessionId"] as? String, "s1")
+        XCTAssertEqual(sent?["scope"] as? String, "project")
+        XCTAssertEqual(sent?["path"] as? String, "/Users/me/proj")
+        XCTAssertEqual(sent?["scopeSessionId"] as? String, "s2")
         XCTAssertEqual((sent?["messages"] as? [[String: String]])?.count, 2)
     }
 }

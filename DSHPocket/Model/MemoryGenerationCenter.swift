@@ -34,7 +34,8 @@ final class MemoryGenerationCenter {
     private init() {}
 
     func start(session: PocketSession, scope: MemoryScopeChoice,
-               messages: [[String: String]], client: DSHClient) {
+               messages: [[String: String]], apiScope: String,
+               targetPath: String?, targetSessionId: String?, client: DSHClient) {
         let job = Job(sessionId: session.sessionId, title: session.displayTitle,
                       scope: scope, startedAt: Date(), status: .running,
                       candidates: [], error: nil)
@@ -42,7 +43,11 @@ final class MemoryGenerationCenter {
         handles[job.id] = Task { [weak self] in
             do {
                 let candidates = try await client.generateMemories(
-                    sessionId: session.sessionId, messages: messages
+                    sessionId: session.sessionId,
+                    messages: messages,
+                    scope: apiScope,
+                    path: targetPath,
+                    scopeSessionId: targetSessionId
                 )
                 guard !Task.isCancelled else {
                     await MainActor.run { self?.remove(job.id) }

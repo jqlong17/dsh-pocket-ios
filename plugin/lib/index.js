@@ -17,7 +17,7 @@ import { resolvePairBase } from './pair-base.js'
 import { listPeerSessions, sayToPeer } from './peer-client.js'
 import { registerRemoteTools } from './remote-tools.js'
 import { MemoryStore, MEMORY_FACT_PATH, installMemoryPrompt, registerMemoryTool, MemoryError } from './memory.js'
-import { generateMemoryCandidates } from './memory-generate.js'
+import { generateMemoryCandidates, relevantExisting } from './memory-generate.js'
 import net from 'node:net'
 import { snapshotFromTelemetry, messageDescriptor, buildTag, isSnapshotFresh } from './connection-tags.js'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
@@ -2023,9 +2023,19 @@ export function apply(ctx) {
         req.on('aborted', abort)
         res.on('close', () => { if (!res.writableEnded) abort() })
         try {
+          const scope = ['global', 'project', 'session'].includes(payload.scope) ? payload.scope : 'global'
+          const path = typeof payload.path === 'string' ? payload.path : null
+          const scopeSessionId = typeof payload.scopeSessionId === 'string' ? payload.scopeSessionId : null
+          const existing = relevantExisting(memoryStore.snapshot().entries, {
+            scope,
+            path,
+            sessionId: scopeSessionId,
+          })
           const candidates = await generateMemoryCandidates(ctx, {
             sessionId: typeof payload.sessionId === 'string' ? payload.sessionId : undefined,
             messages,
+            scope,
+            existing,
             signal: controller.signal,
             log: logLine,
           })

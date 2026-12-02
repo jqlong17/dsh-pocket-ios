@@ -52,9 +52,13 @@ public extension DSHClient {
 
     /// 从一段对话生成候选记忆。模型调用在宿主，单次可能要几十秒。
     func generateMemories(sessionId: String?, messages: [[String: String]],
+                          scope: String = "global", path: String? = nil,
+                          scopeSessionId: String? = nil,
                           timeout: TimeInterval = 120) async throws -> [String] {
-        var body: [String: Any] = ["messages": messages]
+        var body: [String: Any] = ["messages": messages, "scope": scope]
         if let sessionId { body["sessionId"] = sessionId }
+        if let path { body["path"] = path }
+        if let scopeSessionId { body["scopeSessionId"] = scopeSessionId }
         let data = try await memoryData(method: "POST", path: "dsh-pocket-ios/memory/generate",
                                         body: body, timeout: timeout)
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
