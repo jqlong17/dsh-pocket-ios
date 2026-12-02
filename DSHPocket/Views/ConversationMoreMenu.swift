@@ -43,6 +43,14 @@ struct ConversationMoreMenu: View {
                     systemImage: model.busyEnterPreference == .steer ? "arrow.down.to.line" : "list.bullet"
                 )
             }
+            Button {
+                // 从当前会话分叉（不传 atSeq = 最近一个已完成的 turn）。
+                if let session = model.sessionStore.selected {
+                    Task { await model.forkSession(session) }
+                }
+            } label: {
+                Label(L10n.t("分叉会话"), systemImage: "arrow.triangle.branch")
+            }
             Divider()
             Button {
                 UIPasteboard.general.string = model.sessionAddress

@@ -74,6 +74,10 @@ enum L10n {
         String(format: t(format), arguments: args)
     }
     static let en: [String: String] = [
+        "分叉失败：": "Fork failed: ",
+        "分叉会话": "Fork session",
+        "（分叉）": " (fork)",
+        "分叉失败：返回里没有新会话": "Fork failed: no new session returned",
         "外观与阅读": "Appearance & reading",
         "小": "Small",
         "标准": "Default",
