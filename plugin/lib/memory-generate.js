@@ -315,7 +315,8 @@ export async function generateMemoryCandidates(ctx, {
     model: selection.model,
     system: systemPromptFor(scope, basePrompt),
     messages: [{ role: 'user', content: [{ type: 'text', text: buildUserContent({ existing, transcript }) }] }],
-    maxTokens: 900,
+    // 推理模型会先把预算花在 reasoning 上；900 在长会话里会一个字都不剩。
+    maxTokens: 4000,
     temperature: 0.2,
     ...(signal === undefined ? {} : { signal }),
   })
@@ -323,8 +324,13 @@ export async function generateMemoryCandidates(ctx, {
     if (signal?.aborted) throw new Error('aborted')
     if (chunk?.type === 'text-delta' && typeof chunk.text === 'string') {
       output += chunk.text
-    } else if (chunk?.type === 'finish' && chunk.reason?.kind === 'error') {
-      throw new Error(chunk.reason.failure?.message ?? '模型调用失败')
+    } else if (chunk?.type === 'usage') {
+      usage = chunk.usage
+    } else if (chunk?.type === 'finish') {
+      finishReason = chunk.reason
+      if (chunk.reason?.kind === 'error') {
+        throw new Error(chunk.reason.failure?.message ?? '模型调用失败')
+      }
     }
   }
   const candidates = parseCandidates(output, maxEntries)
@@ -335,7 +341,7 @@ export async function generateMemoryCandidates(ctx, {
     } catch {
       // 调试文件写不出来不影响结果。
     }
-    await log?.(`memory generate: 0 candidates, prompt=${promptSource}, output=${output.length} chars: ${output.slice(0, 2000).replace(/\s+/g, ' ')}`)
+    await log?.(`memory generate: 0 candidates, prompt=${promptSource}, finish=${finishReason?.kind ?? 'none'}, output=${output.length} chars, usage=${usage ? `${usage.inputTokens ?? '?'}/${usage.outputTokens ?? '?'}` : '-'}: ${output.slice(0, 2000).replace(/\s+/g, ' ')}`)
   } else {
     await log?.(`memory generate: ${candidates.length} candidates (existing=${existing.length}, prompt=${promptSource})`)
   }
