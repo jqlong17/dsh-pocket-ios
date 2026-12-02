@@ -484,7 +484,6 @@ struct MessageRow: View {
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
         // 长按弹操作菜单；「选择文本」打开原始 Markdown 面板（UITextView，原生选中）。
         // 注意：7f446b5 曾只加按钮、漏了 .sheet，导致点「选择文本」毫无反应（2026-12-02）。
-        .contextMenu { messageActions }
         .sheet(isPresented: $showingSelectableText) {
             SelectableTextSheet(text: message.text)
         }
