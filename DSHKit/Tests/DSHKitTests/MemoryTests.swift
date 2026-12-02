@@ -135,3 +135,26 @@ extension MemoryTests {
         XCTAssertEqual(sent?["path"] as? String, "/Users/me/proj")
     }
 }
+
+extension MemoryTests {
+    func testExportReturnsZipBytes() async throws {
+        let bytes = Data([0x50, 0x4b, 0x03, 0x04, 0x00])
+        let transport = FlakyHTTPTransport { _ in .success((200, bytes)) }
+        let data = try await client(transport).exportMemory()
+        XCTAssertEqual(data, bytes)
+        XCTAssertEqual(transport.requests.last?.url?.path, "/dsh-pocket-ios/memory/export")
+        XCTAssertEqual(transport.requests.last?.httpMethod, "GET")
+    }
+
+    func testMemoryRequestCarriesDeviceToken() async throws {
+        let body = (try? JSONSerialization.data(withJSONObject: ["ok": true, "entries": []])) ?? Data()
+        let transport = FlakyHTTPTransport { _ in .success((200, body)) }
+        let client = DSHClient(baseURL: URL(string: "http://127.0.0.1:3081")!,
+                               deviceToken: "tok-123",
+                               http: transport,
+                               webSocket: MockWebSocketTransport(),
+                               retrySleep: { _ in })
+        _ = try await client.memory()
+        XCTAssertEqual(transport.requests.last?.value(forHTTPHeaderField: "x-dsh-pocket-device"), "tok-123")
+    }
+}

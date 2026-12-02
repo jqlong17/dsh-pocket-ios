@@ -24,8 +24,8 @@ struct MemoryExplainerView: View {
             }
 
             Section(L10n.t("存在哪")) {
-                Text(L10n.t("记忆只存在你自己的电脑上：~/.dsh/dsh-pocket-ios/memory.json。"))
-                Text(L10n.t("记忆页底部会显示这台电脑上的绝对路径，可以复制。"))
+                Text(L10n.t("记忆只存在你自己的电脑上：fact.json 保存当前事实，journey.jsonl 保存变化过程。"))
+                Text(L10n.t("记忆页底部会显示 fact.json 的绝对路径，可以复制。"))
             }
 
             Section(L10n.t("作用域")) {

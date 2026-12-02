@@ -16,7 +16,7 @@ import { probe } from './reachability.js'
 import { resolvePairBase } from './pair-base.js'
 import { listPeerSessions, sayToPeer } from './peer-client.js'
 import { registerRemoteTools } from './remote-tools.js'
-import { MemoryStore, MEMORY_PATH, installMemoryPrompt, registerMemoryTool, MemoryError } from './memory.js'
+import { MemoryStore, MEMORY_FACT_PATH, installMemoryPrompt, registerMemoryTool, MemoryError } from './memory.js'
 import net from 'node:net'
 import { snapshotFromTelemetry, messageDescriptor, buildTag, isSnapshotFresh } from './connection-tags.js'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
@@ -1898,7 +1898,7 @@ export function apply(ctx) {
 
   // 记忆：文件必须在宿主上（换手机/重装 App 都还在），并且每次请求前注入系统提示。
   // 初始化异步：读文件 + 注册 section + 注册 memory 工具；HTTP 端点在下面等这个 promise。
-  const memoryStore = new MemoryStore(MEMORY_PATH)
+  const memoryStore = new MemoryStore(MEMORY_FACT_PATH)
   const memoryState = { injected: false }
   const memoryReady = (async () => {
     await memoryStore.load()
@@ -1969,6 +1969,20 @@ export function apply(ctx) {
         send(res, 200, { ok: true, enabled: result.enabled })
         return
       }
+      // 导出：zip 里带当前状态、可读列表、变更历史和元数据。
+      if (id === 'export' && req.method === 'GET') {
+        const zip = await memoryStore.exportZip({ host: osHostname() })
+        const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)
+        res.writeHead(200, {
+          'content-type': 'application/zip',
+          'content-disposition': `attachment; filename="dsh-memory-${stamp}.zip"`,
+          'content-length': zip.length,
+          'cache-control': 'no-store',
+          'x-dsh-machine': osHostname(),
+        })
+        res.end(zip)
+        return
+      }
       if (!id && req.method === 'GET') {
         send(res, 200, {
           ok: true,
@@ -1976,7 +1990,7 @@ export function apply(ctx) {
           entries: memoryStore.snapshot().entries,
           injected: memoryState.injected,
           // 绝对路径由宿主给出：App 不知道对方的 home 在哪，也不该猜。
-          file: MEMORY_PATH,
+          file: MEMORY_FACT_PATH,
         })
         return
       }

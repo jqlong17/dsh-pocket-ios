@@ -49,6 +49,26 @@ public extension DSHClient {
         _ = try await memoryData(method: "DELETE", path: "dsh-pocket-ios/memory/\(encoded(id))",
                                   body: nil, timeout: timeout)
     }
+
+    /// 导出记忆 zip（当前状态 + 可读列表 + 变更历史 + 元数据）。
+    func exportMemory(timeout: TimeInterval = 30) async throws -> Data {
+        let base = baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let url = URL(string: "\(base)/dsh-pocket-ios/memory/export") else {
+            throw DSHError.invalidAddress
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeout
+        if let deviceToken {
+            request.setValue(deviceToken, forHTTPHeaderField: "x-dsh-pocket-device")
+        }
+        let (data, response) = try await http.data(for: request)
+        guard (200..<300).contains(response.statusCode) else {
+            throw MemoryAPIFailure.server(code: "http-\(response.statusCode)",
+                                          message: "导出失败（\(response.statusCode)）")
+        }
+        return data
+    }
 }
 
 private extension DSHClient {

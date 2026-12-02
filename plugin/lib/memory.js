@@ -10,13 +10,21 @@
 // - 默认关闭：它改写了用户的每一轮请求，必须由用户显式打开；
 // - 注入有上限（条数与字数），超出的按最近更新截断。
 
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
+import { buildZip } from './zip.js'
 
-/** 记忆文件：与连接器其它状态放在同一目录。 */
-export const MEMORY_PATH = join(homedir(), '.dsh', 'dsh-pocket-ios', 'memory.json')
+/** 当前事实：与连接器其它状态放在同一目录。 */
+export const MEMORY_FACT_PATH = join(homedir(), '.dsh', 'dsh-pocket-ios', 'fact.json')
+/** 变更旅程（add/update/remove/enable），逐行 JSON。 */
+export const MEMORY_JOURNEY_PATH = join(homedir(), '.dsh', 'dsh-pocket-ios', 'journey.jsonl')
+/** 旧文件名，仅用于迁移读取。 */
+const LEGACY_FACT_PATH = join(homedir(), '.dsh', 'dsh-pocket-ios', 'memory.json')
+const LEGACY_JOURNEY_PATH = join(homedir(), '.dsh', 'dsh-pocket-ios', 'memory-history.jsonl')
+/** 历史超过这个大小就轮转一份 .1，避免无限增长。 */
+const MAX_HISTORY_BYTES = 2 * 1024 * 1024
 
 /** 存储上限：超过拒绝新增，避免记忆无限膨胀。 */
 export const MAX_ENTRIES = 100
@@ -260,8 +268,11 @@ export class MemoryStore {
   #queue = Promise.resolve()
   #loaded = false
 
-  constructor(file = MEMORY_PATH) {
+  #historyFile
+
+  constructor(file = MEMORY_FACT_PATH, historyFile = MEMORY_JOURNEY_PATH) {
     this.#file = file
+    this.#historyFile = historyFile
   }
 
   get file() {
@@ -277,7 +288,19 @@ export class MemoryStore {
       this.#store = parseStore(await readFile(this.#file, 'utf8'))
     } catch (error) {
       if (error?.code !== 'ENOENT') throw error
-      this.#store = emptyStore()
+      // 兼容旧文件名 memory.json：读到就迁到 fact.json。
+      let legacy = null
+      try {
+        legacy = await readFile(LEGACY_FACT_PATH, 'utf8')
+      } catch {
+        legacy = null
+      }
+      this.#store = legacy === null ? emptyStore() : parseStore(legacy)
+      if (legacy !== null) {
+        await this.#persist()
+        // 迁移成功后删掉旧文件，避免同一份数据两个名字。
+        try { await rm(LEGACY_FACT_PATH, { force: true }) } catch { /* 删不掉也不影响 fact.json */ }
+      }
     }
     this.#loaded = true
     return this.snapshot()
@@ -303,10 +326,44 @@ export class MemoryStore {
     await rename(tmp, this.#file)
   }
 
+  /** 追加一条变更历史。失败不影响记忆本身。 */
+  async #appendHistory(event) {
+    if (!event) return
+    try {
+      await mkdir(dirname(this.#historyFile), { recursive: true })
+      try {
+        const info = await stat(this.#historyFile)
+        if (info.size > MAX_HISTORY_BYTES) {
+          await rename(this.#historyFile, `${this.#historyFile}.1`)
+        }
+      } catch {
+        // 文件不存在就跳过轮转。
+      }
+      await appendFile(this.#historyFile, `${JSON.stringify(event)}\n`, 'utf8')
+    } catch {
+      // 历史不是真源，写失败不回滚记忆。
+    }
+  }
+
+  /** 读出历史 JSONL（导出用）。 */
+  async readHistory() {
+    try {
+      return await readFile(this.#historyFile, 'utf8')
+    } catch {
+      // 兼容旧的 memory-history.jsonl。
+      try {
+        return await readFile(LEGACY_JOURNEY_PATH, 'utf8')
+      } catch {
+        return ''
+      }
+    }
+  }
+
   #enqueue(change) {
     const run = this.#queue.then(async () => {
-      const result = change()
+      const { result, event } = change()
       await this.#persist()
+      await this.#appendHistory(event)
       return result
     })
     // 失败不能卡住后续写入，但要把错误留给本次调用方。
@@ -319,16 +376,37 @@ export class MemoryStore {
     return this.#enqueue(() => {
       const result = addEntry(this.#store, input)
       this.#store = result.store
-      return result
+      return {
+        result,
+        event: result.duplicate ? null : {
+          at: new Date().toISOString(),
+          action: 'add',
+          id: result.entry.id,
+          text: result.entry.text,
+          scope: result.entry.scope,
+          source: result.entry.source,
+        },
+      }
     })
   }
 
   update(id, patch) {
     if (!this.#loaded) throw new Error('memory store 尚未加载')
     return this.#enqueue(() => {
+      const before = this.#store.entries.find(entry => entry.id === id)
       const result = updateEntry(this.#store, id, patch)
       this.#store = result.store
-      return result
+      return {
+        result,
+        event: {
+          at: new Date().toISOString(),
+          action: 'update',
+          id,
+          text: result.entry.text,
+          scope: result.entry.scope,
+          ...(before === undefined ? {} : { before: { text: before.text, scope: before.scope } }),
+        },
+      }
     })
   }
 
@@ -337,17 +415,95 @@ export class MemoryStore {
     return this.#enqueue(() => {
       const result = removeEntry(this.#store, id)
       this.#store = result.store
-      return result
+      return {
+        result,
+        event: {
+          at: new Date().toISOString(),
+          action: 'remove',
+          id,
+          text: result.removed.text,
+          scope: result.removed.scope,
+        },
+      }
     })
   }
 
   setEnabled(value) {
     if (!this.#loaded) throw new Error('memory store 尚未加载')
     return this.#enqueue(() => {
+      const changed = this.#store.enabled !== (value === true)
       this.#store = { ...this.#store, enabled: value === true }
-      return { enabled: this.#store.enabled }
+      return {
+        result: { enabled: this.#store.enabled },
+        event: changed ? { at: new Date().toISOString(), action: 'enable', enabled: this.#store.enabled } : null,
+      }
     })
   }
+
+  /** 导出成 zip：当前状态 + 可读列表 + 变更历史 + 元数据。 */
+  async exportZip({ host = '' } = {}) {
+    const snapshot = this.snapshot()
+    const history = await this.readHistory()
+    const now = new Date()
+    const info = {
+      format: 3,
+      exportedAt: now.toISOString(),
+      host,
+      enabled: snapshot.enabled,
+      entries: snapshot.entries.length,
+    }
+    return buildZip([
+      { name: 'README.md', data: EXPORT_README },
+      { name: 'fact.json', data: `${JSON.stringify(snapshot, null, 2)}\n` },
+      { name: 'journey.jsonl', data: history },
+      { name: 'memory.md', data: renderMarkdown(snapshot, now) },
+      { name: 'export-info.json', data: `${JSON.stringify(info, null, 2)}\n` },
+    ], { now })
+  }
+}
+
+const EXPORT_README = `# DSH Pocket memory export
+
+- fact.json        current facts (version, enabled, entries)
+- journey.jsonl    one JSON object per change (add/update/remove/enable)
+- memory.md        human-readable list grouped by scope
+- export-info.json export metadata
+
+Memory is stored on the user's own computer. The app uploads nothing.
+`
+
+/** 人类可读的导出列表。 */
+function renderMarkdown(snapshot, now) {
+  const lines = [
+    '# DSH memory export',
+    '',
+    `- Exported: ${now.toISOString()}`,
+    `- Entries: ${snapshot.entries.length}`,
+    `- Enabled: ${snapshot.enabled}`,
+    '',
+  ]
+  const order = ['global', 'project:', 'session:']
+  const groups = new Map()
+  for (const entry of snapshot.entries) {
+    const kind = entry.scope === 'global' ? 'global' : entry.scope.startsWith('project:') ? 'project:' : 'session:'
+    if (!groups.has(kind)) groups.set(kind, [])
+    groups.get(kind).push(entry)
+  }
+  for (const kind of order) {
+    const entries = groups.get(kind)
+    if (!entries) continue
+    for (const entry of entries) {
+      const heading = entry.scope === 'global'
+        ? '## Global'
+        : entry.scope.startsWith('project:')
+          ? `## Workspace: ${entry.scope.slice('project:'.length)}`
+          : `## Session: ${entry.scope.slice('session:'.length)}`
+      if (lines[lines.length - 1] !== heading) lines.push(heading)
+      lines.push(`- ${entry.text}  (${entry.source === 'agent' ? 'saved by agent' : 'saved by you'})`)
+    }
+    lines.push('')
+  }
+  return `${lines.join('\n').trimEnd()}\n`
 }
 
 /**

@@ -17,6 +17,9 @@ struct MemoryTabView: View {
     @State private var initialText = ""
     @State private var pendingDelete: MemoryEntry?
     @State private var copiedPath = false
+    @State private var exportFile: ExportFile?
+    @State private var isExporting = false
+    @State private var exportError: String?
 
     var body: some View {
         NavigationStack {
@@ -26,7 +29,17 @@ struct MemoryTabView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     if memory.enabled {
-                        ToolbarItem(placement: .topBarTrailing) {
+                        ToolbarItemGroup(placement: .topBarTrailing) {
+                            Button { exportMemory() } label: {
+                                if isExporting {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Image(systemName: "square.and.arrow.up")
+                                }
+                            }
+                            .disabled(isExporting || memory.isOffline || memory.isEmpty)
+                            .accessibilityLabel(L10n.t("导出记忆"))
+
                             Button { beginAdd() } label: {
                                 Image(systemName: "plus")
                             }
@@ -45,6 +58,18 @@ struct MemoryTabView: View {
                 }
                 .sheet(isPresented: $showingEditor) {
                     editorSheet
+                }
+                .sheet(item: $exportFile) { file in
+                    ShareSheet(items: [file.url])
+                        .onDisappear { try? FileManager.default.removeItem(at: file.url) }
+                }
+                .alert(L10n.t("导出失败"), isPresented: Binding(
+                    get: { exportError != nil },
+                    set: { if !$0 { exportError = nil } }
+                )) {
+                    Button(L10n.t("好")) { exportError = nil }
+                } message: {
+                    Text(exportError ?? "")
                 }
                 .confirmationDialog(
                     L10n.t("删除这条记忆？"),
@@ -370,13 +395,46 @@ struct MemoryTabView: View {
             entry: editingEntry,
             initialText: initialText,
             projects: model.workspaces,
-            selectedSession: model.sessionStore.selected
+            sessions: recentSessions
         ) { text, choice in
             if let entry = editingEntry {
                 return await memory.update(id: entry.id, text: text, choice: choice)
             }
             return await memory.add(text: text, choice: choice)
         }
+    }
+
+    /// 导出 zip，交给系统分享面板（AirDrop / 存到文件）。
+    private func exportMemory() {
+        guard !isExporting else { return }
+        isExporting = true
+        Task {
+            defer { isExporting = false }
+            do {
+                guard let client = try? model.rpcClient else {
+                    throw MemoryAPIFailure.server(code: "offline", message: L10n.t("没有连接到电脑"))
+                }
+                let data = try await client.exportMemory()
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.dateFormat = "yyyyMMdd-HHmmss"
+                let name = "dsh-memory-\(formatter.string(from: Date())).zip"
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+                try data.write(to: url, options: .atomic)
+                exportFile = ExportFile(url: url)
+            } catch {
+                exportError = error.localizedDescription
+            }
+        }
+    }
+
+    /// 最近会话：作用域选择器里让用户直接挑一个会话，不依赖「当前选中的会话」。
+    private var recentSessions: [PocketSession] {
+        model.sessionStore.sessions
+            .filter { !$0.isSubagent && !$0.isHiddenFromList }
+            .sorted { $0.updatedAt > $1.updatedAt }
+            .prefix(12)
+            .map { $0 }
     }
 
     private func reload() async {
@@ -389,7 +447,7 @@ struct MemoryTabView: View {
 private struct MemoryEditorSheet: View {
     let entry: MemoryEntry?
     let projects: [WorkspaceSummary]
-    let selectedSession: PocketSession?
+    let sessions: [PocketSession]
     let onSave: (String, MemoryScopeChoice) async -> Bool
 
     @Environment(\.dismiss) private var dismiss
@@ -399,11 +457,11 @@ private struct MemoryEditorSheet: View {
     @State private var errorMessage: String?
 
     init(entry: MemoryEntry?, initialText: String,
-         projects: [WorkspaceSummary], selectedSession: PocketSession?,
+         projects: [WorkspaceSummary], sessions: [PocketSession],
          onSave: @escaping (String, MemoryScopeChoice) async -> Bool) {
         self.entry = entry
         self.projects = projects
-        self.selectedSession = selectedSession
+        self.sessions = sessions
         self.onSave = onSave
         _text = State(initialValue: entry?.text ?? initialText)
         _choice = State(initialValue: entry.map { MemoryScopeChoice.from(scope: $0.scope) } ?? .global)
@@ -471,13 +529,13 @@ private struct MemoryEditorSheet: View {
         .presentationDetents([.medium, .large])
     }
 
-    /// 全局 + 当前会话 + 工作区；编辑旧条目时把它自己的作用域也补进来。
+    /// 全局 + 最近会话 + 工作区；编辑旧条目时把它自己的作用域也补进来。
     private var scopeOptions: [MemoryScopeChoice] {
         var list: [MemoryScopeChoice] = [.global]
-        if let selectedSession {
-            list.append(.session(selectedSession.sessionId))
+        for session in sessions {
+            list.append(.session(session.sessionId))
         }
-        if case .session(let id) = choice, selectedSession?.sessionId != id {
+        if case .session(let id) = choice, !sessions.contains(where: { $0.sessionId == id }) {
             list.append(.session(id))
         }
         for project in projects {
@@ -494,7 +552,10 @@ private struct MemoryEditorSheet: View {
         case .global:
             return L10n.t("所有会话")
         case .session(let id):
-            return id == selectedSession?.sessionId ? L10n.t("本会话") : "\(L10n.t("会话")) · \(id.prefix(8))"
+            if let title = sessions.first(where: { $0.sessionId == id })?.displayTitle, !title.isEmpty {
+                return "\(L10n.t("会话")) · \(title)"
+            }
+            return "\(L10n.t("会话")) · \(id.prefix(8))"
         case .project(let path):
             if let title = projects.first(where: { $0.path == path })?.title, !title.isEmpty {
                 return title
@@ -522,4 +583,21 @@ private struct MemoryEditorSheet: View {
             }
         }
     }
+}
+
+
+private struct ExportFile: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+/// 系统分享面板：AirDrop、存到「文件」、发给别人都走这里。
+private struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
