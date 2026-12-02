@@ -16,6 +16,7 @@ export const MEMORY_PROMPT_PATH = join(homedir(), '.dsh', 'dsh-pocket-ios', 'mem
 const GENERATE_DEBUG_PATH = join(homedir(), '.dsh', 'dsh-pocket-ios', 'memory-generate-last.txt')
 /** 推理模型的长会话很容易把预算花光；900 实测一个字都不剩。 */
 export const GENERATE_MAX_TOKENS = 4000
+export const GENERATE_RETRY_MAX_TOKENS = 16000
 
 /** 记忆的价值判断：四道门都过了才值得写。文件缺失时用它兜底。 */
 export const BASE_SYSTEM_PROMPT = [
@@ -311,31 +312,51 @@ export async function generateMemoryCandidates(ctx, {
   if (!transcript) return []
 
   const { text: basePrompt, source: promptSource } = await loadBasePrompt(promptPath)
-  let output = ''
-  let finishReason = null
-  let usage = null
-  const stream = llm.stream({
-    provider: selection.provider,
-    model: selection.model,
-    system: systemPromptFor(scope, basePrompt),
-    messages: [{ role: 'user', content: [{ type: 'text', text: buildUserContent({ existing, transcript }) }] }],
-    maxTokens: GENERATE_MAX_TOKENS,
-    temperature: 0.2,
-    ...(signal === undefined ? {} : { signal }),
-  })
-  for await (const chunk of stream) {
-    if (signal?.aborted) throw new Error('aborted')
-    if (chunk?.type === 'text-delta' && typeof chunk.text === 'string') {
-      output += chunk.text
-    } else if (chunk?.type === 'usage') {
-      usage = chunk.usage
-    } else if (chunk?.type === 'finish') {
-      finishReason = chunk.reason
-      if (chunk.reason?.kind === 'error') {
-        throw new Error(chunk.reason.failure?.message ?? '模型调用失败')
+  const system = systemPromptFor(scope, basePrompt)
+  const userContent = buildUserContent({ existing, transcript })
+
+  const streamOnce = async (maxTokens) => {
+    let text = ''
+    let finish = null
+    let used = null
+    const stream = llm.stream({
+      provider: selection.provider,
+      model: selection.model,
+      system,
+      messages: [{ role: 'user', content: [{ type: 'text', text: userContent }] }],
+      maxTokens,
+      temperature: 0.2,
+      ...(signal === undefined ? {} : { signal }),
+    })
+    for await (const chunk of stream) {
+      if (signal?.aborted) throw new Error('aborted')
+      if (chunk?.type === 'text-delta' && typeof chunk.text === 'string') {
+        text += chunk.text
+      } else if (chunk?.type === 'usage') {
+        used = chunk.usage
+      } else if (chunk?.type === 'finish') {
+        finish = chunk.reason
+        if (chunk.reason?.kind === 'error') {
+          throw new Error(chunk.reason.failure?.message ?? '模型调用失败')
+        }
       }
     }
+    return { text, finish, used }
   }
+
+  // 推理模型的长会话偶尔会把 4k 预算全花在 reasoning 上；空输出且 finish=max-tokens 时
+  // 用更大的预算再试一次，而不是把「没输出」误报成「没有记忆」。
+  let budget = GENERATE_MAX_TOKENS
+  let result = await streamOnce(budget)
+  if (!result.text.trim() && result.finish?.kind === 'max-tokens' && !signal?.aborted) {
+    await log?.(`memory generate: ${budget} budget exhausted, retrying with ${GENERATE_RETRY_MAX_TOKENS}`)
+    budget = GENERATE_RETRY_MAX_TOKENS
+    result = await streamOnce(budget)
+  }
+  const output = result.text
+  const finishReason = result.finish
+  const usage = result.used
+
   if (!output.trim()) {
     try {
       await mkdir(dirname(GENERATE_DEBUG_PATH), { recursive: true })
@@ -345,7 +366,7 @@ export async function generateMemoryCandidates(ctx, {
     }
     await log?.(`memory generate: empty output, prompt=${promptSource}, finish=${finishReason?.kind ?? 'none'}, usage=${usage ? `${usage.inputTokens ?? '?'}/${usage.outputTokens ?? '?'}` : '-'}`)
     if (finishReason?.kind === 'max-tokens') {
-      throw new Error(`模型在 ${GENERATE_MAX_TOKENS} token 预算内没有输出正文（finish=max-tokens）`)
+      throw new Error(`模型在 ${budget} token 预算内没有输出正文（finish=max-tokens）`)
     }
     throw new Error('模型没有返回任何内容')
   }

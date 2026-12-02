@@ -7,6 +7,7 @@ import path from 'node:path'
 import {
   BASE_SYSTEM_PROMPT,
   GENERATE_MAX_TOKENS,
+  GENERATE_RETRY_MAX_TOKENS,
   buildTranscript,
   generateMemoryCandidates,
   loadBasePrompt,
@@ -236,4 +237,32 @@ test('an empty stop stream fails instead of reporting zero memories', async () =
     generateMemoryCandidates(ctx, { messages: [{ role: 'user', text: '长对话' }], promptPath: tempPrompt() }),
     /没有返回任何内容/,
   )
+})
+
+test('empty max-tokens retries once with a larger budget', async () => {
+  const budgets = []
+  const llm = {
+    stream(options) {
+      budgets.push(options.maxTokens)
+      const first = budgets.length === 1
+      return (async function* () {
+        if (first) {
+          yield { type: 'finish', reason: { kind: 'max-tokens' } }
+          return
+        }
+        yield { type: 'text-delta', text: '["先给结论"]' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      })()
+    },
+  }
+  const agent = { model: { current: () => ({ provider: 'p', model: 'm' }) }, options: {} }
+  const ctx = {
+    get: (name) => name === 'llm' ? llm : name === 'agents' ? { get: () => agent, list: () => [agent] } : undefined,
+  }
+  const candidates = await generateMemoryCandidates(ctx, {
+    messages: [{ role: 'user', text: '先给结论' }],
+    promptPath: tempPrompt(),
+  })
+  assert.deepEqual(candidates, ['先给结论'])
+  assert.deepEqual(budgets, [GENERATE_MAX_TOKENS, GENERATE_RETRY_MAX_TOKENS])
 })
