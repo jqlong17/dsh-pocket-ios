@@ -499,6 +499,15 @@ extension ConnectionModel {
         questionInbox.noteAsked(callId: callId, turn: turn, arguments: arguments)
     }
 
+    /// 用户点卡片右上角「关闭」：只在本机收起，不当作回答，也不再自动弹回。
+    @MainActor
+    func dismissPendingQuestion() {
+        guard let question = pendingQuestion else { return }
+        activeConversation?.dismissedQuestionCallIds.insert(question.callId)
+        clearPendingQuestion()
+        recordDiagnostic("问答卡被手动关闭：callId=\(question.callId.prefix(12))")
+    }
+
     @MainActor
     func noteQuestionSettled(callId: String) {
         questionInbox.noteSettled(callId: callId)

@@ -37,6 +37,15 @@ struct UserQuestionCard: View {
                 Text(L10n.t("需要你确认")).font(.footnote.weight(.semibold))
                 Spacer()
                 Text(L10n.t("来自电脑端 DSH")).font(.caption2).foregroundStyle(.secondary)
+                Button {
+                    model.dismissPendingQuestion()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.t("关闭"))
             }
 
             ForEach(request.questions) { question in

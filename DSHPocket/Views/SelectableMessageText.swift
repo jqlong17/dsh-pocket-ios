@@ -1,11 +1,22 @@
 // SelectableMessageText
 //
-// 点一下消息就进入系统原生选择：拖拽跨行、跨段落、跨表格，松手即复制。
-// 用 UITextView 而不是 SwiftUI Text：只有前者有真正的系统选择器（放大镜、把手、跨行）。
-// 只在「被点中」的那条消息上使用，避免每条都上 UITextView 带来的内存与滚动成本。
+// 消息正文的**可选中**渲染：整条正文放进一个 UITextView。
+//
+// 为什么不用 SwiftUI 的 Text：`.textSelection` 只能在一个 Text 内部选，而表格/代码块
+// 在自绘 Markdown 里是独立视图，拖选到那里就断。用户要「长按直接拖选，跨表格/代码块，
+// 表格内容也要复制上」——只有单一 UITextView 能做到。
+//
+// 怎么同时保住表格的「像表格」：用 TextKit 1 的 `NSTextTable` 把表格画进正文
+// （有边框、有列对齐、有内边距），而不是折成 `a | b` 的纯文本行。
+// 代价：UITextView 必须走 TextKit 1（访问 `.layoutManager` 触发兼容模式），
+// TextKit 2 不支持 NSTextTable。
+//
+// 图片仍由 MessageRow 用 RemoteMarkdownImage 渲染在正文上方——图片不可选中，
+// 放进文本视图只能变成附件占位，没有收益。
 
 import SwiftUI
 import UIKit
+import DSHKit
 
 struct SelectableMessageText: UIViewRepresentable {
     let markdown: String
@@ -14,22 +25,29 @@ struct SelectableMessageText: UIViewRepresentable {
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
         view.isEditable = false
+        view.isSelectable = true
         view.isScrollEnabled = false                 // 高度交给 SwiftUI
         view.backgroundColor = .clear
         view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
-        view.textContainer.widthTracksTextView = true
+        view.adjustsFontForContentSizeCategory = true
         view.setContentCompressionResistancePriority(.required, for: .vertical)
+        // TextKit 1：NSTextTable 只在 TextKit 1 下渲染。访问 layoutManager 会强制回退。
+        _ = view.layoutManager
+        // 绿色气泡里默认选区是品牌绿，选中几乎看不见：换成浅薄荷。
+        view.tintColor = isUser
+            ? UIColor(red: 0.66, green: 0.95, blue: 0.84, alpha: 1)
+            : UIColor(red: 0.05, green: 0.36, blue: 0.28, alpha: 1)
+        view.accessibilityIdentifier = "message-selectable-text"
         return view
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
-        let color: UIColor = isUser ? .white : .label
-        view.attributedText = SelectableMarkdown.attributed(
-            markdown,
-            style: .init(textColor: color, secondaryColor: isUser ? .white.withAlphaComponent(0.8) : .secondaryLabel)
-        )
-        view.tintColor = isUser ? .white : UIColor(red: 0.05, green: 0.36, blue: 0.28, alpha: 1)
+        let attributed = Self.attributed(markdown, isUser: isUser)
+        if view.attributedText.string != attributed.string
+            || view.attributedText.length != attributed.length {
+            view.attributedText = attributed
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
@@ -37,5 +55,169 @@ struct SelectableMessageText: UIViewRepresentable {
         guard width > 0 else { return nil }
         let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         return CGSize(width: width, height: ceil(size.height))
+    }
+
+    // MARK: - 富文本
+
+    private struct Palette {
+        let text: UIColor
+        let secondary: UIColor
+        let codeBackground: UIColor
+        let border: UIColor
+        let tableHeaderBackground: UIColor
+    }
+
+    private static func palette(isUser: Bool) -> Palette {
+        isUser
+            ? Palette(text: .white,
+                      secondary: UIColor.white.withAlphaComponent(0.82),
+                      codeBackground: UIColor.white.withAlphaComponent(0.16),
+                      border: UIColor.white.withAlphaComponent(0.28),
+                      tableHeaderBackground: UIColor.white.withAlphaComponent(0.12))
+            : Palette(text: .label,
+                      secondary: .secondaryLabel,
+                      codeBackground: UIColor.secondarySystemFill.withAlphaComponent(0.55),
+                      border: UIColor.separator,
+                      tableHeaderBackground: UIColor.secondarySystemFill.withAlphaComponent(0.45))
+    }
+
+    private static func attributed(_ markdown: String, isUser: Bool) -> NSAttributedString {
+        let palette = palette(isUser: isUser)
+        let blocks = MarkdownBlockParser.blocks(from: markdown)
+        let result = NSMutableAttributedString()
+
+        func append(_ text: String, _ attrs: [NSAttributedString.Key: Any]) {
+            result.append(NSAttributedString(string: text, attributes: attrs))
+        }
+        func appendBlankLine() {
+            append("\n", [.font: UIFont.preferredFont(forTextStyle: .footnote)])
+        }
+
+        for block in blocks {
+            switch block {
+            case .table(let header, let rows):
+                appendTable(header: header, rows: rows, palette: palette, into: result)
+            default:
+                // 非表格块沿用 DSHKit 的拍平规则（标题/列表/引用/代码/图片占位），
+                // 保证「正文面板」和「就地选择」看到的内容一致。
+                for line in SelectableTextPlanner.lines(from: [block]) {
+                    append(line.text + "\n", attributes(for: line.style, palette: palette))
+                }
+            }
+        }
+        return result
+    }
+
+    private static func appendTable(header: [String],
+                                    rows: [[String]],
+                                    palette: Palette,
+                                    into result: NSMutableAttributedString) {
+        let columnCount = max(header.count, rows.map(\.count).max() ?? 0)
+        guard columnCount > 0 else { return }
+
+        let table = NSTextTable()
+        table.numberOfColumns = columnCount
+        table.layoutAlgorithm = .automatic
+        table.collapsesBorders = true
+        table.hidesEmptyCells = false
+
+        let base = UIFont.monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize,
+                                               weight: .regular)
+        let headerFont = UIFont.monospacedSystemFont(ofSize: base.pointSize, weight: .semibold)
+
+        var allRows: [(cells: [String], isHeader: Bool)] = []
+        if !header.isEmpty { allRows.append((header, true)) }
+        allRows.append(contentsOf: rows.map { ($0, false) })
+
+        // 列宽：按内容量出来，再按总宽（气泡内可用宽，保守取 320pt）等比缩放。
+        // 为什么不用 `.automatic`：实测制表位不起作用，列会挤在一起（2026-12-02 截图）。
+        let padding: CGFloat = 16
+        var widths = [CGFloat](repeating: 40, count: columnCount)
+        for row in allRows {
+            for (index, cell) in row.cells.enumerated() where index < columnCount {
+                let size = (cell as NSString).size(withAttributes: [.font: row.isHeader ? headerFont : base])
+                widths[index] = max(widths[index], min(size.width + padding, 220))
+            }
+        }
+        let available: CGFloat = 320
+        let total = widths.reduce(0, +)
+        if total > available {
+            let scale = available / total
+            widths = widths.map { max(44, $0 * scale) }
+        }
+        var stops: [NSTextTab] = []
+        var offset: CGFloat = 0
+        for width in widths {
+            offset += width
+            stops.append(NSTextTab(textAlignment: .left, location: offset))
+        }
+
+        for (rowIndex, row) in allRows.enumerated() {
+            let block = NSTextTableBlock(table: table,
+                                         startingRow: rowIndex,
+                                         rowSpan: 1,
+                                         startingColumn: 0,
+                                         columnSpan: columnCount)
+            block.backgroundColor = row.isHeader ? palette.tableHeaderBackground : .clear
+            block.setBorderColor(palette.border)
+            block.setWidth(1, type: .absolute, for: .border)
+            block.setWidth(8, type: .absolute, for: .padding)
+
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.textBlocks = [block]
+            paragraph.lineSpacing = 2
+            paragraph.tabStops = stops
+            paragraph.defaultTabInterval = widths.max() ?? available
+
+            // 单元格之间用制表符分隔，NSTextTable 会按列对齐。
+            let cells = (0..<columnCount).map { index in
+                index < row.cells.count ? row.cells[index] : ""
+            }
+            let text = cells.joined(separator: "\t") + "\n"
+            result.append(NSAttributedString(string: text, attributes: [
+                .font: row.isHeader ? headerFont : base,
+                .foregroundColor: palette.text,
+                .paragraphStyle: paragraph
+            ]))
+        }
+        // 表格后补一个空行，避免和下段文字贴住
+        result.append(NSAttributedString(string: "\n", attributes: [
+            .font: UIFont.preferredFont(forTextStyle: .footnote)
+        ]))
+    }
+
+    private static func attributes(for style: SelectableLine.Style,
+                                   palette: Palette) -> [NSAttributedString.Key: Any] {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 3
+        switch style {
+        case .title:
+            return [.font: UIFont.preferredFont(forTextStyle: .headline),
+                    .foregroundColor: palette.text,
+                    .paragraphStyle: paragraph]
+        case .body:
+            return [.font: UIFont.preferredFont(forTextStyle: .body),
+                    .foregroundColor: palette.text,
+                    .paragraphStyle: paragraph]
+        case .quote:
+            return [.font: UIFont.preferredFont(forTextStyle: .body),
+                    .foregroundColor: palette.secondary,
+                    .paragraphStyle: paragraph]
+        case .code:
+            let body = UIFont.preferredFont(forTextStyle: .body)
+            return [.font: UIFont.monospacedSystemFont(ofSize: body.pointSize * 0.94, weight: .regular),
+                    .foregroundColor: palette.text,
+                    .backgroundColor: palette.codeBackground,
+                    .paragraphStyle: paragraph]
+        case .table:
+            let footnote = UIFont.preferredFont(forTextStyle: .footnote)
+            return [.font: UIFont.monospacedSystemFont(ofSize: footnote.pointSize, weight: .regular),
+                    .foregroundColor: palette.text,
+                    .paragraphStyle: paragraph]
+        case .divider, .image:
+            return [.font: UIFont.preferredFont(forTextStyle: .footnote),
+                    .foregroundColor: palette.secondary,
+                    .paragraphStyle: paragraph]
+        }
     }
 }

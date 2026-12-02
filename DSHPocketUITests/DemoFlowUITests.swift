@@ -211,21 +211,38 @@ final class DemoFlowUITests: XCTestCase {
         XCTAssertTrue(sent.exists, "回复到达后用户消息不应消失")
         XCTAssertLessThan(sent.frame.minY, reply.frame.minY, "用户消息应排在回复上方")
     }
-    /// 回归：长按消息必须弹菜单（不能被文本选择抢走），「选择文本」必须打开面板。
-    func testLongPressShowsSelectMenuAndPanel() {
+    /// 回归：消息正文是单一可选中文本；表格内容必须在里面；长按进入系统选择。
+    func testLongPressStartsNativeSelection() {
         let app = XCUIApplication()
         app.launchEnvironment["DSH_DEMO"] = "1"
         app.launchEnvironment["DSH_RESET"] = "1"
         app.launchEnvironment["DSH_OPEN"] = "demo-1"
         app.launch()
-        let target = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "搞定了")).firstMatch
-        XCTAssertTrue(target.waitForExistence(timeout: 15), "示例消息没出现")
-        target.press(forDuration: 1.2)
-        let select = app.buttons["选择文本"].firstMatch
-        XCTAssertTrue(select.waitForExistence(timeout: 5), "长按没有弹出菜单（被文本选择抢走了？）")
-        select.tap()
-        XCTAssertTrue(app.navigationBars["选择文本"].waitForExistence(timeout: 5), "「选择文本」面板没有打开")
-        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "select-panel"; shot.lifetime = .keepAlways; add(shot)
+        // 找到含表格的那条助手消息（按内容定位，不依赖顺序）
+        let candidates = app.textViews.matching(identifier: "message-selectable-text")
+        XCTAssertTrue(candidates.firstMatch.waitForExistence(timeout: 15), "消息正文不是可选中文本视图")
+        var target: XCUIElement?
+        for index in 0..<candidates.count {
+            let element = candidates.element(boundBy: index)
+            let value = (element.value as? String) ?? ""
+            if value.contains("dsh-pocket-ios") {
+                target = element
+                break
+            }
+        }
+        let textView = try? XCTUnwrap(target)
+        XCTAssertNotNil(textView, "没有找到含表格内容的可选中文本")
+        guard let textView else { return }
+        textView.press(forDuration: 1.2)
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "after-long-press"; shot.lifetime = .keepAlways; add(shot)
+        // 系统编辑菜单：iOS 在 XCUITest 里暴露为 menuItems（不同系统版本也可能是 buttons）
+        let menuItem = app.menuItems.firstMatch
+        let fallback = app.buttons.matching(
+            NSPredicate(format: "label IN %@", ["Copy", "拷贝", "全选", "Select All"])
+        ).firstMatch
+        XCTAssertTrue(menuItem.waitForExistence(timeout: 3) || fallback.waitForExistence(timeout: 2),
+                      "长按没有进入系统文本选择")
+        XCTAssertFalse(app.buttons["选择文本"].exists, "长按菜单应该已经删除")
     }
 
 }

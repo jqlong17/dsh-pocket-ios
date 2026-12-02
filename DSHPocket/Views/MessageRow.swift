@@ -27,7 +27,6 @@ struct MessageRow: View {
     @State private var previewItem: PreviewImageItem?
     @State private var copied = false
     /// 打开纯文本选择面板（长按选不中时的兜底，2026-11-26）。
-    @State private var showingSelectableText = false
     /// 只在"复制成功"时递增，避免图标恢复时再触发一次触感。
     @State private var copyHapticTick = 0
 
@@ -124,34 +123,21 @@ struct MessageRow: View {
         case image(destination: String, alt: String)
     }
 
-    /// 精简模式：按块渲染（文本 + 极简表格），不解析完整 Markdown、不渲染图片。
+    /// 精简模式：整段交给可选中视图。
+    ///
+    /// 原本按块拆成 Text / CompactTable / CompactCode 三个视图——那样长按拖选到表格就断。
+    /// 现在由 `SelectableTextPlanner` 把表格/代码拍平进同一块文本，再交给一个 UITextView。
     @ViewBuilder
     private var compactContent: some View {
-        let blocks = Self.compactBlocks(message.text)
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                switch block {
-                case .text(let text):
-                    Text(text)
-                        .font(.body)
-                        .foregroundStyle(message.isUser ? .white : .primary)
+            ForEach(Array(model.markdownSegments(message.text).enumerated()), id: \.offset) { _, segment in
+                switch segment {
+                case .text(let markdown):
+                    SelectableMessageText(markdown: markdown, isUser: message.isUser)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                case .table(let header, let rows):
-                    CompactTable(header: header, rows: rows,
-                                 tint: message.isUser ? .white : .primary)
-                case .code(let code):
-                    CompactCode(code: code, tint: message.isUser ? .white : .primary)
-                case .image(let destination, let alt):
-                    if let url = model.markdownImageURL(for: destination) {
-                        RemoteMarkdownImage(url: url,
-                                            caption: alt.isEmpty ? nil : alt,
-                                            allImageURLs: model.conversationMarkdownImageURLs)
-                            .frame(maxWidth: 300, alignment: .leading)
-                    } else {
-                        Text(alt.isEmpty ? "[图片]" : "[图片] \(alt)")
-                            .font(.footnote)
-                            .foregroundStyle(message.isUser ? .white.opacity(0.8) : .secondary)
-                    }
+                case .image(let url, let caption):
+                    RemoteMarkdownImage(url: url, caption: caption,
+                                        allImageURLs: model.conversationMarkdownImageURLs)
                 }
             }
         }
@@ -301,12 +287,8 @@ struct MessageRow: View {
             ForEach(Array(model.markdownSegments(message.text).enumerated()), id: \.offset) { _, segment in
                 switch segment {
                 case .text(let markdown):
-                    MarkdownBody(text: markdown, foreground: message.isUser ? .white : .primary)
-                .equatable()
-                .layoutDebug("C4", text: LayoutDebug.font(.body))
-                        // 绿色气泡里选区高亮默认取全局绿色 tint → 选中几乎看不出来。
-                        // 保持同一绿色色系，用更浅的薄荷绿做选区高亮，和深绿气泡形成明暗对比；
-                        .tint(message.isUser ? Color(red: 0.66, green: 0.95, blue: 0.84) : nil)
+                    SelectableMessageText(markdown: markdown, isUser: message.isUser)
+                        .layoutDebug("C4", text: LayoutDebug.font(.body))
                 case .image(let url, let caption):
                     RemoteMarkdownImage(url: url, caption: caption,
                                         allImageURLs: model.conversationMarkdownImageURLs)
@@ -386,29 +368,6 @@ struct MessageRow: View {
         }
     }
 
-    /// 每条消息的操作（复制整条 / 选择文本 / 引用）。
-    ///
-    /// **不为它新增任何可见元素**：长按消息弹出。
-    /// 「选择文本」打开原始 Markdown 面板（原生 UITextView，可跨段选中并复制）。
-    /// 气泡内的 `.textSelection` 在 iOS 上只能按 `Text` 各自选，长按也常不生效，
-    /// 所以这个面板才是可靠的复制出口（2026-11-26/2026-12-02 两次确认）。
-    @ViewBuilder
-    private var messageActions: some View {
-        Button {
-            UIPasteboard.general.string = message.text
-            copyHapticTick &+= 1
-            AccessibilityAnnouncer.announce(L10n.t("已复制整条消息"))
-        } label: {
-            Label(L10n.t("复制"), systemImage: "doc.on.doc")
-        }
-        Button { showingSelectableText = true } label: {
-            Label(L10n.t("选择文本"), systemImage: "text.cursor")
-        }
-        Button { model.beginQuote(message) } label: {
-            Label(L10n.t("引用"), systemImage: "quote.bubble")
-        }
-    }
-
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             if !message.isUser { avatar }
@@ -474,21 +433,6 @@ struct MessageRow: View {
             if message.isUser { avatar }
         }
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
-        // 长按弹操作菜单；「选择文本」打开可选中面板（正文/原文，单个 UITextView）。
-        // 注意：气泡内不再启用 .textSelection——它会抢走长按，菜单就弹不出来（2026-12-02 真机）。
-        .contextMenu { messageActions }
-        .sheet(isPresented: $showingSelectableText) {
-            SelectableTextSheet(text: message.text)
-        }
-#if DEBUG
-        .onAppear {
-            // 截图/自测入口：没有手势自动化时也能看到面板的样子。
-            if DebugLaunch.selectLastMessage, !message.isUser,
-               message.id == model.messages.last?.id {
-                showingSelectableText = true
-            }
-        }
-#endif
         .fullScreenCover(item: $previewItem) { item in
             FullscreenImageViewer(image: item.image)
         }

@@ -47,7 +47,9 @@ final class QuestionInbox {
         guard let conversation = providers?.conversation() else { return }
         let answered = conversation.answeredQuestionCallIds.contains(callId)
         let turnEnded = conversation.endedTurnNumbers.contains(turn)
-        guard PendingQuestionPolicy.shouldShow(hasResult: answered, turnEnded: turnEnded),
+        // 用户主动关掉过这张卡：不要在他做别的事时再弹回来。
+        guard !conversation.dismissedQuestionCallIds.contains(callId),
+              PendingQuestionPolicy.shouldShow(hasResult: answered, turnEnded: turnEnded),
               let payload = PendingQuestionPayload.decode(callId: callId, arguments: arguments) else { return }
         conversation.pendingQuestion = PendingUserQuestion(payload: payload)
         conversation.pendingQuestionTurn = turn

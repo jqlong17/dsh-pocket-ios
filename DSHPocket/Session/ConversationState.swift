@@ -70,6 +70,8 @@ final class ConversationState {
     var pendingQuestionTurn: Int?
     /// 已经有工具结果的 callId。历史重放时不能把答过的问题再当成待答。
     var answeredQuestionCallIds: Set<String> = []
+    /// 用户手动关掉（不是回答）的问答卡：同一 callId 不再抬出来。
+    var dismissedQuestionCallIds: Set<String> = []
     /// 已经结束的轮次号。
     var endedTurnNumbers: Set<Int> = []
     var olderAnchorID: String?
