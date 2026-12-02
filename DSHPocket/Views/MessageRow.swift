@@ -393,69 +393,6 @@ struct MessageRow: View {
         HStack(alignment: .top, spacing: 8) {
             if !message.isUser { avatar }
             VStack(alignment: message.isUser ? .trailing : .leading, spacing: PocketChrome.messageSpacing) {
-            // 8 → 4：真机反馈消息头里图标之间偏散。
-            HStack(spacing: 4) {
-                if !message.text.isEmpty {
-                    Button {
-                        UIPasteboard.general.string = message.text
-                        copyHapticTick &+= 1
-                        AccessibilityAnnouncer.announce(L10n.t("已复制整条消息"))
-                        withAnimation(PocketMotion.animation(.easeInOut(duration: 0.15))) { copied = true }
-                        Task {
-                            try? await Task.sleep(for: .seconds(1.2))
-                            withAnimation(PocketMotion.animation(.easeInOut(duration: 0.15))) { copied = false }
-                        }
-                    } label: {
-                        Image(systemName: copied ? "checkmark.circle.fill" : "doc.on.doc")
-                            .font(.caption2.weight(.medium))
-                            .layoutDebug("C8", text: "14pt 图标")
-                            .foregroundStyle(copied ? PocketChrome.brandText : .secondary)
-                            .frame(width: 14, height: 14)
-                            .scaleEffect(copied ? 1.15 : 1)
-                            .animation(PocketMotion.animation(.spring(response: 0.22, dampingFraction: 0.6)), value: copied)
-                            // 图标本身 14pt，补到 44pt 的可点区域，手抖也能点中。
-                            // 44 → 32：可点区仍然够（HIG 建议 44，但这里图标很小、
-                            .frame(minWidth: 32, minHeight: 32)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L10n.t(copied ? "已复制" : "复制整条消息"))
-                    .sensoryFeedback(.success, trigger: copyHapticTick)
-                    // 长按选不中（iPad 实测无高亮）：给一个明确的「选择文本」入口
-                    Button {
-                        showingSelectableText = true
-                    } label: {
-                        Image(systemName: "text.cursor")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 14, height: 14)
-                            .frame(minWidth: 32, minHeight: 32)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L10n.t("选择文本"))
-                    .accessibilityIdentifier("message-select-text")
-                    .sheet(isPresented: $showingSelectableText) {
-                        SelectableTextSheet(text: message.text)
-                    }
-                    Button {
-                        model.beginQuote(message)
-                    } label: {
-                        Image(systemName: "quote.bubble")
-                            .font(.caption2.weight(.medium))
-                            .layoutDebug("C9", text: "14pt 图标")
-                            .foregroundStyle(.secondary)
-                            // 44 → 32：可点区仍然够（HIG 建议 44，但这里图标很小、
-                            // 相邻按钮之间还有间距），视觉高度能明显收紧。
-                            .frame(minWidth: 32, minHeight: 32)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L10n.t("引用这条消息"))
-                }
-            }
-            .font(.caption2.weight(.semibold))
-            .layoutDebug("C2", gap: "8pt", text: LayoutDebug.font(.caption2))
             HStack {
                 if message.isUser { Spacer(minLength: 44) }
                 VStack(alignment: .leading, spacing: 8) {
@@ -515,6 +452,21 @@ struct MessageRow: View {
             }
             }
             if message.isUser { avatar }
+        }
+        .contextMenu {
+            Button {
+                UIPasteboard.general.string = message.text
+                copyHapticTick &+= 1
+                AccessibilityAnnouncer.announce(L10n.t("已复制整条消息"))
+            } label: {
+                Label(L10n.t("复制"), systemImage: "doc.on.doc")
+            }
+            Button { showingSelectableText = true } label: {
+                Label(L10n.t("选择文本"), systemImage: "text.cursor")
+            }
+            Button { model.beginQuote(message) } label: {
+                Label(L10n.t("引用"), systemImage: "quote.bubble")
+            }
         }
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
         .fullScreenCover(item: $previewItem) { item in
