@@ -12,6 +12,8 @@ import { homedir } from 'node:os'
 
 /** 可编辑的记忆提示词文件。 */
 export const MEMORY_PROMPT_PATH = join(homedir(), '.dsh', 'dsh-pocket-ios', 'memory-prompt.md')
+/** 生成失败（0 条）时把模型原始输出留在这里，方便排查。 */
+const GENERATE_DEBUG_PATH = join(homedir(), '.dsh', 'dsh-pocket-ios', 'memory-generate-last.txt')
 
 /** 记忆的价值判断：四道门都过了才值得写。文件缺失时用它兜底。 */
 export const BASE_SYSTEM_PROMPT = [
@@ -127,6 +129,8 @@ export function parseCandidates(text, max = 8) {
     const match = cleaned.match(/\[[\s\S]*\]/)
     if (match) array = pickArray(tryParse(match[0]))
   }
+  // 模型偶尔会漏引号/少括号，JSON 解析失败但字符串本身还在：退化成「抓引号里的内容」。
+  if (array === null) array = stringsFromBrokenArray(cleaned)
   if (array === null) return []
   const seen = new Set()
   const out = []
@@ -136,8 +140,8 @@ export function parseCandidates(text, max = 8) {
       : item && typeof item === 'object'
         ? (item.text ?? item.memory ?? item.content ?? '')
         : ''
-    const normalized = String(value).replace(/\s+/g, ' ').trim()
-    if (!normalized || normalized.length > 200) continue
+    const normalized = fitEntry(value)
+    if (!normalized) continue
     const key = normalized.toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
@@ -145,6 +149,32 @@ export function parseCandidates(text, max = 8) {
     if (out.length >= max) break
   }
   return out
+}
+
+/** 超长条目在标点处截到 200 字，而不是直接丢弃（丢一条比截一条更糟）。 */
+function fitEntry(raw) {
+  const value = String(raw ?? '').replace(/\s+/g, ' ').trim()
+  if (!value) return ''
+  if (value.length <= 200) return value
+  const slice = value.slice(0, 200)
+  const cut = Math.max(
+    slice.lastIndexOf('。'), slice.lastIndexOf('；'), slice.lastIndexOf('！'), slice.lastIndexOf('？'),
+    slice.lastIndexOf('，'), slice.lastIndexOf(';'), slice.lastIndexOf(','),
+  )
+  return (cut >= 60 ? slice.slice(0, cut + 1) : slice).trim()
+}
+
+/** 坏 JSON 的兜底：抓出所有双引号字符串。 */
+function stringsFromBrokenArray(text) {
+  const matches = String(text ?? '').match(/"(?:[^"\\]|\\.)*"/g)
+  if (!matches || matches.length === 0) return null
+  return matches.map(token => {
+    try {
+      return JSON.parse(token)
+    } catch {
+      return token.slice(1, -1)
+    }
+  })
 }
 
 /** 从 agent 的当前选择 / 默认选项里找出 provider + model。 */
@@ -299,7 +329,13 @@ export async function generateMemoryCandidates(ctx, {
   }
   const candidates = parseCandidates(output, maxEntries)
   if (candidates.length === 0) {
-    await log?.(`memory generate: 0 candidates, prompt=${promptSource}, output=${output.length} chars: ${output.slice(0, 200).replace(/\s+/g, ' ')}`)
+    try {
+      await mkdir(dirname(GENERATE_DEBUG_PATH), { recursive: true })
+      await writeFile(GENERATE_DEBUG_PATH, output, 'utf8')
+    } catch {
+      // 调试文件写不出来不影响结果。
+    }
+    await log?.(`memory generate: 0 candidates, prompt=${promptSource}, output=${output.length} chars: ${output.slice(0, 2000).replace(/\s+/g, ' ')}`)
   } else {
     await log?.(`memory generate: ${candidates.length} candidates (existing=${existing.length}, prompt=${promptSource})`)
   }

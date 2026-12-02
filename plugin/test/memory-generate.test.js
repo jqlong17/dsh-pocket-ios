@@ -35,9 +35,8 @@ test('parseCandidates extracts an array embedded in prose', () => {
   assert.deepEqual(parseCandidates('Result: ["A", "B"] — that is all.'), ['A', 'B'])
 })
 
-test('parseCandidates drops blanks, duplicates, non-strings and over-long entries', () => {
-  const long = 'x'.repeat(201)
-  const text = JSON.stringify([' A ', 'a', '', 3, long, 'B'])
+test('parseCandidates drops blanks, duplicates and non-strings', () => {
+  const text = JSON.stringify([' A ', 'a', '', 3, 'B'])
   assert.deepEqual(parseCandidates(text), ['A', 'B'])
 })
 
@@ -186,4 +185,16 @@ test('loadBasePrompt writes the default when missing, then reads edits', async (
 test('systemPromptFor appends the scope guidance to a custom base', () => {
   assert.match(systemPromptFor('session', 'BASE'), /^BASE\n\nTarget: session memory/)
   assert.match(systemPromptFor('global'), /four are true/)
+})
+
+test('over-long entries are trimmed at a punctuation instead of dropped', () => {
+  const long = `${'x'.repeat(150)}。${'y'.repeat(100)}`
+  const parsed = parseCandidates(JSON.stringify([long]))
+  assert.equal(parsed.length, 1)
+  assert.ok(parsed[0].length <= 200)
+  assert.ok(parsed[0].endsWith('。'))
+})
+
+test('broken JSON with missing brackets falls back to quoted strings', () => {
+  assert.deepEqual(parseCandidates('["先给结论", "用 pnpm"'), ['先给结论', '用 pnpm'])
 })
