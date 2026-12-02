@@ -29,9 +29,6 @@ struct MessageRow: View {
     /// 打开纯文本选择面板（长按选不中时的兜底，2026-11-26）。
     /// 只在"复制成功"时递增，避免图标恢复时再触发一次触感。
     @State private var copyHapticTick = 0
-    /// 长按开始时的触点（用来在切换后选中手指下的词）。
-    @State private var pressPoint: CGPoint = .zero
-
     private var isSelecting: Bool { model.selectingMessageId == message.id }
 
     private var hasUserImages: Bool {
@@ -81,9 +78,7 @@ struct MessageRow: View {
     private var markdownContent: some View {
         if isSelecting {
             // 选择模式：整条换成可选中文本（长按进入；「完成」退出）。
-            SelectableMessageText(markdown: message.text,
-                                  isUser: message.isUser,
-                                  initialSelectionPoint: pressPoint)
+            SelectableMessageText(markdown: message.text, isUser: message.isUser)
         } else if isCompact {
             compactContent
         } else if message.isUser, let quoted = leadingQuote {
@@ -452,7 +447,7 @@ struct MessageRow: View {
                 .frame(maxWidth: maxBubbleWidth, alignment: .leading)
                 .onLongPressGesture(minimumDuration: 0.45) {
                     guard !isSelecting else { return }
-                    // 触点拿不到时按整条选中；用户再拖把手缩小范围。
+                    // 只切换到可选中文本，不预选任何内容。
                     model.selectingMessageId = message.id
                 }
                 if !message.isUser { Spacer(minLength: 44) }
