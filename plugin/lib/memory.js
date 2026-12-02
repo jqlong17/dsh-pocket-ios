@@ -551,6 +551,12 @@ export class MemoryStore {
       host,
       enabled: snapshot.enabled,
       entries: snapshot.entries.length,
+      byScope: {
+        global: snapshot.entries.filter(entry => entry.scope === 'global').length,
+        project: snapshot.entries.filter(entry => entry.scope?.startsWith('project:')).length,
+        session: snapshot.entries.filter(entry => entry.scope?.startsWith('session:')).length,
+      },
+      journeyEvents: history.trim() ? history.trim().split('\n').length : 0,
     }
     return buildZip([
       { name: 'README.md', data: EXPORT_README },
@@ -570,40 +576,61 @@ const EXPORT_README = `# DSH Pocket memory export
 - export-info.json export metadata
 
 Memory is stored on the user's own computer. The app uploads nothing.
+
+journey.jsonl is the full audit trail: it also contains the original text of
+memories that were later deleted. Remove it before sharing the export if that
+matters.
 `
 
-/** 人类可读的导出列表。 */
-function renderMarkdown(snapshot, now) {
+/** 人类可读的导出列表：按真实作用域分组，一个作用域只出现一次标题。 */
+export function renderMarkdown(snapshot, now) {
+  const entries = snapshot.entries ?? []
+  const groups = new Map()
+  for (const entry of entries) {
+    if (!entry?.scope) continue
+    if (!groups.has(entry.scope)) groups.set(entry.scope, [])
+    groups.get(entry.scope).push(entry)
+  }
+  const rank = scope => scope === 'global' ? 0 : scope.startsWith('project:') ? 1 : 2
+  const scopes = [...groups.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+  const projectCount = entries.filter(entry => entry.scope?.startsWith('project:')).length
+  const sessionCount = entries.filter(entry => entry.scope?.startsWith('session:')).length
+  const globalCount = entries.length - projectCount - sessionCount
+
   const lines = [
     '# DSH memory export',
     '',
     `- Exported: ${now.toISOString()}`,
-    `- Entries: ${snapshot.entries.length}`,
+    `- Entries: ${entries.length}（全局 ${globalCount} · 工作区 ${projectCount} · 会话 ${sessionCount}）`,
     `- Enabled: ${snapshot.enabled}`,
     '',
   ]
-  const order = ['global', 'project:', 'session:']
-  const groups = new Map()
-  for (const entry of snapshot.entries) {
-    const kind = entry.scope === 'global' ? 'global' : entry.scope.startsWith('project:') ? 'project:' : 'session:'
-    if (!groups.has(kind)) groups.set(kind, [])
-    groups.get(kind).push(entry)
-  }
-  for (const kind of order) {
-    const entries = groups.get(kind)
-    if (!entries) continue
-    for (const entry of entries) {
-      const heading = entry.scope === 'global'
-        ? '## Global'
-        : entry.scope.startsWith('project:')
-          ? `## Workspace: ${entry.scope.slice('project:'.length)}`
-          : `## Session: ${entry.scope.slice('session:'.length)}`
-      if (lines[lines.length - 1] !== heading) lines.push(heading)
-      lines.push(`- ${entry.text}  (${entry.source === 'agent' ? 'saved by agent' : 'saved by you'})`)
+
+  for (const scope of scopes) {
+    const group = groups.get(scope).slice().sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
+    const heading = scope === 'global'
+      ? '## Global'
+      : scope.startsWith('project:')
+        ? `## Workspace: ${scope.slice('project:'.length)}`
+        : `## Session: ${scope.slice('session:'.length)}`
+    lines.push(heading, '', `${group.length} 条`, '')
+    for (const entry of group) {
+      const source = entry.source === 'agent' ? 'saved by agent' : 'saved by you'
+      const date = exportDate(entry.updatedAt ?? entry.createdAt)
+      lines.push(`- ${entry.text}  _(${[source, date].filter(Boolean).join(' · ')})_`)
     }
     lines.push('')
   }
   return `${lines.join('\n').trimEnd()}\n`
+}
+
+/** 本地日期（YYYY-MM-DD），单位是秒。 */
+function exportDate(seconds) {
+  if (!Number.isFinite(seconds)) return ''
+  const date = new Date(seconds * 1000)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = value => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
 /**

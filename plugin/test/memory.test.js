@@ -13,6 +13,7 @@ import {
   formatForPrompt,
   parseStore,
   removeEntry,
+  renderMarkdown,
   updateEntry,
 } from '../lib/memory.js'
 
@@ -296,4 +297,31 @@ test('store caches journey events across reloads', async () => {
   const after = reloaded.journeyEvents().filter(event => event.action === 'add')
   assert.equal(after.length, 1)
   assert.equal(after[0].text, '先给结论')
+})
+
+test('export markdown groups one heading per scope, not per entry', () => {
+  const at = Date.UTC(2026, 11, 2, 4, 0, 0) / 1000
+  const entries = [
+    { id: '1', text: 'A', scope: 'project:/p', source: 'user', createdAt: at, updatedAt: at },
+    { id: '2', text: 'B', scope: 'project:/p', source: 'user', createdAt: at, updatedAt: at },
+    { id: '3', text: 'C', scope: 'global', source: 'user', createdAt: at, updatedAt: at },
+  ]
+  const md = renderMarkdown({ enabled: true, entries }, new Date('2026-12-02T12:00:00Z'))
+  assert.equal((md.match(/## Workspace: \/p/g) ?? []).length, 1)
+  assert.match(md, /2 条/)
+  assert.match(md, /## Global/)
+  assert.match(md, /2026-12-02/)
+  assert.equal((md.match(/saved by you/g) ?? []).length, 3)
+})
+
+test('export markdown keeps different workspaces apart', () => {
+  const at = Date.UTC(2026, 11, 2, 4, 0, 0) / 1000
+  const entries = [
+    { id: '1', text: 'A', scope: 'project:/p1', source: 'user', createdAt: at, updatedAt: at },
+    { id: '2', text: 'B', scope: 'project:/p2', source: 'user', createdAt: at, updatedAt: at },
+  ]
+  const md = renderMarkdown({ enabled: true, entries }, new Date('2026-12-02T12:00:00Z'))
+  assert.equal((md.match(/## Workspace:/g) ?? []).length, 2)
+  assert.match(md, /## Workspace: \/p1/)
+  assert.match(md, /## Workspace: \/p2/)
 })
