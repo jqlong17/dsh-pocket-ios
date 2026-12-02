@@ -74,6 +74,7 @@ enum L10n {
         String(format: t(format), arguments: args)
     }
     static let en: [String: String] = [
+        "外观与阅读": "Appearance & reading",
         "小": "Small",
         "标准": "Default",
         "大": "Large",
@@ -295,6 +296,13 @@ enum L10n {
         "电脑的公网隧道连不上（HTTP %d），公网地址多半已经换了。在电脑上重新打开「手机访问」再扫一次码；同一 Wi-Fi 也可以改用局域网地址。": "The public tunnel isn't reachable (HTTP %d) — the address probably changed. Open the phone-access page on your computer and scan again, or use the local address on the same Wi-Fi.",
         "电脑要求先登录，这一步没通过。重新扫一次码，或重新输入访问密码。": "Your computer wanted a sign-in and it didn't go through. Scan the code again, or re-enter the access PIN.",
         "电脑那边出错了（HTTP %d），像是暂时的。等一会儿再点「连接」就行，不用重新配对。": "Your computer returned an error (HTTP %d) that looks temporary. Wait a bit and tap Connect again — no need to re-pair.",
+        "关于": "About",
+        "提醒与发送": "Alerts & sending",
+        "发送方式与电脑端共用同一份设置。空闲时总是新开一轮，此设置只在生成中生效。": "The send mode is shared with the desktop app. When idle a new turn always starts, so this only applies while generating.",
+        "切换后界面立即生效。": "The change takes effect immediately.",
+        "字号只影响对话正文，不影响列表与按钮。": "Text size only affects message bodies, not lists or buttons.",
+        "所有对话内容只在你的手机和电脑之间传输，不经过第三方服务器。": "Conversations travel only between your phone and your computer — never through a third-party server.",
+        "连不上时把诊断信息复制发给开发者，能省掉一轮来回。": "When a connection fails, copy the diagnostics and send them to the developer to skip a round trip.",
         "电脑那边回了错误：%@。先点「连接」重试一次；反复出现就回电脑重新扫码配对。": "Your computer reported: %@. Tap Connect once more; if it repeats, re-pair from the computer.",
         "登录失效了（电脑可能重启过 DSH，或改过密码）。重新扫一次码，或重新输入访问密码。": "Your sign-in expired (DSH may have restarted, or the PIN changed). Scan the code again, or re-enter the access PIN.",
         "网络暂时不通。等几秒再点「连接」就行，不用重新配对。": "The network is temporarily unavailable. Wait a few seconds and tap Connect again — no need to re-pair.",

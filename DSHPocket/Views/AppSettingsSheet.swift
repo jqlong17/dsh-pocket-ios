@@ -19,13 +19,14 @@ struct AppSettingsSheet: View {
     @Bindable var model: ConnectionModel
     /// tab 模式下不需要「完成」（没有 sheet 可关）；默认 true 保持原行为。
     var showsDoneButton: Bool = true
-    @AppStorage("dsh-pocket.session-list-mode") private var sessionListModeRaw = SessionListMode.grouped.rawValue
+    @AppStorage("dsh-pocket.session-list-mode") var sessionListModeRaw = SessionListMode.grouped.rawValue
     /// 复制诊断后的短暂反馈：按钮图标从听诊器变成对勾。
     /// 放在设置里而不是会话页，是因为连不上时根本没有会话可进——
     /// 而「连不上」恰恰是最需要诊断的时候（2026-11-15 用户反馈）。
-    @AppStorage(TextSizePreference.storageKey) private var textSizeRaw = TextSizePreference.small.rawValue
+    // 这三个状态被 AppSettingsSheet+Sections 读写，**不能是 private**（跨文件不可见）。
+    @AppStorage(TextSizePreference.storageKey) var textSizeRaw = TextSizePreference.small.rawValue
     @State private var diagnosticsCopied = false
-    @State private var showingDisconnectConfirm = false
+    @State var showingDisconnectConfirm = false
     @State private var showingPrivacy = false
     @Environment(\.dismiss) private var dismiss
     @State private var languageRevision = 0
@@ -50,7 +51,7 @@ struct AppSettingsSheet: View {
     /// 删除单条地址前也要确认（不确认的话，手滑就丢一条可用连接）。
     @State var pendingEndpointDelete: SavedEndpoint?
     /// 扫码切换用。
-    @State private var showingScanner = false
+    @State var showingScanner = false
 
     struct ReorderContext: Identifiable {
         let id = UUID()
@@ -65,227 +66,31 @@ struct AppSettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section(L10n.t("外观")) {
-                    Picker(L10n.t("字号"), selection: $textSizeRaw) {
-                        ForEach(TextSizePreference.allCases) { size in
-                            Text(size.title).tag(size.rawValue)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                }
+                // ===== 分组顺序（2026-12-02 重排）=====
+                // 依据：用户「现在感觉都是随便放的，缺少逻辑」，加上 iOS 系统设置的惯例。
+                // 原则一：连接是这个 App 的唯一前提——连不上就什么都看不到，所以置顶独占一组。
+                // 原则二：越少改的越靠前，越像「调试」的越靠后；语言按 iOS 惯例放在偏尾部。
+                // 原则三：同一件事只出现一次（旧版「主机」和「当前连接」把同一件事说了两遍）。
+                // 原则四：破坏性操作跟随它所属的那一组——「断开」进「当前连接」，
+                //         防误触交给按下后的确认弹窗。2026-12-02 用户反馈：断开是「连接」的反操作，
+                //         为了防误触把它藏到页面底部，结果是找不到；真正的闸是 alert，不是位置。
+                //
+                // 各段实现在 AppSettingsSheet+Sections.swift。**每段必须单独成一个
+                // @ViewBuilder 属性**：全塞进这个闭包会让类型检查超时（见该文件注释）。
+                connectionSection      // 连接：主机列表
+                addSection             // 添加：扫码加机器或加地址
+                currentConnectionSection // 当前连接：方式/状态/地址/稳定性/自动选路/断开
+                appearanceSection      // 外观与阅读：字号/显示方式/工具过程
+                alertsAndSendSection   // 提醒与发送
+                workspaceSection       // 工作区：排序
 
-                // 三块职责分开：主机（哪台机器）→ 地址（这台机器怎么连）→ 添加（新的）。
-                // 之前把「当前连接」和「主机列表」拆成两块，同一件事说了两遍。
-                Section {
-                    ForEach(model.hosts) { host in
-                        hostRow(host)
-                    }
-                } header: {
-                    Text(L10n.t("主机"))
-                } footer: {
-                    Text(L10n.t("点一行即切换；点右侧箭头可展开这台机器的地址，直接选一条连。左滑可重命名或删除整台。"))
-                }
 
-                Section {
-                    Button {
-                        // 埋点：区分「按钮没触发」和「扫码器弹了又秒退」。
-                        model.recordDiagnostic("settings: 点击扫码，即将弹出扫码器 showScanner=true")
-                        showingScanner = true
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "qrcode.viewfinder")
-                                .font(.body)
-                                .foregroundStyle(.tint)
-                                .frame(width: 28)
-                            Text(L10n.t("扫码添加机器或连接方式"))
-                            Spacer(minLength: 6)
-                            Image(systemName: "chevron.right")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                } header: {
-                    Text(L10n.t("添加"))
-                } footer: {
-                    Text(L10n.t("同一台机器再扫一次是加地址（局域网 / Tailscale / Cloudflare 会自动并入那台主机）；扫新机器先连上才切换——连不上会留在原来那台，并明确提示，不会静默切换到别的地址。"))
-                }
-
-                // 当前连接一览：方式 / 状态 / 地址。
-                // 放在「断开连接」上方，因为断开前最该确认的就是「我现在连的是哪条路」。
-                Section {
-                    LabeledContent(L10n.t("连接方式")) {
-                        Text(connectionKindLabel)
-                    }
-                    LabeledContent(L10n.t("状态")) {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(connectionStatusColor)
-                                .frame(width: 8, height: 8)
-                            // 用 isConnected（HTTP 已连）而不是 liveConnection（实时流）：
-                            // 后者要等用户点进某个会话才开始，停在设置页时会一直显示「未连接」，
-                            // 明明会话列表都已经拉到了（实测：点切换后 HTTP 通，UI 仍显示未连接）。
-                            Text(model.connection.isConnected ? L10n.t("已连接") : model.liveConnectionState)
-                        }
-                    }
-                    LabeledContent(L10n.t("地址")) {
-                        Text(model.connection.serverAddress)
-                            .font(.footnote)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    LabeledContent(L10n.t("稳定性")) {
-                        HStack(spacing: 6) {
-                            Sparkline(series: model.probeLatency[model.connection.serverAddress])
-                                .frame(width: 46, height: 14)
-                            Circle()
-                                .fill(stability.color)
-                                .frame(width: 8, height: 8)
-                            Text(stability.label)
-                        }
-                    }
-                    // 自动选路是这个页面的核心开关，跟着「当前连接」走，
-                    // 而不是埋在调试里——它直接决定走局域网还是切到别处。
-                    Toggle(isOn: Binding(
-                        get: { model.autoRouteEnabled },
-                        set: { enabled in
-                            model.autoRouteEnabled = enabled
-                            if enabled { Task { await model.autoRouteIfEnabled() } }
-                        }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L10n.t("自动切换连接"))
-                            Text(L10n.t("局域网可用时优先用它（更快），不可用时切到最快的一条"))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                } header: {
-                    Text(L10n.t("当前连接"))
-                }
-
-                // 连接操作从会话列表左上角移到这里：那里只留高频动作（新建会话）。
-                Section {
-                    Button(role: .destructive) {
-                        showingDisconnectConfirm = true
-                    } label: {
-                        Label(L10n.t("断开连接"), systemImage: "rectangle.portrait.and.arrow.right")
-                    }
-                } footer: {
-                    Text(L10n.t("断开后需要重新扫码或输入访问密码。"))
-                }
-
-                Section(L10n.t("对话显示")) {
-                    Picker(L10n.t("显示方式"), selection: $sessionListModeRaw) {
-                        ForEach(SessionListMode.allCases) { mode in
-                            Text(mode.title()).tag(mode.rawValue)
-                        }
-                    }
-                    Toggle(isOn: Binding(
-                        get: { model.showToolProcess },
-                        set: { model.showToolProcess = $0 }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L10n.t("显示工具过程"))
-                            Text(L10n.t("关闭时为精简模式：不显示过程、最近的回复完整排版、更早的纯文本；开启后显示每轮的工具调用并全部完整排版"))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-
-                Section(L10n.t("完成提醒")) {
-                    Toggle(isOn: Binding(
-                        get: { model.completionAlertsEnabled },
-                        set: { _ in model.toggleCompletionAlerts() }
-                    )) {
-                        Text(L10n.t("完成提醒"))
-                    }
-                }
-
-                Section {
-                    Picker(selection: Binding(
-                        get: { model.busyEnterPreference },
-                        set: { mode in
-                            Task { await model.setBusyEnterPreference(mode) }
-                        }
-                    )) {
-                        Text(L10n.t("插话发送")).tag(PromptMode.steer)
-                        Text(L10n.t("排队发送")).tag(PromptMode.queue)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L10n.t("繁忙时的发送行为"))
-                            Text(L10n.t("智能体运行时按下发送键的投递方式"))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                } header: {
-                    Text(L10n.t("发送"))
-                } footer: {
-                    Text(L10n.t("与电脑端共用同一份设置。空闲时总是新开一轮，此设置只在生成中生效。"))
-                }
-
-                Section(L10n.t("工作区")) {
-                    Button {
-                        openReorder()
-                    } label: {
-                        HStack {
-                            Text(L10n.t("调整工作区顺序"))
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
-                    .foregroundStyle(.primary)
-                }
-
-                Section(L10n.t("调试")) {
-                    Button {
-                        UIPasteboard.general.string = model.diagnosticReport()
-                        diagnosticsCopied = true
-                        Task {
-                            try? await Task.sleep(for: .seconds(2))
-                            diagnosticsCopied = false
-                        }
-                    } label: {
-                        Label(diagnosticsCopied ? L10n.t("已复制诊断信息") : L10n.t("复制诊断信息"),
-                              systemImage: diagnosticsCopied ? "checkmark.circle.fill" : "stethoscope")
-                    }
-                    Button {
-                        Task { await model.diagnoseBusyEnterWrite() }
-                    } label: {
-                        Label(L10n.t("诊断发送方式写入"), systemImage: "stethoscope")
-                    }
-                    Toggle(isOn: Binding(
-                        get: { LayoutDebug.enabled },
-                        set: { LayoutDebug.enabled = $0 }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L10n.t("布局调试模式"))
-                            Text(L10n.t("给关键组件画红框并标编号，方便沟通间距"))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    Toggle(isOn: Binding(
-                        get: { model.probeRunner.testMode },
-                        set: { model.probeRunner.testMode = $0 }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L10n.t("连接探测测试模式"))
-                            Text(L10n.t("每 10 秒探测一次（默认 60 秒），用于排查连接问题"))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-
-                Section("DSH Pocket") {
-                    HStack {
-                        Text(L10n.t("版本"))
-                        Spacer()
-                        Text(versionText).foregroundStyle(.secondary)
-                    }
-                }
-
-                SettingsTailSections(model: model, showingPrivacy: $showingPrivacy, languageRevision: $languageRevision)
+                // 尾部四段（数据与隐私 / 语言 / 关于 / 调试）在 SettingsTailSections。
+                // 拆出去的直接原因：这些段并进主文件就超过 app 层 600 行阈值。
+                SettingsTailSections(model: model,
+                                     showingPrivacy: $showingPrivacy,
+                                     languageRevision: $languageRevision,
+                                     versionText: versionText)
             }
             .sheet(isPresented: $showingPrivacy) {
                 PrivacyConsentSheet(onAccept: { PrivacyConsent.hasAccepted = true },
@@ -410,6 +215,7 @@ struct AppSettingsSheet: View {
     ///
     /// 这里刻意不用 Button 包整行：Form 底层是 List，行会先吃掉一次点击
     /// （新建会话的工作区列表踩过同一个坑）。用 onTapGesture，铅笔单独一层。
+
 }
 
 extension AppSettingsSheet {
@@ -418,7 +224,7 @@ extension AppSettingsSheet {
     /// **优先用已有缓存**（新建会话/连接后预加载时拉到的），不重新拉：
     /// 这条 WebSocket 请求在设置页的上下文里不稳定，而缓存里的数据是可靠的。
     /// 只有缓存为空时才尝试加载，失败就给提示和重试按钮。
-    fileprivate func openReorder() {
+    func openReorder() {
         Task {
             if model.workspaces.isEmpty {
                 _ = await model.loadWorkspaces()
@@ -529,70 +335,4 @@ extension AppSettingsSheet {
             .foregroundStyle(.green)
         }
     }
-}
-
-/// 最近若干次探测时延的迷你曲线。
-///
-/// 三条优化（2026-11-21 用户反馈「像折线碎片」）：
-/// 1. **均匀铺满宽度**：不受失败点占位影响，2 个点也画满整条，不再缩在右边；
-/// 2. **单点画圆**：刚启动只有一次探测时给一个点，而不是什么都不画；
-/// 3. **失败点标红**：曲线断开处补一个红点，一眼看出「这里断了」。
-struct Sparkline: View {
-    let series: LatencySeries?
-    var height: CGFloat = 14
-
-    var body: some View {
-        Canvas { context, size in
-            guard let series, let range = series.plotRange else { return }
-            let values = series.samples
-            guard !values.isEmpty else { return }
-
-            let span = range.upperBound - range.lowerBound
-            let stepX = values.count > 1 ? size.width / CGFloat(values.count - 1) : 0
-            let midY = size.height / 2
-
-            // 按失败点切段：成功点连线，失败点断开
-            var segments: [[CGPoint]] = []
-            var current: [CGPoint] = []
-            var failures: [CGPoint] = []
-            for (index, value) in values.enumerated() {
-                let x = values.count > 1 ? CGFloat(index) * stepX : size.width / 2
-                guard let value else {
-                    if !current.isEmpty { segments.append(current); current = [] }
-                    failures.append(CGPoint(x: x, y: size.height - 2))
-                    continue
-                }
-                let normalized = (Double(value) - range.lowerBound) / span
-                let y = size.height - CGFloat(normalized) * (size.height - 4) - 2
-                current.append(CGPoint(x: x, y: y))
-            }
-            if !current.isEmpty { segments.append(current) }
-
-            let tint = Color.green
-            for segment in segments {
-                if segment.count == 1, let only = segment.first {
-                    // 只有一个成功点时画实心圆，否则看不出变化
-                    let r: CGFloat = 1.8
-                    let rect = CGRect(x: only.x - r, y: only.y - r, width: r * 2, height: r * 2)
-                    context.fill(Path(ellipseIn: rect), with: .color(tint))
-                } else {
-                    var path = Path()
-                    path.move(to: segment[0])
-                    for point in segment.dropFirst() { path.addLine(to: point) }
-                    context.stroke(path, with: .color(tint),
-                                   style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                }
-            }
-
-            for point in failures {
-                let r: CGFloat = 1.4
-                let rect = CGRect(x: point.x - r, y: point.y - r, width: r * 2, height: r * 2)
-                context.fill(Path(ellipseIn: rect), with: .color(.red))
-            }
-        }
-        .frame(height: height)
-        .accessibilityLabel(L10n.t("最近时延曲线"))
-    }
-
-
 }
