@@ -138,6 +138,7 @@ const PERSISTED_PORT_FILE = join(LOG_DIR, 'proxy-port')
 // 实例身份（Issue #1）：跨重启稳定的 instanceId，供客户端归组与校验。
 import { validateNamed } from './cloudflare-named.js'
 import { mergeModeConfig, pickCloudflareConfig } from './mode-config.js'
+import { isNewer } from './update-check.js'
 import { normalizeDNSName, resolvedUrl, servePointsToPort } from './tailscale-url.js'
 import { loadOrCreateInstance as loadInstance, recordPort as recordInstancePort,
   isDegraded as instanceIsDegraded, degradedReason as instanceDegradedReason } from './instance.js'
@@ -1002,6 +1003,51 @@ async function readConfiguredUrl() {
 /// serve 核对节流：Tailscale CLI 故障时单次要 8 秒，不能每个状态查询都做。
 const SERVE_CHECK_INTERVAL_MS = 60_000
 const serveCheckState = { at: 0 }
+
+// —— 插件自身更新提示 ——
+// 只提示、不自动装：改用户 profile 的依赖风险太高，失败也没法回滚。
+const UPDATE_REGISTRY_URL = 'https://registry.npmjs.org/dsh-pocket-ios/latest'
+const UPDATE_OK_CACHE_MS = 6 * 60 * 60 * 1000
+const UPDATE_FAIL_CACHE_MS = 10 * 60 * 1000
+let updateCache = { at: 0, value: null }
+
+async function readPluginVersion() {
+  try {
+    const raw = await readFile(new URL('../package.json', import.meta.url), 'utf8')
+    return JSON.parse(raw).version ?? null
+  } catch {
+    return null
+  }
+}
+
+/** 面板用的更新状态。离线/超时/解析失败都静默返回，不影响面板其它部分。 */
+async function pluginUpdateStatus() {
+  const current = await readPluginVersion()
+  const now = Date.now()
+  if (updateCache.value) {
+    const ttl = updateCache.value.latest ? UPDATE_OK_CACHE_MS : UPDATE_FAIL_CACHE_MS
+    if (now - updateCache.at < ttl) return { ...updateCache.value, current }
+  }
+  let latest = null
+  try {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 4000)
+    const response = await fetch(UPDATE_REGISTRY_URL, {
+      signal: controller.signal,
+      headers: { accept: 'application/json' }
+    })
+    clearTimeout(timer)
+    if (response.ok) {
+      const json = await response.json()
+      latest = typeof json.version === 'string' ? json.version : null
+    }
+  } catch {
+    // 离线、被代理拦截、超时：不提示就好
+  }
+  const value = { current, latest, updateAvailable: Boolean(latest && current && isNewer(latest, current)) }
+  updateCache = { at: now, value }
+  return value
+}
 
 const MODES = ['lan', 'cloudflare', 'tailscale', 'easytier']
 const MODE_LABELS = {
@@ -2810,6 +2856,11 @@ function guessProto(req, host) {
         }
         if (endpoint === 'mode.status') {
           const value = await modeStatus()
+          send(res, 200, { type: 'server-response', rpcId, result: { ok: true, value } })
+          return
+        }
+        if (endpoint === 'update.status') {
+          const value = await pluginUpdateStatus()
           send(res, 200, { type: 'server-response', rpcId, result: { ok: true, value } })
           return
         }

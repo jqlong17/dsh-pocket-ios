@@ -116,6 +116,10 @@ window.__ModuleLoader__.load({
       var errorState = React.useState(null);
       var actionError = errorState[0];
       var setActionError = errorState[1];
+      // 插件自身更新提示（只提示，不自动安装）
+      var updateState = React.useState(null);
+      var updateInfo = updateState[0];
+      var setUpdateInfo = updateState[1];
 
       var setMode = function (mode) {
         if (!props.rpcCall) return;
@@ -138,6 +142,14 @@ window.__ModuleLoader__.load({
           refreshStatus();
         });
       };
+
+      React.useEffect(function () {
+        if (!props.rpcCall) return;
+        Promise.resolve(props.rpcCall("update.status", {}))
+          .then(unwrapRpc)
+          .then(function (value) { setUpdateInfo(value || null); })
+          .catch(function () { /* 查不到就不提示 */ });
+      }, []);
 
       var refreshStatus = function () {
         if (!props.rpcCall) { setLoading(false); return; }
@@ -376,6 +388,15 @@ window.__ModuleLoader__.load({
               React.createElement("span", { style: { fontWeight: selected ? 600 : 400 } }, m.label));
           })),
         React.createElement("div", { style: { fontSize: 11, opacity: 0.6, marginBottom: 10, lineHeight: 1.5 } }, modeHint),
+        updateInfo && updateInfo.updateAvailable
+          ? React.createElement("div", {
+              style: { fontSize: 12, lineHeight: 1.5, color: "#8a5a00", background: "rgba(255,193,7,.14)",
+                       padding: "7px 9px", borderRadius: 8, marginBottom: 8 }
+            },
+              makeT(currentLang())(
+                "插件有新版本 " + updateInfo.latest + "（当前 " + updateInfo.current + "）：在终端运行 dsh plugin add dsh-pocket-ios@latest，然后重启 DSH。",
+                "Plugin update available: " + updateInfo.latest + " (current " + updateInfo.current + "). Run `dsh plugin add dsh-pocket-ios@latest` in a terminal, then restart DSH."))
+          : null,
         React.createElement("div", { style: { height: 1, background: "rgba(0,0,0,.06)", margin: "10px 0" } }),
         React.createElement("div", { style: { display: "flex", gap: 14, alignItems: "flex-start", flexWrap: "wrap" } },
           remaining <= 0 && !pairValue.loading
