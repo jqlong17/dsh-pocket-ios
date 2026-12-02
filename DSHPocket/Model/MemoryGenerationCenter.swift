@@ -42,13 +42,14 @@ final class MemoryGenerationCenter {
         jobs.insert(job, at: 0)
         handles[job.id] = Task { [weak self] in
             do {
-                let candidates = try await client.generateMemories(
+                let candidates = try await self?.generate(
+                    client: client,
                     sessionId: session.sessionId,
                     messages: messages,
-                    scope: apiScope,
-                    path: targetPath,
-                    scopeSessionId: targetSessionId
-                )
+                    apiScope: apiScope,
+                    targetPath: targetPath,
+                    targetSessionId: targetSessionId
+                ) ?? []
                 guard !Task.isCancelled else {
                     await MainActor.run { self?.remove(job.id) }
                     return
@@ -80,6 +81,33 @@ final class MemoryGenerationCenter {
                 }
             }
         }
+    }
+
+    /// 宿主刚重启时，连接器可能在 body 读完之前就回了 400 bad-body；
+    /// 请求本身是合法的，隔一秒重试一次即可。
+    private func generate(client: DSHClient, sessionId: String,
+                          messages: [[String: String]], apiScope: String,
+                          targetPath: String?, targetSessionId: String?) async throws -> [String] {
+        var lastError: Error = MemoryAPIFailure.invalidResponse
+        for attempt in 0..<2 {
+            do {
+                return try await client.generateMemories(
+                    sessionId: sessionId,
+                    messages: messages,
+                    scope: apiScope,
+                    path: targetPath,
+                    scopeSessionId: targetSessionId
+                )
+            } catch let failure as MemoryAPIFailure {
+                lastError = failure
+                if case let .server(code, _) = failure, code == "bad-body", attempt == 0 {
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    continue
+                }
+                throw failure
+            }
+        }
+        throw lastError
     }
 
     func cancel(_ id: UUID) {
