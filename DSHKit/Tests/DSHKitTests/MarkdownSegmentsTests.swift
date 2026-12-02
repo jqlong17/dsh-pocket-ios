@@ -40,4 +40,24 @@ final class MarkdownSegmentsTests: XCTestCase {
         guard case .image(_, let caption) = segments.first else { return XCTFail("应为图片段") }
         XCTAssertNil(caption)
     }
+    // 尖括号地址：alt 里有空格/冒号时作者常用这种写法，尖括号不能进路径
+    func testAngleBracketDestinationIsUnwrapped() {
+        let md = "![全景图：工具节点 + Echoview](</tmp/pano.png>)"
+        var seen: String?
+        let segments = MarkdownSegments.split(md) { dest in
+            seen = dest
+            return self.base.appendingPathComponent("x.png")
+        }
+        XCTAssertEqual(seen, "/tmp/pano.png")
+        guard case .image(_, let caption) = segments[0] else { return XCTFail("不是图片段：\(segments)") }
+        XCTAssertEqual(caption, "全景图：工具节点 + Echoview")
+    }
+
+    func testAngleBracketDestinationWithSpaces() {
+        let md = "![图](<./my shots/a b.png>)"
+        var seen: String?
+        _ = MarkdownSegments.split(md) { dest in seen = dest; return self.base }
+        XCTAssertEqual(seen, "./my shots/a b.png")
+    }
+
 }

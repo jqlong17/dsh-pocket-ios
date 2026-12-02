@@ -11,7 +11,9 @@ public enum MarkdownSegment: Equatable, Sendable {
 }
 
 public enum MarkdownSegments {
-    private static let imageLine = try? NSRegularExpression(pattern: #"^!\[([^\]]*)\]\(([^)\s]+)\)$"#)
+    /// 地址两种写法：`(a.png)` 与尖括号 `(<./带 空格.png>)`——后者允许空格。
+    /// 不剥掉尖括号会把 `<`、`>` 当成路径的一部分（2026-12-02 实测 404）。
+    private static let imageLine = try? NSRegularExpression(pattern: #"^!\[([^\]]*)\]\((<[^>]*>|[^)\s]+)\)$"#)
 
     /// - Parameters:
     ///   - markdown: 原始 Markdown。
@@ -37,7 +39,10 @@ public enum MarkdownSegments {
                let captionRange = Range(match.range(at: 1), in: trimmed),
                let destinationRange = Range(match.range(at: 2), in: trimmed) {
                 let caption = String(trimmed[captionRange])
-                let destination = String(trimmed[destinationRange])
+                var destination = String(trimmed[destinationRange])
+                if destination.hasPrefix("<"), destination.hasSuffix(">") {
+                    destination = String(destination.dropFirst().dropLast())
+                }
                 if let url = resolve(destination) {
                     flushText()
                     segments.append(.image(url, caption: caption.isEmpty ? nil : caption))
