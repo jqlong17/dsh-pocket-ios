@@ -175,10 +175,10 @@ struct MemoryTabView: View {
     private var memoryList: some View {
         List {
             Section {
-                headerCard
+                MemorySummaryRow(count: memory.entries.count, injected: memory.injected)
             }
             .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
 
             if !generation.jobs.isEmpty {
                 MemoryJobsSection { job in
@@ -239,30 +239,9 @@ struct MemoryTabView: View {
             MemoryDataSection(memory: memory)
         }
         .listStyle(.insetGrouped)
-    }
-
-    private var headerCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "brain")
-                    .font(.title3)
-                    .foregroundStyle(.tint)
-                Text(L10n.tf("它记得 %d 件事", memory.entries.count))
-                    .font(.headline)
-            }
-            Text(L10n.t("每次对话前，这些会一起告诉它。"))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            if !memory.injected {
-                Label(L10n.t("这台电脑还没启用记忆注入，现在只保存、不生效。"),
-                      systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .listSectionSpacing(10)
+        .contentMargins(.top, 0, for: .scrollContent)
+        .contentMargins(.bottom, 90, for: .scrollContent)
     }
 
     /// 记忆文件的绝对路径。只有 host 报过来时才显示；复制走系统剪贴板。

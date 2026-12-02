@@ -100,3 +100,36 @@ struct MemoryDataSection: View {
         }
     }
 }
+
+/// 记忆页顶部摘要（两行，紧凑；副标题与标题对齐）。
+struct MemorySummaryRow: View {
+    let count: Int
+    let injected: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Image(systemName: "brain")
+                    .font(.headline)
+                    .foregroundStyle(.tint)
+                    .frame(width: 20)
+                Text(L10n.tf("它记得 %d 件事", count))
+                    .font(.headline)
+            }
+            Text(L10n.t("每次对话前，这些会一起告诉它。"))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 28)
+            if !injected {
+                Label(L10n.t("这台电脑还没启用记忆注入，现在只保存、不生效。"),
+                      systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .padding(.leading, 28)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
