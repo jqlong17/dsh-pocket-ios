@@ -3,7 +3,7 @@ import Foundation
 /// 协议客户端门面：登录 + RPC + 会话列表/历史（模块 01 提供基础能力，模块 02 在其上做同步）。
 public final class DSHClient: @unchecked Sendable {
     public let baseURL: URL
-    private let http: DSHHTTPTransport
+    let http: DSHHTTPTransport
     private let webSocket: DSHWebSocketTransport
 
     /// 重试之间的等待。测试注入空实现即可秒过；生产用 `RPCRetryPolicy.backoff`。

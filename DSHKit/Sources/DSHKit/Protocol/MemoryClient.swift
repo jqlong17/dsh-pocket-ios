@@ -1,0 +1,72 @@
+import Foundation
+
+/// 记忆端点的客户端。它不走 `/api/*` 的 RPC 信封，而是连接器自己的
+/// `/dsh-pocket-ios/memory`；鉴权和其它自有端点一样走登录 cookie。
+public extension DSHClient {
+    func memory(timeout: TimeInterval = 15) async throws -> MemorySnapshot {
+        let data = try await memoryData(method: "GET", path: "dsh-pocket-ios/memory",
+                                        body: nil, timeout: timeout)
+        return try MemoryDecoding.snapshot(from: data)
+    }
+
+    @discardableResult
+    func addMemory(text: String, category: String, timeout: TimeInterval = 15) async throws -> MemoryEntry {
+        let data = try await memoryData(method: "POST", path: "dsh-pocket-ios/memory",
+                                        body: ["text": text, "category": category], timeout: timeout)
+        return try entry(from: data)
+    }
+
+    @discardableResult
+    func updateMemory(id: String, text: String?, category: String?,
+                      timeout: TimeInterval = 15) async throws -> MemoryEntry {
+        var body: [String: Any] = [:]
+        if let text { body["text"] = text }
+        if let category { body["category"] = category }
+        let data = try await memoryData(method: "PATCH", path: "dsh-pocket-ios/memory/\(encoded(id))",
+                                        body: body, timeout: timeout)
+        return try entry(from: data)
+    }
+
+    func deleteMemory(id: String, timeout: TimeInterval = 15) async throws {
+        _ = try await memoryData(method: "DELETE", path: "dsh-pocket-ios/memory/\(encoded(id))",
+                                  body: nil, timeout: timeout)
+    }
+}
+
+private extension DSHClient {
+    func encoded(_ id: String) -> String {
+        id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+    }
+
+    func entry(from data: Data) throws -> MemoryEntry {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let raw = root["entry"] as? [String: Any],
+              let entry = MemoryDecoding.entry(from: raw) else {
+            throw MemoryAPIFailure.invalidResponse
+        }
+        return entry
+    }
+
+    /// 发一次记忆请求，统一把 `{ ok: false, error }` 转成可读错误。
+    func memoryData(method: String, path: String, body: [String: Any]?,
+                    timeout: TimeInterval) async throws -> Data {
+        let base = baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let url = URL(string: "\(base)/\(path)") else { throw DSHError.invalidAddress }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = timeout
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, response) = try await http.data(for: request)
+        let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        if response.statusCode >= 400 || (root?["ok"] as? Bool == false) {
+            let error = root?["error"] as? [String: Any]
+            let code = error?["code"] as? String ?? "http-\(response.statusCode)"
+            let message = error?["message"] as? String ?? "请求失败（\(response.statusCode)）"
+            throw MemoryAPIFailure.server(code: code, message: message)
+        }
+        return data
+    }
+}

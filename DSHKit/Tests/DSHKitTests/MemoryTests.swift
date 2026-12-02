@@ -1,0 +1,103 @@
+import XCTest
+@testable import DSHKit
+
+final class MemoryTests: XCTestCase {
+    private func client(_ transport: DSHHTTPTransport) -> DSHClient {
+        DSHClient(baseURL: URL(string: "http://127.0.0.1:3081")!,
+                  http: transport,
+                  webSocket: MockWebSocketTransport(),
+                  retrySleep: { _ in })
+    }
+
+    private func json(_ object: [String: Any]) -> Data {
+        (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
+    }
+
+    // MARK: 解码
+
+    func testSnapshotParsesEntriesAndInjectionFlag() throws {
+        let data = json([
+            "ok": true,
+            "injected": true,
+            "entries": [
+                ["id": "m_1", "text": "先给结论", "category": "preference",
+                 "source": "user", "createdAt": 10, "updatedAt": 20],
+                ["id": "m_2", "text": "我在做 DSH Pocket", "category": "project",
+                 "source": "agent", "createdAt": 11, "updatedAt": 12],
+            ],
+        ])
+        let snapshot = try MemoryDecoding.snapshot(from: data)
+        XCTAssertEqual(snapshot.entries.count, 2)
+        XCTAssertTrue(snapshot.injected)
+        XCTAssertEqual(snapshot.entries[0].text, "先给结论")
+        XCTAssertEqual(snapshot.entries[0].category, "preference")
+        XCTAssertFalse(snapshot.entries[0].isFromAgent)
+        XCTAssertTrue(snapshot.entries[1].isFromAgent)
+        XCTAssertEqual(snapshot.entries[1].updatedAt, 12)
+    }
+
+    func testSnapshotDropsDirtyEntries() throws {
+        let data = json([
+            "entries": [
+                ["id": "m_1", "text": "ok"],
+                ["id": "", "text": "no id"],
+                ["id": "m_2"],
+                ["text": "no id"],
+            ],
+        ])
+        let snapshot = try MemoryDecoding.snapshot(from: data)
+        XCTAssertEqual(snapshot.entries.count, 1)
+        XCTAssertEqual(snapshot.entries[0].id, "m_1")
+        // 老服务端不返回 injected 时按「已注入」显示，避免误报功能失效。
+        XCTAssertTrue(snapshot.injected)
+    }
+
+    func testSnapshotRejectsNonObjectBody() {
+        XCTAssertThrowsError(try MemoryDecoding.snapshot(from: Data("[]".utf8)))
+    }
+
+    // MARK: 客户端
+
+    func testMemoryRequestParsesSnapshot() async throws {
+        let body = json([
+            "ok": true,
+            "injected": false,
+            "entries": [["id": "m_1", "text": "先给结论", "category": "preference",
+                         "source": "user", "createdAt": 1, "updatedAt": 2]],
+        ])
+        let transport = FlakyHTTPTransport { _ in .success((200, body)) }
+        let snapshot = try await client(transport).memory()
+        XCTAssertEqual(snapshot.entries.count, 1)
+        XCTAssertFalse(snapshot.injected)
+        XCTAssertEqual(transport.requests.last?.httpMethod, "GET")
+        XCTAssertEqual(transport.requests.last?.url?.path, "/dsh-pocket-ios/memory")
+    }
+
+    func testServerErrorCarriesCodeAndMessage() async {
+        let body = json(["ok": false, "error": ["code": "duplicate", "message": "已经有一条一样的记忆了"]])
+        let transport = FlakyHTTPTransport { _ in .success((409, body)) }
+        do {
+            _ = try await client(transport).addMemory(text: "先给结论", category: "preference")
+            XCTFail("409 应当抛错")
+        } catch let error as MemoryAPIFailure {
+            XCTAssertEqual(error, .server(code: "duplicate", message: "已经有一条一样的记忆了"))
+        } catch {
+            XCTFail("期望 MemoryAPIFailure，实际 \(error)")
+        }
+    }
+
+    func testAddSendsJSONBody() async throws {
+        let body = json([
+            "ok": true,
+            "entry": ["id": "m_9", "text": "先给结论", "category": "preference",
+                      "source": "user", "createdAt": 1, "updatedAt": 1],
+        ])
+        let transport = FlakyHTTPTransport { _ in .success((200, body)) }
+        let entry = try await client(transport).addMemory(text: "先给结论", category: "preference")
+        XCTAssertEqual(entry.id, "m_9")
+        XCTAssertEqual(transport.requests.last?.httpMethod, "POST")
+        let sent = try JSONSerialization.jsonObject(with: transport.requests.last?.httpBody ?? Data()) as? [String: Any]
+        XCTAssertEqual(sent?["text"] as? String, "先给结论")
+        XCTAssertEqual(sent?["category"] as? String, "preference")
+    }
+}

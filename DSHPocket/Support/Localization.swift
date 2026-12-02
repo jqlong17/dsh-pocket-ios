@@ -96,7 +96,6 @@ enum L10n {
         "例如：先给结论，再给理由": "e.g. Give the conclusion first, then the reasoning",
         "它该记住什么": "What should it remember?",
         "一条一件事，最多 200 字。": "One fact per entry, up to 200 characters.",
-        "这些只存在你自己的电脑上；每次对话前会随请求发给你配置的模型。": "These live only on your computer and are sent to your configured model before each conversation.",
         "分类": "Category",
         "新增记忆": "New memory",
         "编辑记忆": "Edit memory",

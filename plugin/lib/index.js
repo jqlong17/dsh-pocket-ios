@@ -16,6 +16,7 @@ import { probe } from './reachability.js'
 import { resolvePairBase } from './pair-base.js'
 import { listPeerSessions, sayToPeer } from './peer-client.js'
 import { registerRemoteTools } from './remote-tools.js'
+import { MemoryStore, MEMORY_PATH, installMemoryPrompt, registerMemoryTool, MemoryError } from './memory.js'
 import net from 'node:net'
 import { snapshotFromTelemetry, messageDescriptor, buildTag, isSnapshotFresh } from './connection-tags.js'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
@@ -1894,6 +1895,77 @@ export function apply(ctx) {
     ctx?.logger?.warn?.(`dsh-pocket-ios: 注册跨机器工具失败: ${error?.message ?? error}`)
     void logLine(`注册跨机器工具抛出异常: ${error?.message ?? error}`)
   })
+
+  // 记忆：文件必须在宿主上（换手机/重装 App 都还在），并且每次请求前注入系统提示。
+  // 初始化异步：读文件 + 注册 section + 注册 memory 工具；HTTP 端点在下面等这个 promise。
+  const memoryStore = new MemoryStore(MEMORY_PATH)
+  const memoryState = { injected: false }
+  const memoryReady = (async () => {
+    await memoryStore.load()
+    installMemoryPrompt(ctx, memoryStore, memoryState)
+    await registerMemoryTool(ctx, memoryStore, { log: logLine })
+    await logLine(`记忆已加载: ${memoryStore.size} 条（注入=${memoryState.injected}）`)
+  })().catch((error) => {
+    ctx?.logger?.warn?.(`dsh-pocket-ios: 记忆初始化失败: ${error?.message ?? error}`)
+    void logLine(`记忆初始化失败: ${error?.message ?? error}`)
+  })
+
+  /**
+   * 记忆 HTTP：GET /memory、POST /memory、PATCH /memory/:id、DELETE /memory/:id。
+   * 只走 App 自己的 cookie（不放进免认证名单），内容和设备凭证一样敏感。
+   */
+  const handleMemory = async (req, res, urlObject) => {
+    await memoryReady
+    const prefix = `${CHANNEL}/memory`
+    const id = urlObject.pathname === prefix
+      ? ''
+      : decodeURIComponent(urlObject.pathname.slice(prefix.length + 1))
+    const fail = (status, code, message) => send(res, status, { ok: false, error: { code, message } })
+    try {
+      if (!id && req.method === 'GET') {
+        send(res, 200, { ok: true, entries: memoryStore.snapshot().entries, injected: memoryState.injected })
+        return
+      }
+      if (!id && req.method === 'POST') {
+        let payload = {}
+        try {
+          payload = (await readBody(req)) ?? {}
+        } catch {
+          fail(400, 'bad-body', '请求体不是合法 JSON')
+          return
+        }
+        const result = await memoryStore.add({ text: payload.text, category: payload.category, source: 'user' })
+        send(res, 200, { ok: true, entry: result.entry, duplicate: result.duplicate })
+        return
+      }
+      if (id && req.method === 'PATCH') {
+        let payload = {}
+        try {
+          payload = (await readBody(req)) ?? {}
+        } catch {
+          fail(400, 'bad-body', '请求体不是合法 JSON')
+          return
+        }
+        const result = await memoryStore.update(id, { text: payload.text, category: payload.category })
+        send(res, 200, { ok: true, entry: result.entry })
+        return
+      }
+      if (id && req.method === 'DELETE') {
+        await memoryStore.remove(id)
+        send(res, 200, { ok: true })
+        return
+      }
+      fail(405, 'method-not-allowed', '不支持的方法')
+    } catch (error) {
+      if (error instanceof MemoryError) {
+        const status = error.code === 'not-found' ? 404 : error.code === 'duplicate' ? 409 : 400
+        fail(status, error.code, error.message)
+        return
+      }
+      fail(500, 'memory-failed', String(error?.message ?? error))
+    }
+  }
+
   if (!webServer || typeof webServer.register !== 'function') {
     ctx?.logger?.warn?.('dsh-pocket-ios: webServer 不可用，Tailscale 卡片 RPC 未挂载')
     return
@@ -1951,6 +2023,12 @@ export function apply(ctx) {
           }
         }
         const urlObject = new URL(req.url ?? '/', 'http://127.0.0.1')
+
+        // 记忆：GET / POST / PATCH / DELETE。走 cookie 认证（不在免认证名单里）。
+        if (urlObject.pathname === `${CHANNEL}/memory` || urlObject.pathname.startsWith(`${CHANNEL}/memory/`)) {
+          await handleMemory(req, res, urlObject)
+          return
+        }
 
         // CLI 专用：查当前连接方式状态（只允许本机）。
         // 让服务器场景不必开浏览器就能确认「现在连的是哪条路、有没有就绪」。
