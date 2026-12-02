@@ -86,74 +86,64 @@ struct SelectableMessageText: UIViewRepresentable {
                       link: UIColor(red: 0.05, green: 0.36, blue: 0.28, alpha: 1))
     }
 
+    /// 选择模式的内容：**原始 Markdown 原样显示**（`**`、`#`、反引号都保留），
+    /// 只有表格仍按表格渲染（边框 + 表头底色 + 列对齐），因为原始 `| --- |` 不可读。
+    /// 不做任何行内高亮（用户明确不要）。
     private static func attributed(_ markdown: String, isUser: Bool) -> NSAttributedString {
         let palette = palette(isUser: isUser)
-        let blocks = MarkdownBlockParser.blocks(from: markdown)
-        let result = NSMutableAttributedString()
+        var result = NSMutableAttributedString()
 
-        func append(_ text: String, _ attrs: [NSAttributedString.Key: Any]) {
-            result.append(NSAttributedString(string: text, attributes: attrs))
-        }
-        func appendBlankLine() {
-            append("\n", [.font: UIFont.preferredFont(forTextStyle: .footnote)])
+        let bodyFont = UIFont.preferredFont(forTextStyle: .body)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 3
+        let base: [NSAttributedString.Key: Any] = [
+            .font: bodyFont,
+            .foregroundColor: palette.text,
+            .paragraphStyle: paragraph
+        ]
+
+        func appendRaw(_ line: String) {
+            result.append(NSAttributedString(string: line + "\n", attributes: base))
         }
 
-        for block in blocks {
-            switch block {
-            case .table(let header, let rows):
-                appendTable(header: header, rows: rows, palette: palette, into: result)
-            default:
-                // 非表格块沿用 DSHKit 的拍平规则（标题/列表/引用/代码/图片占位），
-                // 保证「正文面板」和「就地选择」看到的内容一致。
-                for line in SelectableTextPlanner.lines(from: [block]) {
-                    let base = attributes(for: line.style, palette: palette)
-                    if line.style == .code {
-                        // 代码块不解析行内语法（`**` 在代码里是字面量）
-                        append(line.text + "\n", base)
-                    } else {
-                        result.append(inlineAttributed(line.text, base: base, palette: palette))
-                        result.append(NSAttributedString(string: "\n", attributes: base))
+        let lines = markdown.components(separatedBy: "\n")
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            // 表格块：连续的 | 行。第一行表头，第二行分隔线（跳过），其余为数据行。
+            if trimmed.hasPrefix("|"), trimmed.contains("|") {
+                var tableLines: [String] = []
+                while index < lines.count {
+                    let candidate = lines[index].trimmingCharacters(in: .whitespaces)
+                    guard candidate.hasPrefix("|") else { break }
+                    tableLines.append(candidate)
+                    index += 1
+                }
+                let parsed = tableLines.map { splitRow($0) }
+                guard let header = parsed.first else { continue }
+                let rows = Array(parsed.dropFirst()).filter { row in
+                    // 跳过 | --- | --- | 这种分隔行
+                    !row.allSatisfy { cell in
+                        let c = cell.trimmingCharacters(in: .whitespaces)
+                        return c.isEmpty || c.allSatisfy { $0 == "-" || $0 == ":" }
                     }
                 }
+                appendTable(header: header, rows: rows, palette: palette, into: result)
+                continue
             }
+            appendRaw(line)
+            index += 1
         }
         return result
     }
 
-    /// 行内 Markdown：粗体/斜体/行内代码/链接。
-    ///
-    /// 解析在 DSHKit `InlineMarkdownParser`（确定性、可单测）——Foundation 的
-    /// `AttributedString(markdown:)` 在中文夹 `**` 时会整段失效，不能用于正文。
-    private static func inlineAttributed(_ text: String,
-                                         base: [NSAttributedString.Key: Any],
-                                         palette: Palette) -> NSAttributedString {
-        let runs = InlineMarkdownParser.runs(from: text)
-        guard !runs.isEmpty else { return NSAttributedString(string: text, attributes: base) }
-        let baseFont = (base[.font] as? UIFont) ?? UIFont.preferredFont(forTextStyle: .body)
-        let output = NSMutableAttributedString()
-        for run in runs {
-            var attrs = base
-            var font = baseFont
-            if run.style.contains(.code) {
-                font = UIFont.monospacedSystemFont(ofSize: baseFont.pointSize * 0.94, weight: .regular)
-                attrs[.backgroundColor] = palette.codeBackground
-            } else {
-                var traits: UIFontDescriptor.SymbolicTraits = []
-                if run.style.contains(.bold) { traits.insert(.traitBold) }
-                if run.style.contains(.italic) { traits.insert(.traitItalic) }
-                if !traits.isEmpty,
-                   let descriptor = baseFont.fontDescriptor.withSymbolicTraits(traits) {
-                    font = UIFont(descriptor: descriptor, size: baseFont.pointSize)
-                }
-            }
-            attrs[.font] = font
-            if let link = run.link, let url = URL(string: link) {
-                attrs[.link] = url
-                attrs[.foregroundColor] = palette.link
-            }
-            output.append(NSAttributedString(string: run.text, attributes: attrs))
-        }
-        return output
+    /// 把 `| a | b |` 拆成 ["a", "b"]（去掉首尾空段）。
+    private static func splitRow(_ line: String) -> [String] {
+        var cells = line.components(separatedBy: "|")
+        if cells.first?.trimmingCharacters(in: .whitespaces).isEmpty == true { cells.removeFirst() }
+        if cells.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { cells.removeLast() }
+        return cells.map { $0.trimmingCharacters(in: .whitespaces) }
     }
 
     private static func appendTable(header: [String],
@@ -234,47 +224,4 @@ struct SelectableMessageText: UIViewRepresentable {
         ]))
     }
 
-    private static func attributes(for style: SelectableLine.Style,
-                                   palette: Palette) -> [NSAttributedString.Key: Any] {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 3
-        switch style {
-        case .heading(let level):
-            // 与 SwiftUI 版对齐：H1/H2 用 title3 级别，H3 以下 headline。
-            let textStyle: UIFont.TextStyle
-            switch level {
-            case 1: textStyle = .title2
-            case 2: textStyle = .title3
-            default: textStyle = .headline
-            }
-            let font = UIFont.preferredFont(forTextStyle: textStyle)
-            let weighted = UIFont.systemFont(ofSize: font.pointSize, weight: .semibold)
-            return [.font: weighted,
-                    .foregroundColor: palette.text,
-                    .paragraphStyle: paragraph]
-        case .body:
-            return [.font: UIFont.preferredFont(forTextStyle: .body),
-                    .foregroundColor: palette.text,
-                    .paragraphStyle: paragraph]
-        case .quote:
-            return [.font: UIFont.preferredFont(forTextStyle: .body),
-                    .foregroundColor: palette.secondary,
-                    .paragraphStyle: paragraph]
-        case .code:
-            let body = UIFont.preferredFont(forTextStyle: .body)
-            return [.font: UIFont.monospacedSystemFont(ofSize: body.pointSize * 0.94, weight: .regular),
-                    .foregroundColor: palette.text,
-                    .backgroundColor: palette.codeBackground,
-                    .paragraphStyle: paragraph]
-        case .table:
-            let footnote = UIFont.preferredFont(forTextStyle: .footnote)
-            return [.font: UIFont.monospacedSystemFont(ofSize: footnote.pointSize, weight: .regular),
-                    .foregroundColor: palette.text,
-                    .paragraphStyle: paragraph]
-        case .divider, .image:
-            return [.font: UIFont.preferredFont(forTextStyle: .footnote),
-                    .foregroundColor: palette.secondary,
-                    .paragraphStyle: paragraph]
-        }
-    }
 }
