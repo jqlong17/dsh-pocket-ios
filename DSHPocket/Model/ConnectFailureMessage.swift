@@ -61,9 +61,11 @@ struct ConnectFailureMessage: Equatable {
     /// 是否需要用户重新扫码/重新配对。true 时界面给「重新扫码」入口，而不是让用户原地重试。
     let needsRescan: Bool
 
-    init(error: Error, context: Context = .general) {
+    /// - Parameter address: 出错的那条地址。5xx 的归因要看它是局域网、Tailscale
+    ///   还是 Cloudflare——只有后者会「地址自己变」。不传时按「不确定」处理。
+    init(error: Error, context: Context = .general, address: String? = nil) {
         if let connectionError = error as? ConnectionError {
-            self = Self.from(connectionError, context: context)
+            self = Self.from(connectionError, context: context, address: address)
         } else if let urlError = error as? URLError {
             self = Self.from(urlError)
         } else if error is CancellationError {
@@ -114,7 +116,7 @@ extension ConnectFailureMessage {
 
 private extension ConnectFailureMessage {
     /// DSH 自己抛的连接错误：认证、地址、限流、协议异常。
-    static func from(_ error: ConnectionError, context: Context) -> ConnectFailureMessage {
+    static func from(_ error: ConnectionError, context: Context, address: String? = nil) -> ConnectFailureMessage {
         switch error {
         case .invalidPin:
             switch context {
@@ -137,7 +139,7 @@ private extension ConnectFailureMessage {
         case .invalidURL:
             return addressFormatInvalid()
         case .server(let code):
-            return fromStatusCode(code)
+            return fromStatusCode(code, address: address)
         case .rateLimited(let seconds):
             return Self(.transient,
                         L10n.tf("试得太频繁，电脑暂时挡住了。等 %d 秒再点「连接」就行，不用重新配对。", max(seconds, 1)),
@@ -153,17 +155,24 @@ private extension ConnectFailureMessage {
         }
     }
 
-    /// HTTP 状态码：401/403 是认证，隧道 5xx 是地址换了，其余 5xx 先当暂时性（重试比重新配对更可能有效）。
-    static func fromStatusCode(_ code: Int) -> ConnectFailureMessage {
+    /// HTTP 状态码：401/403 是认证；5xx 要看地址类型——只有 Cloudflare quick tunnel
+    /// 的地址会自己变，局域网 / Tailscale 的 5xx 是「上游 DSH 没响应」，地址仍然有效。
+    static func fromStatusCode(_ code: Int, address: String? = nil) -> ConnectFailureMessage {
         if code == 401 || code == 403 {
             return Self(.auth,
                         L10n.t("登录失效了（电脑可能重启过 DSH，或改过密码）。重新扫一次码，或重新输入访问密码。"),
                         needsRescan: true)
         }
-        if tunnelDownStatusCodes.contains(code) {
+        if DSHConnectFailurePolicy.isAddressStale(status: code, address: address) {
             return Self(.invalidAddress,
                         L10n.tf("电脑的公网隧道连不上（HTTP %d），公网地址多半已经换了。在电脑上重新打开「手机访问」再扫一次码；同一 Wi-Fi 也可以改用局域网地址。", code),
                         needsRescan: true)
+        }
+        if DSHConnectFailurePolicy.isTunnelDownStatus(code) {
+            // 地址没变，是代理后面的 DSH 没起来（插件在上游挂掉时也回 502）。
+            return Self(.transient,
+                        L10n.tf("电脑上的 DSH 没有响应（HTTP %d）。地址本身没变——确认电脑上 DSH 还在运行，或重启 DSH 后再点「连接」。", code),
+                        needsRescan: false)
         }
         if (500..<600).contains(code) {
             return Self(.transient,
@@ -228,8 +237,9 @@ private extension ConnectFailureMessage {
 // MARK: - 诊断与「地址是否已失效」
 
 extension ConnectFailureMessage {
-    /// 公网隧道下线的状态码（Cloudflare quick tunnel 重启后常见）。这些不是网络抖动，是地址已经不能用了。
-    static let tunnelDownStatusCodes: Set<Int> = [502, 503, 504, 520, 521, 522, 523, 524, 530]
+    /// 公网隧道下线的状态码（Cloudflare quick tunnel 重启后常见）。
+    /// 判据的真源在 DSHKit（可单测），这里只是引用，避免两处各写一份。
+    static let tunnelDownStatusCodes = DSHConnectFailurePolicy.tunnelDownStatusCodes
 
     /// 证书类错误：地址对得上的 HTTPS 不该失败，失败基本意味着公网地址换了。
     static let certificateErrorCodes: Set<URLError.Code> = [

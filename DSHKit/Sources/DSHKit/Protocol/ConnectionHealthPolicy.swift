@@ -61,4 +61,19 @@ public enum ConnectionHealthPolicy {
         }
         return .reachable(rttMs: nil)
     }
+
+    /// HTTP 探测的结论。
+    ///
+    /// 关键取舍：**5xx 记为不可达**。502/504 说明代理活着但上游（DSH）没响应，
+    /// 这条路现在用不了；如果按「有 HTTP 应答就算可达」处理，选路会挑中它，
+    /// 用户看到的就是「自动切到一条连不上的路」。与 `probeSessions` 的
+    /// `statusCode < 500` 保持同一判据。
+    ///
+    /// 401/403 仍算可达：服务端应答了，只是没登录态——这属于「能连上，要换票」。
+    public static func summarizeHTTP(statusCode: Int?, rttMs: Int?) -> HealthState {
+        if let statusCode, (500..<600).contains(statusCode) {
+            return .unreachable
+        }
+        return summarize(reachable: true, rttMs: rttMs)
+    }
 }

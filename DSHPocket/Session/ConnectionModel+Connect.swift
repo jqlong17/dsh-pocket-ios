@@ -333,7 +333,7 @@ extension ConnectionModel {
     /// 诊断记录仍写原始错误类型：用户看到的是人话，排查时要的是错误原文，两边都不能少。
     @MainActor
     func applyConnectError(_ error: Error, context: ConnectFailureMessage.Context = .general) {
-        let failure = ConnectFailureMessage(error: error, context: context)
+        let failure = ConnectFailureMessage(error: error, context: context, address: connection.serverAddress)
         connection.addressNeedsRescan = failure.needsRescan
         // 明确回滚：不静默切到别的地址，也不假装还连在新地址上。
         // 之前有旧连接就说明白「仍连着哪台」，没有就置为未连接——两种都必须让用户看见。

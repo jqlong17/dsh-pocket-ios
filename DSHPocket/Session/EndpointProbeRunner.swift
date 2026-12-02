@@ -180,9 +180,13 @@ final class EndpointProbeRunner {
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         let started = Date()
         do {
-            _ = try await URLSession.shared.data(for: request)
+            let (_, response) = try await URLSession.shared.data(for: request)
             let ms = Int(Date().timeIntervalSince(started) * 1000)
-            return (ConnectionHealthPolicy.summarize(reachable: true, rttMs: ms), nil)
+            let status = (response as? HTTPURLResponse)?.statusCode
+            // 5xx 记为不可达：代理活着但上游 DSH 没响应，这条路现在用不了。
+            // 以前只看「有没有抛错」，502 会被当成可达，选路就会挑中它。
+            let state = ConnectionHealthPolicy.summarizeHTTP(statusCode: status, rttMs: ms)
+            return (state, state == .unreachable ? "HTTP \(status ?? -1)" : nil)
         } catch {
             // 把 NSError 的 code 带出来：-1001 超时 / -1004 连不上 / -1022 ATS，
             // 这三者修法完全不同，只显示「不可达」没法判断。

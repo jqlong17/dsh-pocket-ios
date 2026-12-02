@@ -60,35 +60,50 @@ extension ConnectionModel {
         }
     }
 
-    /// 并发探测一组地址，返回第一个可用的（Happy Eyeballs 思路）。
+    /// 挑一条可用地址：**局域网优先**，同组内选 RTT 最低。
     ///
-    /// 为什么不再串行：以前切 host 是「逐条探 + 失败再换票 + 再探」，
-    /// 每条都要等默认超时；局域网不通时要等几十秒，界面就像卡住（2026-11-25 反馈）。
-    /// 现在各地址同时探，谁先通就用谁，单条探针 3 秒超时。
+    /// 为什么不再「谁先返回用谁」：竞速下一条 502 的 Tailscale 可能比局域网先返回，
+    /// 于是切主机时把用户从局域网拽到公网（2026-12-02 真机：手动切局域网又跳回 Tailscale）。
+    /// 现在的顺序：先并发探局域网（1.2s 上限），全不可达才探其余地址（3s）。
+    /// 代价是离网时最多多等 1.2s；换来的是「在同一 Wi-Fi 就一定走局域网」。
     func firstReachableEndpoint(among endpoints: [SavedEndpoint], timeout: TimeInterval = 3) async -> SavedEndpoint? {
-        await withTaskGroup(of: (SavedEndpoint, Bool).self) { group in
+        let lan = endpoints.filter { $0.kind == .lan }
+        let others = endpoints.filter { $0.kind != .lan }
+        // 局域网要么毫秒级回应，要么根本不在这个网里：给它更短的超时，
+        // 免得在外面时白等满 3 秒（2026-11-25 反馈切 Tailscale 要 5 秒）。
+        if let best = await fastestReachable(among: lan, timeout: min(timeout, 1.2)) {
+            return best
+        }
+        return await fastestReachable(among: others, timeout: timeout)
+    }
+
+    /// 并发探测一组地址，返回 RTT 最低的可达地址（没有 RTT 的排最后）。
+    private func fastestReachable(among endpoints: [SavedEndpoint], timeout: TimeInterval) async -> SavedEndpoint? {
+        guard !endpoints.isEmpty else { return nil }
+        var candidates: [RouteCandidate] = []
+        await withTaskGroup(of: (SavedEndpoint, Bool, Int).self) { group in
             for endpoint in endpoints {
                 group.addTask { @MainActor in
-                    guard let url = try? Self.serverURL(from: endpoint.address) else { return (endpoint, false) }
+                    guard let url = try? Self.serverURL(from: endpoint.address) else { return (endpoint, false, 0) }
                     let started = Date()
-                    // 局域网要么毫秒级回应，要么根本不在这个网里：给它更短的超时，
-                    // 免得在外面时白等满 3 秒（2026-11-25 反馈切 Tailscale 要 5 秒）。
-                    let effective = endpoint.kind == .lan ? min(timeout, 1.2) : timeout
-                    let ok = await self.probeSessionsFast(at: url, timeout: effective)
+                    let ok = await self.probeSessionsFast(at: url, timeout: timeout)
                     let ms = Int(Date().timeIntervalSince(started) * 1000)
                     // 计时落盘：切换快不快，看这几行就够（DiagFileLog 可 devicectl 拷出）。
                     DiagFileLog.log("probe \(endpoint.kind.label) ok=\(ok) \(ms)ms")
-                    return (endpoint, ok)
+                    return (endpoint, ok, ms)
                 }
             }
-            for await (endpoint, ok) in group {
-                if ok {
-                    group.cancelAll()
-                    return endpoint
-                }
+            for await (endpoint, ok, ms) in group {
+                candidates.append(RouteCandidate(
+                    address: endpoint.address,
+                    kind: DSHEndpointKind(rawValue: endpoint.kind.rawValue) ?? .custom,
+                    reachable: ok,
+                    rttMs: ok ? ms : nil
+                ))
             }
-            return nil
         }
+        guard let address = RoutePolicy.choose(from: candidates, preference: .lanFirst) else { return nil }
+        return endpoints.first { $0.address == address }
     }
 
     /// 带超时的会话探测：用「任务竞速」而不是改 URLSession 配置，

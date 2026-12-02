@@ -303,6 +303,7 @@ enum L10n {
         "字号只影响对话正文，不影响列表与按钮。": "Text size only affects message bodies, not lists or buttons.",
         "所有对话内容只在你的手机和电脑之间传输，不经过第三方服务器。": "Conversations travel only between your phone and your computer — never through a third-party server.",
         "连不上时把诊断信息复制发给开发者，能省掉一轮来回。": "When a connection fails, copy the diagnostics and send them to the developer to skip a round trip.",
+        "电脑上的 DSH 没有响应（HTTP %d）。地址本身没变——确认电脑上 DSH 还在运行，或重启 DSH 后再点「连接」。": "DSH on your computer isn't responding (HTTP %d). The address itself is still valid — make sure DSH is running (or restart it), then tap Connect again.",
         "电脑那边回了错误：%@。先点「连接」重试一次；反复出现就回电脑重新扫码配对。": "Your computer reported: %@. Tap Connect once more; if it repeats, re-pair from the computer.",
         "登录失效了（电脑可能重启过 DSH，或改过密码）。重新扫一次码，或重新输入访问密码。": "Your sign-in expired (DSH may have restarted, or the PIN changed). Scan the code again, or re-enter the access PIN.",
         "网络暂时不通。等几秒再点「连接」就行，不用重新配对。": "The network is temporarily unavailable. Wait a few seconds and tap Connect again — no need to re-pair.",

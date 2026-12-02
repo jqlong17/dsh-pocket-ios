@@ -60,4 +60,24 @@ final class ConnectionHealthPolicyTests: XCTestCase {
         XCTAssertEqual(ConnectionHealthPolicy.summarize(reachable: true, rttMs: 999_999),
                        .reachable(rttMs: nil))
     }
+
+    // MARK: - HTTP 探测：5xx 不可达
+
+    func testHTTP5xxIsUnreachable() {
+        // 代理活着但上游 DSH 没响应：有 HTTP 应答 ≠ 这条路能用。
+        // 若记为可达，选路会挑中 502 的 Tailscale，把用户从局域网拽走。
+        XCTAssertEqual(ConnectionHealthPolicy.summarizeHTTP(statusCode: 502, rttMs: 30), .unreachable)
+        XCTAssertEqual(ConnectionHealthPolicy.summarizeHTTP(statusCode: 504, rttMs: 30), .unreachable)
+    }
+
+    func testHTTP401IsReachable() {
+        // 401 是「服务端应答了，只是没登录态」——这条路是通的。
+        XCTAssertEqual(ConnectionHealthPolicy.summarizeHTTP(statusCode: 401, rttMs: 20),
+                       .reachable(rttMs: 20))
+    }
+
+    func testHTTP2xxKeepsRTT() {
+        XCTAssertEqual(ConnectionHealthPolicy.summarizeHTTP(statusCode: 200, rttMs: 12),
+                       .reachable(rttMs: 12))
+    }
 }

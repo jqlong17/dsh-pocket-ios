@@ -56,6 +56,14 @@ final class RoutePolicyTests: XCTestCase {
         XCTAssertNil(RoutePolicy.choose(from: [], preference: .lanFirst))
     }
 
+    /// 回归（2026-12-02 真机）：手动切局域网后又跳回 Tailscale。
+    /// 根因是探测把 502 当成「可达」，选路就挑中了它。修完后 502 的路必须落选。
+    func test502RouteIsNeverChosen() {
+        let lan = candidate("http://10.56.167.232:3091", kind: .lan, reachable: false, rtt: nil)
+        let ts502 = candidate("https://ruskamacbook-pro.tail619842.ts.net", kind: .publicNetwork, reachable: false, rtt: 30)
+        XCTAssertNil(RoutePolicy.choose(from: [lan, ts502], preference: .lanFirst))
+    }
+
     func testTieIsStable() {
         // 同 RTT 时必须稳定（按地址排序），否则每次选到不同地址会让 UI 抖动。
         let a = candidate("https://b.ts.net", kind: .publicNetwork, reachable: true, rtt: 20)
