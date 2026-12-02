@@ -32,6 +32,8 @@ extension ConnectionModel {
         for record in records {
             switch record {
             case .step(let step):
+                // 精简模式不上屏过程；只保留问答调用（卡片需要）。
+                guard showToolProcess || step.isQuestionCall else { continue }
                 applyStep(step)
             case .title(_, let title):
                 if !title.isEmpty { updateSessionTitle(title) }

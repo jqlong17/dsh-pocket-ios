@@ -305,7 +305,7 @@ final class SyncCoordinatorTests: XCTestCase {
         let initial = DSHDecoding.page(fromValue: ["records": [[
             "event": ["type": "user/message", "seq": 100,
                       "data": ["content": [["type": "text", "text": "新"]], "source": ["kind": "user"]]]
-        ]], "hasMore": true])
+        ]], "hasMore": false])
         let older = DSHDecoding.page(fromValue: ["records": [[
             "event": ["type": "user/message", "seq": 50,
                       "data": ["content": [["type": "text", "text": "旧"]], "source": ["kind": "user"]]]
@@ -463,5 +463,84 @@ extension SyncCoordinatorTests {
         await waitUntil("baseline loaded") { await box.all().contains { $0 == .baselineLoaded } }
         await coordinator.stop()
         task.cancel()
+    }
+}
+
+extension SyncCoordinatorTests {
+    // 更早一页必须用「历史页大小」，不是旧的 10 条——
+    // 10 条消息在工具密集的会话里可能一条可见内容都没有（2026-12-02）。
+    func testOlderPageUsesHistoryPageSize() async throws {
+        let page = DSHDecoding.page(fromValue: try fixtureJSON("session_page"))
+        let transport = MockSyncTransport(connections: [MockSyncConnection()], snapshotPage: { _ in page })
+        let config = SyncConfig(historyPageSize: 100)
+        let coordinator = SessionSyncCoordinator(sessionId: "s", transport: transport,
+                                                 config: config, clock: FakeSyncClock(mode: .never))
+        await coordinator.start()
+        await waitUntil("history") { await coordinator.currentMessages().count >= 3 }
+        await coordinator.loadOlder()
+        XCTAssertEqual(transport.lastOlderPageMaxMessages, 100)
+        await coordinator.stop()
+    }
+}
+
+extension SyncCoordinatorTests {
+    private func page(_ records: [[String: Any]], hasMore: Bool = false) -> DSHSessionPage {
+        DSHDecoding.page(fromValue: ["records": records, "hasMore": hasMore])
+    }
+
+    private func toolCallRecord(seq: Int, name: String) -> [String: Any] {
+        ["type": "event",
+         "event": ["type": "tool/call", "seq": seq,
+                   "data": ["turn": 1, "step": 1, "callId": "c\(seq)", "name": name,
+                            "arguments": "{}"]]]
+    }
+
+    private func userRecord(seq: Int, text: String) -> [String: Any] {
+        ["type": "event",
+         "event": ["type": "user/message", "seq": seq,
+                   "data": ["content": [["type": "text", "text": text]],
+                            "source": ["kind": "user"]]]]
+    }
+
+    // 精简模式：历史里的工具步骤不保留（不上屏、不占内存），消息照常
+    func testCompactBaselineSkipsToolSteps() async throws {
+        let records = [toolCallRecord(seq: 10, name: "bash"), userRecord(seq: 11, text: "你好")]
+        let transport = MockSyncTransport(connections: [MockSyncConnection()],
+                                          snapshotPage: { _ in self.page(records) })
+        let config = SyncConfig(historyIncludesSteps: false)
+        let coordinator = SessionSyncCoordinator(sessionId: "s", transport: transport,
+                                                 config: config, clock: FakeSyncClock(mode: .never))
+        await coordinator.start()
+        await waitUntil("message") { await coordinator.currentMessages().count == 1 }
+        let steps = await coordinator.currentSteps()
+        XCTAssertTrue(steps.isEmpty, "精简模式不该保留工具步骤")
+        await coordinator.stop()
+    }
+
+    // 但问答调用必须留下：它是需要用户操作的卡片，不是「过程」
+    func testCompactBaselineKeepsQuestionCalls() async throws {
+        let records = [toolCallRecord(seq: 10, name: "ask_user_question"),
+                       userRecord(seq: 11, text: "你好")]
+        let transport = MockSyncTransport(connections: [MockSyncConnection()],
+                                          snapshotPage: { _ in self.page(records) })
+        let config = SyncConfig(historyIncludesSteps: false)
+        let coordinator = SessionSyncCoordinator(sessionId: "s", transport: transport,
+                                                 config: config, clock: FakeSyncClock(mode: .never))
+        await coordinator.start()
+        await waitUntil("question step") { await coordinator.currentSteps().count == 1 }
+        await coordinator.stop()
+    }
+
+    // 完整模式：步骤照常保留
+    func testFullModeKeepsToolSteps() async throws {
+        let records = [toolCallRecord(seq: 10, name: "bash"), userRecord(seq: 11, text: "你好")]
+        let transport = MockSyncTransport(connections: [MockSyncConnection()],
+                                          snapshotPage: { _ in self.page(records) })
+        let config = SyncConfig(historyIncludesSteps: true)
+        let coordinator = SessionSyncCoordinator(sessionId: "s", transport: transport,
+                                                 config: config, clock: FakeSyncClock(mode: .never))
+        await coordinator.start()
+        await waitUntil("steps") { await coordinator.currentSteps().count == 1 }
+        await coordinator.stop()
     }
 }

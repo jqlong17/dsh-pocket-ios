@@ -31,7 +31,16 @@ public enum SessionUpdate: Equatable, Sendable {
 }
 
 public struct SyncConfig: Sendable {
+    /// follow 首屏的消息上限。**故意比历史页小**：WS 单帧太大在公网隧道上会被拒，
+    /// 而历史由 HTTP 基线负责，不需要让首帧背。
     public var maxMessages: Int
+    /// HTTP 历史页（基线 / 更早一页）的消息上限。配合 `SessionPageQuery.turnWindow`，
+    /// 保证一页至少能跨过两轮，不会取回一整页「只有工具调用」的助手消息。
+    public var historyPageSize: Int
+    /// 历史页是否保留过程步骤（工具调用/结果）。
+    /// 精简模式（不显示过程）下置 false：这些步骤既不上屏也不参与分组，只占内存和首帧时间。
+    /// 问答调用例外，始终保留（见 `DSHStepEvent.isQuestionCall`）。
+    public var historyIncludesSteps: Bool
     public var watchdog: Duration
     public var baseBackoff: Duration
     public var maxBackoff: Duration
@@ -41,12 +50,16 @@ public struct SyncConfig: Sendable {
     public var fetchHTTPBaseline: Bool
 
     public init(maxMessages: Int = 30,
+                historyPageSize: Int = 100,
+                historyIncludesSteps: Bool = true,
                 watchdog: Duration = .seconds(25),
                 baseBackoff: Duration = .seconds(1),
                 maxBackoff: Duration = .seconds(15),
                 pollInterval: Duration = .seconds(5),
                 fetchHTTPBaseline: Bool = true) {
         self.maxMessages = maxMessages
+        self.historyPageSize = historyPageSize
+        self.historyIncludesSteps = historyIncludesSteps
         self.watchdog = watchdog
         self.baseBackoff = baseBackoff
         self.maxBackoff = maxBackoff
@@ -86,4 +99,15 @@ public protocol SyncTransport: Sendable {
     func snapshotPage(sessionId: String, maxMessages: Int) async throws -> DSHSessionPage
     func openFollow(sessionId: String, maxMessages: Int) async throws -> DSHWebSocketConnection
     func olderPage(sessionId: String, beforeSeq: Int, maxMessages: Int) async throws -> DSHSessionPage
+}
+
+
+/// 重连退避：指数增长、封顶、至少 1 秒。
+/// 抽成纯函数是为了单测（协调器里只保留调用）。
+public enum SyncBackoff {
+    public static func delay(attempt: Int, max maxBackoff: Duration) -> Duration {
+        let seconds = min(pow(2.0, Double(max(0, attempt - 1))),
+                          Double(maxBackoff.components.seconds))
+        return .seconds(max(seconds, 1))
+    }
 }

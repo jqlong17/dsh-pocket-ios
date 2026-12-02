@@ -145,13 +145,11 @@ public final class DSHClient: @unchecked Sendable {
 
     public func page(sessionId: String, maxMessages: Int,
                      beforeSeq: Int? = nil, throughSeq: Int? = nil) async throws -> DSHSessionPage {
-        var request: [String: Any] = [
-            "address": ["kind": "session", "sessionId": sessionId],
-            "maxMessages": maxMessages
-        ]
-        // 分页游标：beforeSeq 是"更早一页"的排他上界（DSH SessionPageRequest）。
-        if let beforeSeq { request["beforeSeq"] = beforeSeq }
-        if let throughSeq { request["throughSeq"] = throughSeq }
+        // 分页参数在 DSHKit（可测）：必须带 turnWindow，否则工具密集的会话取不回可读历史。
+        let request = SessionPageQuery.request(sessionId: sessionId,
+                                               maxMessages: maxMessages,
+                                               beforeSeq: beforeSeq,
+                                               throughSeq: throughSeq)
         let value = try await rpc(method: "session/page", args: ["request": request])
         return DSHDecoding.page(fromValue: value, requestedMax: maxMessages)
     }

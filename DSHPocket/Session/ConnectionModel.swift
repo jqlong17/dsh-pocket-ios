@@ -119,6 +119,10 @@ final class ConnectionModel {
 
     /// 只同步最近的消息：公网隧道对 WebSocket 单帧大小有限制，长会话全量同步会被拒。
     static let conversationMessageLimit = 24
+    /// HTTP 历史页的消息上限。24 太小：一个工具密集的轮次就能占满，
+    /// 而其中多数助手消息没有正文（只有工具调用），解码后会被丢弃 —— 历史看起来就是空的。
+    /// 配合 DSHKit 的 `SessionPageQuery.turnWindow`，一页至少跨两轮（2026-12-02 真机）。
+    static let historyPageLimit = 100
     /// 内存里保留的消息总数硬上限（约 12 轮：用户一句 + 助手一段）。
     ///
     /// 为什么必须硬裁：SwiftUI 的 `LazyVStack` 只延迟**创建**、不回收**已创建**的视图。

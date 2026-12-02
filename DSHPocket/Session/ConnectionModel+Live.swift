@@ -239,6 +239,9 @@ extension ConnectionModel {
         conversation.coordinatorTask?.cancel()
         if let old = conversation.coordinator { Task { await old.stop() } }
         let config = SyncConfig(maxMessages: Self.conversationMessageLimit,
+                                historyPageSize: Self.historyPageLimit,
+                                // 精简模式（不显示过程）不保留历史里的工具调用：不上屏、只占内存。
+                                historyIncludesSteps: showToolProcess,
                                 watchdog: .seconds(25),
                                 baseBackoff: .seconds(1),
                                 maxBackoff: .seconds(15),

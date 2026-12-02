@@ -69,26 +69,37 @@ public actor SessionSyncCoordinator {
     }
 
     /// 一次上滑取多少条消息（含用户消息与助手回复）。
-    public static let olderPageSize = 10
+    public static let olderPageSize = 100
 
     public func loadOlder() async {
         guard let oldest = messages.map(\.sequence).min() else { return }
         olderPageRequests += 1
         let before = messages.count
-        do {
-            let page = try await transport.olderPage(sessionId: sessionId,
-                                                    beforeSeq: oldest,
-                                                    maxMessages: Self.olderPageSize)
-            applyPage(page, emitSnapshot: false)
-            // 判据只认「有没有真的变多」：服务端 hasMore 不可靠、
-            // 「是否满页」也不可靠（请求 24 条可能只回 13 条）。
-            // 取到东西就还能继续往上翻；取不到才算真到底。
-            hasMoreOlder = messages.count > before
-            emit(.hasMore(hasMoreOlder))
-        } catch {
-            // 分页失败不改变连接状态，等待下一次触发。
-            emit(.hasMore(true))
+        var cursor = oldest
+        var pages = 0
+
+        // 一页「消息」可能全是工具调用（没有气泡）。只翻一页就判定到底，
+        // 表现就是「上滑加载不出历史」（2026-12-02 真机）。
+        // 所以：一直翻到出现新的可见消息，或页数用完，或真的到底。
+        while pages < Self.olderPageBudget, messages.count == before {
+            do {
+                let page = try await transport.olderPage(sessionId: sessionId,
+                                                         beforeSeq: cursor,
+                                                         maxMessages: config.historyPageSize)
+                mergePage(page)
+                pages += 1
+                guard let next = page.minSequence, next < cursor, page.hasMore else { break }
+                cursor = next
+            } catch {
+                // 分页失败不改变连接状态，等待下一次触发。
+                emit(.hasMore(true))
+                return
+            }
         }
+
+        hasMoreOlder = messages.count > before
+        emit(.messages(messages.sorted { $0.sequence < $1.sequence }))
+        emit(.hasMore(hasMoreOlder))
     }
 
     /// App 在收到 turn/start（或发送确认）时置 true，turn/end 时置 false。
@@ -116,9 +127,13 @@ public actor SessionSyncCoordinator {
                 setState(.connected)
                 attempt = 0
                 // HTTP 基线：历史的主要来源。失败后重试一次，仍失败要发信号（不再静默）。
+                // **不阻塞接收循环**：基线可能要翻几页、失败还要重试，
+                // 同步等它会让实时帧（正在生成的回复）被推迟——基线在后台补即可。
                 // 已有缓存的会话不再走这一趟：少一次整页拉取，WS 快照足够补齐。
                 if config.fetchHTTPBaseline {
-                    await loadBaseline(emitSnapshotOnSuccess: !emittedSnapshot)
+                    Task { [weak self] in
+                        await self?.loadBaseline(emitSnapshotOnSuccess: !(self?.emittedSnapshot ?? false))
+                    }
                 }
                 try await receiveLoop(connection)
             } catch {
@@ -135,8 +150,7 @@ public actor SessionSyncCoordinator {
     }
 
     private func backoffDelay(attempt: Int) -> Duration {
-        let seconds = min(pow(2.0, Double(max(0, attempt - 1))), Double(config.maxBackoff.components.seconds))
-        return .seconds(max(seconds, 1))
+        SyncBackoff.delay(attempt: attempt, max: config.maxBackoff)
     }
 
     // MARK: - HTTP 基线
@@ -144,6 +158,12 @@ public actor SessionSyncCoordinator {
     /// 基线重试次数（首次 + 1 次重试）。真机失败多是一次握手/隧道抖动，再给一次机会能救回绝大多数；
     /// 不无限重试：弱网下会持续打服务器，而且用户还有手动的「重试」入口。
     private static let baselineRetries = 2
+    /// 基线一次取到「至少这么多条可见消息」才算够一屏（工具调用不计数）。
+    private static let baselineVisibleTarget = 20
+    /// 基线最多连续取几页，防止弱网下无限翻。
+    private static let baselinePageBudget = 3
+    /// 上滑一次最多连续翻几页去找「新的可见消息」。
+    private static let olderPageBudget = 3
     /// 两次尝试之间的间隔。用协调器的 `clock` 而不是 `Task.sleep`，单测里才能瞬时完成。
     private static let baselineRetryDelay: Duration = .milliseconds(300)
 
@@ -154,21 +174,54 @@ public actor SessionSyncCoordinator {
     /// 用户会以为历史丢了——这是本产品最伤信任的一类故障。
     private func loadBaseline(emitSnapshotOnSuccess: Bool) async {
         var lastError: Error?
-        for attempt in 1...Self.baselineRetries {
+        var fetched = 0
+        var hasMore = false
+        var cursor: Int?
+
+        // 第一页失败重试；后续页失败就停——已经取到的历史仍然是有效的。
+        for pageIndex in 1...Self.baselinePageBudget {
             do {
-                let page = try await transport.snapshotPage(sessionId: sessionId,
-                                                            maxMessages: config.maxMessages)
-                applyPage(page, emitSnapshot: emitSnapshotOnSuccess && !emittedSnapshot)
-                emit(.baselineLoaded)
-                return
+                let page: DSHSessionPage
+                if let cursor {
+                    page = try await transport.olderPage(sessionId: sessionId,
+                                                         beforeSeq: cursor,
+                                                         maxMessages: config.historyPageSize)
+                } else {
+                    page = try await transport.snapshotPage(sessionId: sessionId,
+                                                            maxMessages: config.historyPageSize)
+                }
+                mergePage(page)
+                fetched += 1
+                hasMore = page.hasMore
+                if !page.hasMore { break }
+                // 工具密集的轮次会占满一页「消息」却不产生可见气泡，
+                // 所以判据是**可见消息**够不够一屏，不是页数。
+                if messages.count >= Self.baselineVisibleTarget { break }
+                guard pageIndex < Self.baselinePageBudget else { break }
+                guard let oldest = page.minSequence, oldest < (cursor ?? Int.max) else { break }
+                cursor = oldest
             } catch {
                 lastError = error
-                if attempt < Self.baselineRetries {
-                    try? await clock.sleep(Self.baselineRetryDelay)
-                }
+                // 后续页失败就停：已经取到的历史仍然有效。第一页最多尝试 baselineRetries 次。
+                if fetched > 0 { break }
+                guard pageIndex < Self.baselineRetries else { break }
+                try? await clock.sleep(Self.baselineRetryDelay)
             }
         }
-        emit(.baselineFailed(reason: String(describing: lastError ?? SyncError.timeout)))
+
+        guard fetched > 0 else {
+            emit(.baselineFailed(reason: String(describing: lastError ?? SyncError.timeout)))
+            return
+        }
+        let sorted = messages.sorted { $0.sequence < $1.sequence }
+        if emitSnapshotOnSuccess, !emittedSnapshot {
+            emittedSnapshot = true
+            hasMoreOlder = hasMore
+            emit(.snapshot(messages: sorted, steps: steps, hasMore: hasMore))
+        } else {
+            emit(.messages(sorted))
+        }
+        emit(.baselineLoaded)
     }
 
     /// 用户点「重试」时调用：只补历史，不重连、不清空已经显示的消息。
@@ -226,15 +279,23 @@ public actor SessionSyncCoordinator {
         try applyEvent(event)
     }
 
-    private func applyPage(_ page: DSHSessionPage, emitSnapshot: Bool) {
+    /// 只合并，不发射——连续取多页时用，最后统一发一次快照，避免中途的半截列表。
+    private func mergePage(_ page: DSHSessionPage) {
         for record in page.records {
             switch record {
             case .message(let message): mergeMessage(message)
-            case .step(let step): mergeStep(step)
+            case .step(let step):
+                // 精简模式不保留过程步骤；问答调用除外（它是需要用户操作的卡片）。
+                guard config.historyIncludesSteps || step.isQuestionCall else { continue }
+                mergeStep(step)
             case .title(let seq, let title): emit(.title(seq: seq, title: title))
             case .unknown: break
             }
         }
+    }
+
+    private func applyPage(_ page: DSHSessionPage, emitSnapshot: Bool) {
+        mergePage(page)
         if emitSnapshot {
             emittedSnapshot = true
             hasMoreOlder = page.hasMore

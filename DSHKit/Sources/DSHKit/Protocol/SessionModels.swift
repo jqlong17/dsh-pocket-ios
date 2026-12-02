@@ -115,6 +115,15 @@ public enum DSHStepEvent: Equatable, Sendable {
     case turnStart(seq: Int, turn: Int)
     case turnEnd(seq: Int, turn: Int, failure: DSHTurnFailure?)
 
+    /// 是否是问答卡的调用（`ask_user_question`）。
+    ///
+    /// 用途：精简模式不保留过程步骤，但问答卡不是「过程」——它是需要用户操作的卡片，
+    /// 历史里的这类调用必须留下，否则重新打开会话时待答卡片会消失。
+    public var isQuestionCall: Bool {
+        if case .toolCall(_, _, _, let name, _, _) = self { return name == "ask_user_question" }
+        return false
+    }
+
     /// 事件在会话里的序号。分页按序号切时用得到。
     public var sequence: Int {
         switch self {
@@ -150,4 +159,22 @@ public enum DSHStreamFrame: Equatable, Sendable {
     case textDelta(attemptId: String, index: Int, text: String)
     case end(attemptId: String, outcome: String?)
     case other
+}
+
+
+public extension DSHSessionPage {
+    /// 一页里最小的事件序号；没有可用记录时返回 nil（`beforeSeq` 游标用）。
+    ///
+    /// 放在协议层而不是协调器里：它只依赖记录本身，可单测，
+    /// 也让「翻页游标」这件事有一个明确的名字（2026-12-02 分页修复）。
+    var minSequence: Int? {
+        records.compactMap { record -> Int? in
+            switch record {
+            case .message(let message): return message.sequence
+            case .step(let step): return step.sequence
+            case .title(let seq, _): return seq
+            case .unknown: return nil
+            }
+        }.min()
+    }
 }

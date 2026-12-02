@@ -37,8 +37,9 @@ extension ConnectionModel {
                 return
             }
             do {
-                let address: [String: Any] = ["kind": "session", "sessionId": session.sessionId]
-                let page = try await rpcClient.rpcAdapted("session/page", args: ["request": ["address": address, "maxMessages": Self.conversationMessageLimit]])
+                let request = SessionPageQuery.request(sessionId: session.sessionId,
+                                                       maxMessages: Self.historyPageLimit)
+                let page = try await rpcClient.rpcAdapted("session/page", args: ["request": request])
                 // await 期间可能已切换会话，返回后必须再校验，否则旧会话消息会串进当前会话。
                 guard !Task.isCancelled,
                       activeConversation?.sessionId == session.sessionId,

@@ -29,6 +29,7 @@ final class MockSyncTransport: SyncTransport, @unchecked Sendable {
     private(set) var openCount = 0
     private(set) var snapshotPageCalls = 0
     private(set) var olderPageCalls = 0
+    private(set) var lastOlderPageMaxMessages = 0
     private var olderPages: [DSHSessionPage]
 
     init(connections: [MockSyncConnection] = [MockSyncConnection()],
@@ -55,6 +56,7 @@ final class MockSyncTransport: SyncTransport, @unchecked Sendable {
 
     func olderPage(sessionId: String, beforeSeq: Int, maxMessages: Int) async throws -> DSHSessionPage {
         olderPageCalls += 1
+        lastOlderPageMaxMessages = maxMessages
         guard !olderPages.isEmpty else { return DSHSessionPage(records: [], hasMore: false) }
         return olderPages.removeFirst()
     }

@@ -162,8 +162,9 @@ extension ConnectionModel {
     @MainActor
     func loadHistory(_ session: PocketSession, token: UUID? = nil) async {
         do {
-            let address: [String: Any] = ["kind": "session", "sessionId": session.sessionId]
-            let page = try await rpcClient.rpcAdapted("session/page", args: ["request": ["address": address, "maxMessages": Self.conversationMessageLimit]])
+            let request = SessionPageQuery.request(sessionId: session.sessionId,
+                                                   maxMessages: Self.historyPageLimit)
+            let page = try await rpcClient.rpcAdapted("session/page", args: ["request": request])
             if let token, token != conversationToken { return }
             guard activeConversation?.sessionId == session.sessionId,
                   sessionStore.selected?.sessionId == session.sessionId else { return }
