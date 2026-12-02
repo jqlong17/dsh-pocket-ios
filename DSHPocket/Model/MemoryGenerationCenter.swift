@@ -100,7 +100,7 @@ final class MemoryGenerationCenter {
                 )
             } catch let failure as MemoryAPIFailure {
                 lastError = failure
-                if case let .server(code, _) = failure, code == "bad-body", attempt == 0 {
+                if case let .server(code, _) = failure, MemoryGenerationRetry.shouldRetry(code: code), attempt == 0 {
                     try? await Task.sleep(for: .milliseconds(1500))
                     continue
                 }

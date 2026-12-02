@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / 'DSHPocket'
-LOCALIZATION = APP / 'Support' / 'Localization.swift'
+LOCALIZATION_FILES = sorted((APP / 'Support').glob('Localization*.swift'))
 BASELINE = ROOT / 'scripts' / 'l10n-baseline.txt'
 
 LITERAL = re.compile(r'L10n\.t\("((?:[^"\\]|\\.)*)"\)')
@@ -32,9 +32,12 @@ def collect_strings():
 
 
 def collect_translations():
-    src = LOCALIZATION.read_text(errors='ignore')
-    # en 字典的 key 是中文；只要有 "{中文}": 就算已映射
-    return {m.group(1) for m in re.finditer(r'^\s*"((?:[^"\\]|\\.)*)"\s*:', src, re.M)}
+    translated = set()
+    # en 字典可能拆在 Localization*.swift 里；key 是中文，有 "{中文}": 就算已映射。
+    for path in LOCALIZATION_FILES:
+        src = path.read_text(errors='ignore')
+        translated |= {m.group(1) for m in re.finditer(r'^\s*"((?:[^"\\]|\\.)*)"\s*:', src, re.M)}
+    return translated
 
 
 def main(argv):
@@ -61,7 +64,7 @@ def main(argv):
         print(f'  ❌ 新增 {len(new_missing)} 条未翻译：')
         for item in new_missing[:10]:
             print(f'     - {item[:60]}')
-        print('     → 在 Localization.swift 的 en 字典里补上，或改文案避免新字符串')
+        print('     → 在 Localization*.swift 的 en 字典里补上，或改文案避免新字符串')
         return 1
     print('  ✅ 没有新增未翻译文案')
     return 0

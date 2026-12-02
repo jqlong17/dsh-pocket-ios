@@ -14,6 +14,8 @@ import { homedir } from 'node:os'
 export const MEMORY_PROMPT_PATH = join(homedir(), '.dsh', 'dsh-pocket-ios', 'memory-prompt.md')
 /** 生成失败（0 条）时把模型原始输出留在这里，方便排查。 */
 const GENERATE_DEBUG_PATH = join(homedir(), '.dsh', 'dsh-pocket-ios', 'memory-generate-last.txt')
+/** 推理模型的长会话很容易把预算花光；900 实测一个字都不剩。 */
+export const GENERATE_MAX_TOKENS = 4000
 
 /** 记忆的价值判断：四道门都过了才值得写。文件缺失时用它兜底。 */
 export const BASE_SYSTEM_PROMPT = [
@@ -317,8 +319,7 @@ export async function generateMemoryCandidates(ctx, {
     model: selection.model,
     system: systemPromptFor(scope, basePrompt),
     messages: [{ role: 'user', content: [{ type: 'text', text: buildUserContent({ existing, transcript }) }] }],
-    // 推理模型会先把预算花在 reasoning 上；900 在长会话里会一个字都不剩。
-    maxTokens: 4000,
+    maxTokens: GENERATE_MAX_TOKENS,
     temperature: 0.2,
     ...(signal === undefined ? {} : { signal }),
   })
@@ -334,6 +335,19 @@ export async function generateMemoryCandidates(ctx, {
         throw new Error(chunk.reason.failure?.message ?? '模型调用失败')
       }
     }
+  }
+  if (!output.trim()) {
+    try {
+      await mkdir(dirname(GENERATE_DEBUG_PATH), { recursive: true })
+      await writeFile(GENERATE_DEBUG_PATH, output, 'utf8')
+    } catch {
+      // 调试文件写不出来不影响结果。
+    }
+    await log?.(`memory generate: empty output, prompt=${promptSource}, finish=${finishReason?.kind ?? 'none'}, usage=${usage ? `${usage.inputTokens ?? '?'}/${usage.outputTokens ?? '?'}` : '-'}`)
+    if (finishReason?.kind === 'max-tokens') {
+      throw new Error(`模型在 ${GENERATE_MAX_TOKENS} token 预算内没有输出正文（finish=max-tokens）`)
+    }
+    throw new Error('模型没有返回任何内容')
   }
   const candidates = parseCandidates(output, maxEntries)
   if (candidates.length === 0) {

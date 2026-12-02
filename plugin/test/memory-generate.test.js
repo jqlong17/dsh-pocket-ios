@@ -6,6 +6,7 @@ import path from 'node:path'
 
 import {
   BASE_SYSTEM_PROMPT,
+  GENERATE_MAX_TOKENS,
   buildTranscript,
   generateMemoryCandidates,
   loadBasePrompt,
@@ -162,6 +163,8 @@ test('generateMemoryCandidates includes existing memories and scope guidance', a
   })
   assert.match(captured.system, /TEST PROMPT/)
   assert.match(captured.system, /Target: project memory/)
+  assert.equal(captured.maxTokens, GENERATE_MAX_TOKENS)
+  assert.ok(captured.maxTokens >= 4000)
   assert.match(captured.messages[0].content[0].text, /## Already remembered/)
   assert.match(captured.messages[0].content[0].text, /- 先给结论/)
   assert.match(captured.messages[0].content[0].text, /## Conversation/)
@@ -197,4 +200,40 @@ test('over-long entries are trimmed at a punctuation instead of dropped', () => 
 
 test('broken JSON with missing brackets falls back to quoted strings', () => {
   assert.deepEqual(parseCandidates('["先给结论", "用 pnpm"'), ['先给结论', '用 pnpm'])
+})
+
+test('an empty max-tokens stream fails with a budget error', async () => {
+  const llm = {
+    stream() {
+      return (async function* () {
+        yield { type: 'finish', reason: { kind: 'max-tokens' } }
+      })()
+    },
+  }
+  const agent = { model: { current: () => ({ provider: 'p', model: 'm' }) }, options: {} }
+  const ctx = {
+    get: (name) => name === 'llm' ? llm : name === 'agents' ? { get: () => agent, list: () => [agent] } : undefined,
+  }
+  await assert.rejects(
+    generateMemoryCandidates(ctx, { messages: [{ role: 'user', text: '长对话' }], promptPath: tempPrompt() }),
+    /预算/,
+  )
+})
+
+test('an empty stop stream fails instead of reporting zero memories', async () => {
+  const llm = {
+    stream() {
+      return (async function* () {
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      })()
+    },
+  }
+  const agent = { model: { current: () => ({ provider: 'p', model: 'm' }) }, options: {} }
+  const ctx = {
+    get: (name) => name === 'llm' ? llm : name === 'agents' ? { get: () => agent, list: () => [agent] } : undefined,
+  }
+  await assert.rejects(
+    generateMemoryCandidates(ctx, { messages: [{ role: 'user', text: '长对话' }], promptPath: tempPrompt() }),
+    /没有返回任何内容/,
+  )
 })

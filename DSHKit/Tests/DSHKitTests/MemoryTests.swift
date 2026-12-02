@@ -179,4 +179,11 @@ extension MemoryTests {
         XCTAssertEqual(sent?["scopeSessionId"] as? String, "s2")
         XCTAssertEqual((sent?["messages"] as? [[String: String]])?.count, 2)
     }
+func testGenerationRetryOnlyCoversTransientCodes() {
+    XCTAssertTrue(MemoryGenerationRetry.shouldRetry(code: "bad-body"))
+    XCTAssertTrue(MemoryGenerationRetry.shouldRetry(code: "http-503"))
+    XCTAssertFalse(MemoryGenerationRetry.shouldRetry(code: "unauthorized"))
+    XCTAssertFalse(MemoryGenerationRetry.shouldRetry(code: "disabled"))
+    XCTAssertFalse(MemoryGenerationRetry.shouldRetry(code: "invalid-scope"))
+}
 }

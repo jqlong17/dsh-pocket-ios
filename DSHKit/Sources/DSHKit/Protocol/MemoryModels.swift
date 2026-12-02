@@ -42,6 +42,13 @@ public struct MemorySnapshot: Equatable, Sendable {
 }
 
 /// 记忆端点的业务错误。连接器返回 `{ ok: false, error: { code, message } }`。
+/// 生成请求的重试策略：只重试「宿主刚重启、body 还没读到」这类瞬时错误。
+public enum MemoryGenerationRetry {
+    public static func shouldRetry(code: String) -> Bool {
+        code == "bad-body" || code.hasPrefix("http-5")
+    }
+}
+
 public enum MemoryAPIFailure: Error, Equatable, LocalizedError {
     case server(code: String, message: String)
     case invalidResponse
