@@ -28,6 +28,8 @@ struct MessageRow: View {
     @State private var copied = false
     /// 打开纯文本选择面板（长按选不中时的兜底，2026-11-26）。
     @State private var showingSelectableText = false
+    /// 点一下进入原生选择（该条消息）。
+    @State private var isSelectingText = false
     /// 只在"复制成功"时递增，避免图标恢复时再触发一次触感。
     @State private var copyHapticTick = 0
 
@@ -76,7 +78,10 @@ struct MessageRow: View {
     }
     @ViewBuilder
     private var markdownContent: some View {
-        if isCompact {
+        if isSelectingText {
+            SelectableMessageText(markdown: message.text, isUser: message.isUser)
+                .accessibilityIdentifier("message-selectable-text")
+        } else if isCompact {
             compactContent
         } else if message.isUser, let quoted = leadingQuote {
             userQuotedContent(quoted)
