@@ -1877,6 +1877,59 @@ function logAccess(req, res) {
 }
 
 /**
+ * 取回「带启动 token 的入口 URL」。
+ *
+ * DSH 0.2.3 起 `connection.authenticatedUrl` 已被移除：浏览器认证迁到
+ * `@deepseek-ai/dsh-host-authentication-token`，启动 token 留在那个插件内部，
+ * 不再通过 Service 暴露。不过取回方式本身是公开契约——DSH 自己的
+ * `dsh-client-remote-connection.tokenLoginUrl` 也是发 `webserver/entry-url` 事件、
+ * 再从监听器追加的条目里挑同源那条。这里按同一份契约实现：
+ * 既不读私有字段，也不自己伪造 cookie。
+ * @param {object} ctx - cordis 插件上下文（需已注入 webServer）。
+ * @param {string} baseUrl - 客户端正在访问的地址，如 http://10.0.0.2:3091/。
+ * @returns {string|null} 带 ?token= 的地址；拿不到时返回 null。
+ */
+export function launchEntryUrl(ctx, baseUrl) {
+  const entries = []
+  try {
+    ctx.emit(ctx.webServer ?? ctx, 'webserver/entry-url', baseUrl, entries)
+  } catch {
+    return null
+  }
+  let root
+  try {
+    root = new URL(baseUrl)
+  } catch {
+    return null
+  }
+  const hit = entries.find((candidate) => {
+    try {
+      const url = new URL(candidate.url)
+      return url.origin === root.origin
+        && url.pathname === root.pathname
+        && url.searchParams.getAll('token').length === 1
+        && Boolean(url.searchParams.get('token'))
+    } catch {
+      return false
+    }
+  })
+  return hit?.url ?? null
+}
+
+/**
+ * 登录/配对/换票的跳转地址。
+ * 老版 DSH 走 `connection.authenticatedUrl`；新版已无该方法，走入口 URL 事件。
+ * @param {object} ctx - cordis 插件上下文。
+ * @param {object} connection - ctx.connection。
+ * @param {string} baseUrl - 客户端正在访问的地址。
+ * @returns {string|null} 可完成 DSH 浏览器认证的地址。
+ */
+export function authenticatedTarget(ctx, connection, baseUrl) {
+  if (typeof connection?.authenticatedUrl === 'function') return connection.authenticatedUrl(baseUrl)
+  return launchEntryUrl(ctx, baseUrl)
+}
+
+/**
  * 挂载 RPC 路由。auth 用 connection.requestRejection（必须绑定 this，否则丢失 trustedHosts）。
  * @param ctx - cordis 插件上下文。
  */
@@ -2179,9 +2232,13 @@ function guessProto(req, host) {
           // 或在两台设备上先后打开）。过期由 expiresAt 控制，不必靠「用掉即删」。
           // 删掉的后果是「第二次打开就说过期」，用户完全无法理解。
           const host = String(req.headers.host ?? '')
-          if (!host || typeof connection?.authenticatedUrl !== 'function') { send(res, 503, { ok: false }); return }
           const proto = guessProto(req, host)
-          const target = connection.authenticatedUrl(`${proto}://${host}/`)
+          const target = host ? authenticatedTarget(ctx, connection, `${proto}://${host}/`) : null
+          if (!target) {
+            await logLine('pair 503: 拿不到带 token 的入口 URL（connection.authenticatedUrl 已被 DSH 移除？）')
+            send(res, 503, { ok: false })
+            return
+          }
           // 顺带签发长期设备凭证：cookie 是 session 级的，DSH 重启后失效，
           // App 靠这份凭证换新 cookie，不必重新扫码。
           let deviceCookie = []
@@ -2238,12 +2295,13 @@ function guessProto(req, host) {
           // 重定向必须回到“客户端正在使用的地址”（localhost / 局域网 / Tailscale 都可），
           // 不能固定用配置里的 Tailscale 地址，否则局域网登录会被带到不可达的域名。
           const host = String(req.headers.host ?? '')
-          if (!host || typeof connection?.authenticatedUrl !== 'function') {
+          const proto = guessProto(req, host)
+          const target = host ? authenticatedTarget(ctx, connection, `${proto}://${host}/`) : null
+          if (!target) {
+            await logLine('login 503: 拿不到带 token 的入口 URL（connection.authenticatedUrl 已被 DSH 移除？）')
             send(res, 503, { ok: false })
             return
           }
-          const proto = guessProto(req, host)
-          const target = connection.authenticatedUrl(`${proto}://${host}/`)
           // 顺带把机器名带回给客户端：同一台机器常有局域网 + Tailscale 两条地址，
           // 客户端没有机器名就没法把「这两条是同一台」归到一组。客户端本来就要走这个
           // 端点换票，带上它不额外增加一次往返。
@@ -2359,9 +2417,13 @@ function guessProto(req, host) {
             return
           }
           const host = String(req.headers.host ?? '')
-          if (!host || typeof connection?.authenticatedUrl !== 'function') { send(res, 503, { ok: false }); return }
           const proto = guessProto(req, host)
-          const target = connection.authenticatedUrl(`${proto}://${host}/`)
+          const target = host ? authenticatedTarget(ctx, connection, `${proto}://${host}/`) : null
+          if (!target) {
+            await logLine('refresh 503: 拿不到带 token 的入口 URL（connection.authenticatedUrl 已被 DSH 移除？）')
+            send(res, 503, { ok: false })
+            return
+          }
           record.lastUsedAt = Date.now()
           await saveDevices(devices)
           await logLine('refresh ok')
