@@ -479,7 +479,10 @@ struct MessageRow: View {
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
         // 长按弹菜单：动作可扩展（选择文本 / 生成记忆 / …）。
         // 「选择文本」用的是长按时记录的触点，所以能精确定位到按下的那一行。
-        .contextMenu {
+        //
+        // 选择模式下必须**摘掉** contextMenu：它和 UITextView 的长按选词抢手势，
+        // 表现是「点了选择文本，但一长按又弹回菜单，选不中」（2026-12-02 反馈）。
+        .modifier(ConditionalContextMenu(isEnabled: !isSelecting) {
             Button {
                 UIPasteboard.general.string = message.text
                 copyHapticTick &+= 1
@@ -498,7 +501,7 @@ struct MessageRow: View {
                     Label(L10n.t("生成记忆"), systemImage: "brain")
                 }
             }
-        }
+        })
         .sheet(item: $savingMemoryMessage) { target in
             SaveMemorySheet(text: target.text, sessionId: model.sessionStore.selected?.sessionId,
                             model: model)
@@ -573,5 +576,19 @@ private struct CompactCode: View {
         }
         .background(Color.primary.opacity(0.05),
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+/// 只在需要时长按弹菜单：选择模式下摘掉，让 UITextView 自己的长按选词生效。
+private struct ConditionalContextMenu<MenuContent: View>: ViewModifier {
+    let isEnabled: Bool
+    @ViewBuilder var menu: () -> MenuContent
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.contextMenu(menuItems: menu)
+        } else {
+            content
+        }
     }
 }
