@@ -2052,7 +2052,7 @@ export function apply(ctx) {
         res.end(zip)
         return
       }
-      if (!id && req.method === 'GET') {
+      if (!id && !isAutoTasks && req.method === 'GET') {
         const sizes = await memoryStore.sizes()
         send(res, 200, {
           ok: true,
@@ -2158,7 +2158,7 @@ export function apply(ctx) {
         return
       }
 
-      if (!id && req.method === 'POST') {
+      if (!id && !isAutoTasks && req.method === 'POST') {
         const payload = await readPayload()
         if (!payload) return
         const scope = scopeFrom(payload)
