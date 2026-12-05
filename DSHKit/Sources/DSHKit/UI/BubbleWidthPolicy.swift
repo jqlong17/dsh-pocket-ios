@@ -16,8 +16,8 @@ import CoreGraphics
 ///  = 317
 /// ```
 public enum BubbleWidthPolicy {
-    /// 列表左右内边距之和（`ConversationView` 里 `.padding()` 的默认 16 × 2）。
-    public static let listHorizontalPadding: CGFloat = 32
+    /// 列表左右内边距之和（`ConversationView` 左右各 20pt，保证无框长文不贴屏边）。
+    public static let listHorizontalPadding: CGFloat = 40
     /// 用户消息气泡左侧的最小留白（`HStack { Spacer(minLength: 44); 气泡 }`）。
     public static let bubbleLeadingGap: CGFloat = 44
     /// 宽屏（iPad / 横屏）下气泡列的宽度上限，与列表的 `maxWidth: 720` 对齐。

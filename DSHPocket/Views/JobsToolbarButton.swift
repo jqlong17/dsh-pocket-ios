@@ -54,10 +54,10 @@ enum PocketChrome {
 
     /// 对话页画布背景（跟随系统明暗模式，不再写死浅灰）。
     static let chatBackground = PocketTheme.chatBackground
-    static let listRowHeight: CGFloat = 72
-    static let listIconSize: CGFloat = 44
+    static let listRowHeight: CGFloat = 68
+    static let listIconSize: CGFloat = 40
     static let listIconRadius: CGFloat = PocketTheme.Radius.control
-    static let separatorInset: CGFloat = 16
+    static let separatorInset: CGFloat = 20
     static let bubbleRadius: CGFloat = PocketTheme.Radius.userBubble
     static let bubblePaddingH: CGFloat = 14
     static let bubblePaddingV: CGFloat = 10

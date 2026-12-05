@@ -36,7 +36,7 @@ struct ComposerBar: View {
             inputRow
         }
         .background(Color(uiColor: .systemBackground))
-        .overlay(alignment: .top) { Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5) }
+        .overlay(alignment: .top) { Rectangle().fill(PocketTheme.hairline).frame(height: 0.5) }
     }
 
     private func quoteBar(_ quote: PendingQuote) -> some View {
@@ -132,18 +132,29 @@ struct ComposerBar: View {
                 focused.wrappedValue = false
                 model.sendMessage(in: session)
             } label: {
-                Image(systemName: "arrow.up")
-                    .font(.subheadline.weight(.bold))
-                    .pocketSystemGlassCircle(size: Self.controlHeight)
+                if canSend {
+                    Image(systemName: "arrow.up")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: Self.controlHeight, height: Self.controlHeight)
+                        .background(PocketTheme.brand, in: Circle())
+                } else {
+                    Image(systemName: "arrow.up")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.tertiary)
+                        .pocketSystemGlassCircle(size: Self.controlHeight)
+                }
             }
+            .buttonStyle(.plain)
             .disabled(!canSend)
+            .animation(PocketMotion.animation(.easeOut(duration: 0.16)), value: canSend)
             .accessibilityLabel(L10n.t("发送消息"))
             .accessibilityIdentifier("send-button")
         }
         .padding(.horizontal)
-          .padding(.top, 10)
-          // iPad 候选栏仍然紧贴输入框（2026-11-26 二次反馈）：再加到 24pt
-          .padding(.bottom, 24)
+        .padding(.top, 10)
+        // iPad 候选栏仍需留足 24pt；iPhone 竖屏安全区上方收紧到 10pt，视觉更紧凑。
+        .padding(.bottom, UIDevice.current.userInterfaceIdiom == .pad ? 24 : 10)
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity)
     }

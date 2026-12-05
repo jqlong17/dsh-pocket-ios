@@ -159,7 +159,8 @@ struct ConnectedView: View {
     /// 原来空闲会话统一显示「对话记录」——每一行都是这四个字，等于没有信息。
     /// 用最后活动时间，扫一眼就能区分「今天聊的」和「上个月聊的」。
     /// 时间戳是毫秒（DSH 的 updatedAt），老会话缺失时退回原表。
-    private func sessionSubtitle(_ session: PocketSession, finishedAwaiting: Bool) -> String {
+    private func sessionSubtitle(_ session: PocketSession, finishedAwaiting: Bool, needsApproval: Bool = false) -> String {
+        if needsApproval { return L10n.t("等待授权") }
         if finishedAwaiting { return L10n.t("已完成，等待你的回复") }
         if session.running { return L10n.t("正在运行") }
         let label = SessionTimestampLabel.make(
@@ -265,7 +266,7 @@ struct ConnectedView: View {
                         .layoutDebug("S1", text: LayoutDebug.font(.caption))
                     }
                     .buttonStyle(.plain)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 0, trailing: 16))
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 2, trailing: 20))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
                     // 长按分组标题拖动调整工作区顺序。置顶组与「其他会话」不是工作区，不参与。
@@ -283,20 +284,21 @@ struct ConnectedView: View {
                 if !isCollapsed(group.id) {
                 ForEach(group.sessions) { session in
                 let finishedAwaiting = model.finishedAwaitingSessionIds.contains(session.sessionId)
+                let needsApproval = model.approvalInbox.hasPending(forSessionId: session.sessionId)
                 let isPinned = model.sessionStore.pinnedSessionIds.contains(session.sessionId)
                 NavigationLink(value: session) {
                     HStack(spacing: 12) {
-                        Image(systemName: session.running ? "ellipsis.bubble.fill" : (finishedAwaiting ? "bell.badge.fill" : "bubble.left"))
-                            .font(.title3)
-                            .foregroundStyle(session.running ? .green : (finishedAwaiting ? .red : .secondary))
+                        Image(systemName: needsApproval ? "exclamationmark.shield.fill" : (session.running ? "ellipsis.bubble.fill" : (finishedAwaiting ? "bell.badge.fill" : "bubble.left")))
+                            .font(.body)
+                            .foregroundStyle(needsApproval ? .orange : (session.running ? .green : (finishedAwaiting ? .red : .secondary)))
                             .frame(width: PocketChrome.listIconSize, height: PocketChrome.listIconSize)
-                            .background(Color.secondary.opacity(0.10),
+                            .background((needsApproval ? Color.orange.opacity(0.14) : Color.secondary.opacity(0.10)),
                                         in: RoundedRectangle(cornerRadius: PocketChrome.listIconRadius, style: .continuous))
                             .layoutDebug("S2")
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 5) {
-                                Text(session.displayTitle).font(.headline).foregroundStyle(.primary).lineLimit(2)
-                                    .layoutDebug("S7", text: LayoutDebug.font(.body))
+                                Text(session.displayTitle).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
+                                    .layoutDebug("S7", text: LayoutDebug.font(.subheadline))
                                 if isPinned {
                                     Image(systemName: "pin.fill")
                                         .font(.caption2)
@@ -304,33 +306,31 @@ struct ConnectedView: View {
                                         .accessibilityLabel(L10n.t("已置顶"))
                                 }
                             }
-                            Text(sessionSubtitle(session, finishedAwaiting: finishedAwaiting))
+                            Text(sessionSubtitle(session, finishedAwaiting: finishedAwaiting, needsApproval: needsApproval))
                                 .font(.caption)
                                 .layoutDebug("S8", text: LayoutDebug.font(.caption))
-                                .foregroundStyle(finishedAwaiting ? Color.red : .secondary)
+                                .foregroundStyle(needsApproval ? Color.orange : (finishedAwaiting ? Color.red : .secondary))
                                 .lineLimit(1)
                         }
                         Spacer()
-                        if session.running {
+                        if needsApproval {
+                            Circle().fill(.orange).frame(width: 7, height: 7)
+                        } else if session.running {
                             Circle().fill(.green).frame(width: 7, height: 7)
                         } else if finishedAwaiting {
                             Circle().fill(.red).frame(width: 7, height: 7)
                         }
                     }
-                    // S6 = 会话行整体。行高 = 标题 + 状态两行 + 上下各 7pt；
-                    // 觉得「某一类会话行偏高」时报 S6 就能定位。
-                    .layoutDebug("S6", gap: "上下 7pt", text: LayoutDebug.font(.body))
-                    // 行高：标题 + 状态两行本身约 42 点，上下各留 7 点 → 约 56 点。
-                    // 不再吃 List 默认的上下各 11 点（那样会到 68 点左右，显得松）。
-                    // 大字号下高度仍随文字自动长，不写死。
-                    .listRowInsets(EdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16))
+                    // S6 = 会话行整体。
+                    .layoutDebug("S6", gap: "上下 8pt", text: LayoutDebug.font(.subheadline))
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
                 }
                 .listRowBackground(isPinned ? PocketTheme.pinnedRowBackground : Color.clear)
                 // 整行读成一句：标题 + 状态（+ 置顶）。红绿点只是视觉，状态必须有文字。
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(AccessibilityLabels.sessionRow(
                     title: session.displayTitle,
-                    status: sessionSubtitle(session, finishedAwaiting: finishedAwaiting),
+                    status: sessionSubtitle(session, finishedAwaiting: finishedAwaiting, needsApproval: needsApproval),
                     isPinned: isPinned
                 ))
                 .contextMenu {

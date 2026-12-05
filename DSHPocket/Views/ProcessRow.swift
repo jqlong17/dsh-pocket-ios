@@ -130,7 +130,7 @@ struct ProcessRow: View {
                 // 展开：淡入 + 顶部锚点微缩放。不要用 .move(edge: .top)，文字会从上一行上方滑下来。
                 // 收起：不要淡出。opacity 的 removal 会把字画在旧位置的浮层上，卡片高度先塌，字就压到下一条消息。
                 .padding(.top, 4)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 4)
                 .transition(.asymmetric(
                     insertion: .opacity.combined(with: .scale(scale: 0.98, anchor: .top)),
                     removal: .identity
@@ -139,10 +139,15 @@ struct ProcessRow: View {
             }
         }
         .animation(PocketMotion.animation(PocketMotion.disclosure), value: expanded)
-        // 12 → 8：真机反馈这一行偏高，收紧后与消息的节奏更接近。
-        .padding(.vertical, 8)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .layoutDebug("C1", gap: "7pt", text: LayoutDebug.font(.footnote))
+        .background(PocketTheme.surfaceCard,
+                    in: RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous)
+                .stroke(PocketTheme.hairline, lineWidth: 0.5)
+        )
+        .layoutDebug("C1", gap: "10pt", text: LayoutDebug.font(.footnote))
     }
 }

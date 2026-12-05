@@ -16,5 +16,6 @@ extension L10n {
         "权限审批": "Permission approval",
         "浅色": "Light",
         "深色": "Dark",
+        "复制代码": "Copy code",
     ]
 }

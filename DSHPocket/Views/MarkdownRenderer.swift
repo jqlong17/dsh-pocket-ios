@@ -53,13 +53,14 @@ struct MarkdownRenderer: View, Equatable {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(MarkdownTextRuns.group(MarkdownBlockParser.blocks(from: text)).enumerated()),
                     id: \.offset) { index, run in
                 switch run {
                 case .text(let blocks):
-                    // 一个 run = 一个 Text = 一段连续的可选择文本。
+                    // 一个 run = 一个 Text = 一段连续的可选择文本；4pt 行距让中文长文阅读舒展不拥挤。
                     Text(mergedText(blocks))
+                        .lineSpacing(4)
                         .background(
                             GeometryReader { proxy in
                                 Color.clear.preference(
@@ -162,19 +163,7 @@ struct MarkdownRenderer: View, Equatable {
     private func blockView(_ block: MarkdownBlock) -> some View {
         switch block {
         case .code(let code):
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(code)
-                    .font(.system(.footnote, design: .monospaced))
-                    .foregroundStyle(foreground)
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .background(foreground.opacity(0.06),
-                        in: RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous)
-                    .stroke(foreground.opacity(0.10), lineWidth: 0.5)
-            )
+            MarkdownCodeBlock(code: code, foreground: foreground)
 
         case .table(let header, let rows):
             MarkdownTable(header: header, rows: rows, tint: foreground)
@@ -218,6 +207,56 @@ struct MarkdownRenderer: View, Equatable {
             }
         }
         return attributed
+    }
+}
+
+/// 代码块：独立语义卡片底色 + 0.5pt 极细描边 + 右上角一键复制按钮。
+private struct MarkdownCodeBlock: View {
+    let code: String
+    let foreground: Color
+    @State private var copied = false
+
+    private var isOnUserBubble: Bool { foreground == .white }
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            Text(code)
+                .font(.system(.footnote, design: .monospaced))
+                .lineSpacing(3)
+                .foregroundStyle(foreground)
+                .padding(.vertical, 12)
+                .padding(.leading, 12)
+                .padding(.trailing, 38)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(
+            isOnUserBubble ? Color.white.opacity(0.14) : PocketTheme.surfaceCard,
+            in: RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous)
+                .stroke(isOnUserBubble ? Color.white.opacity(0.20) : PocketTheme.hairline, lineWidth: 0.5)
+        )
+        .overlay(alignment: .topTrailing) {
+            Button {
+                UIPasteboard.general.string = code
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                copied = true
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(1.2))
+                    copied = false
+                }
+            } label: {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(copied ? (isOnUserBubble ? .white : PocketTheme.brandText) : foreground.opacity(0.65))
+                    .frame(width: 26, height: 26)
+                    .background(foreground.opacity(0.07), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(6)
+            .accessibilityLabel(L10n.t("复制代码"))
+        }
     }
 }
 

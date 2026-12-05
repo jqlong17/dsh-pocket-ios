@@ -166,7 +166,8 @@ struct ConversationView: View {
                         // 靠外层 padding 会被滚出屏幕，视觉上就是最后一条消息贴着输入栏（踩过）。
                         Color.clear.frame(height: Self.bottomBreathingRoom).id(Self.bottomAnchorID)
                     }
-                    .padding()
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
                     .frame(maxWidth: 720)
                     .frame(maxWidth: .infinity)
                     .background(
@@ -430,7 +431,6 @@ struct ConversationView: View {
             VStack(spacing: 0) {
             // 问答卡 / 生成状态 / 补发进度已拆到 ConversationStatusViews.swift。
             ConversationActivityBar(model: model)
-            Divider()
             inputBar
             }
         }
