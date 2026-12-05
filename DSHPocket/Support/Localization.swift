@@ -74,6 +74,11 @@ enum L10n {
         String(format: t(format), arguments: args)
     }
     private static let enBase: [String: String] = [
+        "连接状态": "Connection",
+        "通知": "Notifications",
+        "阅读字号": "Reading size",
+        "这段预览文字会随所选字号实时变化。": "This preview follows the reading size you pick.",
+        "调试开关": "Debug switches",
         "它记得 %d 件事": "It remembers %d things",
         "每次对话前，这些会一起告诉它。": "These are shared with it before every conversation.",
         "关于你": "About you",

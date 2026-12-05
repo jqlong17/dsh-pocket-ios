@@ -261,4 +261,28 @@ final class DemoFlowUITests: XCTestCase {
         XCTAssertTrue(((switched.value as? String) ?? "").contains("万物皆插件"), "选择没有切换到第二条")
     }
 
+    /// 回归：进入选择模式后，长按正文应该是「选词」，不能再弹回长按菜单。
+    func testLongPressInsideSelectionDoesNotShowMenu() {
+        let app = XCUIApplication()
+        app.launchEnvironment["DSH_DEMO"] = "1"
+        app.launchEnvironment["DSH_RESET"] = "1"
+        app.launchEnvironment["DSH_OPEN"] = "demo-1"
+        app.launch()
+        let target = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "加浅色底")).firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: 15), "示例消息没出现")
+        target.press(forDuration: 0.8)
+        let select = app.buttons["选择文本"].firstMatch
+        XCTAssertTrue(select.waitForExistence(timeout: 5), "长按没有弹出菜单")
+        select.tap()
+        let textView = app.textViews["message-selectable-text"].firstMatch
+        XCTAssertTrue(textView.waitForExistence(timeout: 5), "没有进入选择模式")
+
+        // 选择模式内再长按：菜单不应出现，文本视图要还在
+        textView.press(forDuration: 0.9)
+        XCTAssertFalse(app.buttons["选择文本"].waitForExistence(timeout: 1.5),
+                       "选择模式里长按又弹出了菜单")
+        XCTAssertTrue(app.textViews["message-selectable-text"].firstMatch.exists,
+                      "选择模式被菜单打断")
+    }
+
 }
