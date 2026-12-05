@@ -70,82 +70,66 @@ struct AppSettingsSheet: View {
         return "\(version) (\(build))"
     }
     var body: some View {
-        NavigationStack {
-            Form {
-                // ===== 分组顺序（2026-12-02 重排）=====
-                // 依据：用户「现在感觉都是随便放的，缺少逻辑」，加上 iOS 系统设置的惯例。
-                // 原则一：连接是这个 App 的唯一前提——连不上就什么都看不到，所以置顶独占一组。
-                // 原则二：越少改的越靠前，越像「调试」的越靠后；语言按 iOS 惯例放在偏尾部。
-                // 原则三：同一件事只出现一次（旧版「主机」和「当前连接」把同一件事说了两遍）。
-                // 原则四：破坏性操作跟随它所属的那一组——「断开」进「当前连接」，
-                //         防误触交给按下后的确认弹窗。2026-12-02 用户反馈：断开是「连接」的反操作，
-                //         为了防误触把它藏到页面底部，结果是找不到；真正的闸是 alert，不是位置。
-                //
-                // 各段实现在 AppSettingsSheet+Sections.swift。**每段必须单独成一个
-                // @ViewBuilder 属性**：全塞进这个闭包会让类型检查超时（见该文件注释）。
-                connectionSection      // 连接：主机列表
-                addSection             // 添加：扫码加机器或加地址
-                currentConnectionSection // 当前连接：方式/状态/地址/稳定性/自动选路/断开
-                appearanceSection      // 外观与阅读：字号/显示方式/工具过程
-                alertsAndSendSection   // 提醒与发送
-                if FeatureFlags.memory {
-                    memorySection      // 记忆（实验）：总开关 + 说明
+        Group {
+            if showsDoneButton {
+                NavigationStack {
+                    settingsContent
                 }
-                workspaceSection       // 工作区：排序
+            } else {
+                settingsContent
+            }
+        }
+        .id(languageRevision)
+        .onReceive(NotificationCenter.default.publisher(for: .appLanguageChanged)) { _ in
+            languageRevision &+= 1
+        }
+    }
 
-
-                // 尾部四段（数据与隐私 / 语言 / 关于 / 调试）在 SettingsTailSections。
-                // 拆出去的直接原因：这些段并进主文件就超过 app 层 600 行阈值。
-                SettingsTailSections(model: model,
-                                     showingPrivacy: $showingPrivacy,
-                                     languageRevision: $languageRevision,
-                                     versionText: versionText)
+    private var settingsContent: some View {
+        Form {
+            // ===== Apple 原生「3 组总览 + 二级详情页」结构（2026-12-06）=====
+            // 组 1：电脑与连接（主机列表置顶一键切换 + 扫码添加 + 当前连接详情入口）
+            // 组 2：体验与偏好（外观与阅读 / 提醒与发送 / 调整工作区顺序 / 语言 / [实验]记忆）
+            // 组 3：隐私、关于与开发者诊断（SettingsTailSections）
+            connectionSection
+            preferencesSection
+            SettingsTailSections(model: model,
+                                 showingPrivacy: $showingPrivacy,
+                                 versionText: versionText)
+        }
+        .sheet(isPresented: $showingPrivacy) {
+            PrivacyConsentSheet(onAccept: { PrivacyConsent.hasAccepted = true },
+                                onDecline: { PrivacyConsent.hasAccepted = false })
+        }
+        .onAppear {
+            // 探测已由 RootView 按前后台常驻，这里只补一次立即探测，
+            // 让用户打开设置页就能看到最新结果，而不是等下一个周期。
+            Task {
+                await model.probeRunner.probeRound(addresses: model.savedEndpoints.map(\.address))
+                syncProbeSnapshot()
             }
-            .sheet(isPresented: $showingPrivacy) {
-                PrivacyConsentSheet(onAccept: { PrivacyConsent.hasAccepted = true },
-                                    onDecline: { PrivacyConsent.hasAccepted = false })
-            }
-            .alert(L10n.t("断开与电脑的连接？"), isPresented: $showingDisconnectConfirm) {
-                Button(L10n.t("断开连接"), role: .destructive) {
-                    model.disconnect()
-                    dismiss()
-                }
-                Button(L10n.t("取消"), role: .cancel) {}
-            }
-            .onAppear {
-                // 探测已由 RootView 按前后台常驻，这里只补一次立即探测，
-                // 让用户打开设置页就能看到最新结果，而不是等下一个周期。
-                Task {
-                    await model.probeRunner.probeRound(addresses: model.savedEndpoints.map(\.address))
-                    syncProbeSnapshot()
-                }
-            }
-
-            .navigationTitle(L10n.t("设置"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if showsDoneButton {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(L10n.t("完成")) { dismiss() }
-                    }
+        }
+        .navigationTitle(L10n.t("设置"))
+        .navigationBarTitleDisplayMode(showsDoneButton ? .inline : .large)
+        .toolbar {
+            if showsDoneButton {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(L10n.t("完成")) { dismiss() }
                 }
             }
-            .sheet(item: $reorderContext) { context in
-                WorkspaceReorderSheet(
-                    workspaces: context.workspaces,
-                    isDemo: model.isDemoMode,
-                    failureReason: context.failure,
-                    onRetry: { openReorder() },
-                    onMove: { fromId, beforeId in
-                        Task { await model.moveWorkspace(fromId, before: beforeId) }
-                    },
-                    onClose: { reorderContext = nil }
-                )
-            }
-        // 用「在自身导航栈里 push」而不是再弹一层 sheet。
-        // 设置页本身就是一个 sheet，在它里面再 present sheet 会被系统合并/顶掉——
-        // 表现就是相机闪一下就消失、整个设置被关掉回到会话列表（实测）。
-        // 打开设置时补一次机器名：学到 hostname 后能把「同一台机器的两条地址」自动并成一台。
+        }
+        .sheet(item: $reorderContext) { context in
+            WorkspaceReorderSheet(
+                workspaces: context.workspaces,
+                isDemo: model.isDemoMode,
+                failureReason: context.failure,
+                onRetry: { openReorder() },
+                onMove: { fromId, beforeId in
+                    Task { await model.moveWorkspace(fromId, before: beforeId) }
+                },
+                onClose: { reorderContext = nil }
+            )
+        }
         .alert(L10n.t("切换失败"), isPresented: Binding(
             get: { switchError != nil },
             set: { if !$0 { switchError = nil } }
@@ -213,10 +197,11 @@ struct AppSettingsSheet: View {
                 }
             }
         }
-        }
-        .id(languageRevision)
-        .onReceive(NotificationCenter.default.publisher(for: .appLanguageChanged)) { _ in
-            languageRevision &+= 1
+    }
+
+    func dismissAfterDisconnect() {
+        if showsDoneButton {
+            dismiss()
         }
     }
 

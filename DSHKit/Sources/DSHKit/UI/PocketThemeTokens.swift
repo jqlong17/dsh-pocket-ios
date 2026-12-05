@@ -67,3 +67,17 @@ public enum PocketRadius {
     /// 用户消息气泡（纯文字与图文消息统一）。
     public static let userBubble: CGFloat = 16
 }
+
+/// Apple 原生设置页图标徽章与列表行度量单真源。
+public enum PocketSettingsMetrics {
+    /// Apple 系统设置标准圆角方徽章边长（29×29pt）。
+    public static let badgeSize: CGFloat = 29
+    /// Apple 系统设置标准徽章连续圆角（7pt）。
+    public static let badgeCornerRadius: CGFloat = 7
+    /// 徽章内 SF Symbol 字号（15pt medium）。
+    public static let glyphSize: CGFloat = 15
+    /// 图标徽章与行标题间距。
+    public static let rowSpacing: CGFloat = 12
+    /// 列表行分割线起点（与标题文字左边缘对齐，不穿过图标徽章）。
+    public static let separatorLeadingInset: CGFloat = badgeSize + rowSpacing
+}

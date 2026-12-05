@@ -40,7 +40,7 @@ struct HostRowView: View {
         }
         return hasSibling ? "\(host.name) · \(L10n.t("端口")) \(port)" : host.name
     }
-    private let checkColumn: CGFloat = 26
+    private let checkColumn: CGFloat = PocketSettingsMetrics.badgeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -48,7 +48,7 @@ struct HostRowView: View {
             if showsAddresses, host.endpoints.count > 1 {
                 ForEach(host.endpoints) { endpoint in
                     addressRow(endpoint, isActive: endpoint.address == model.connection.serverAddress)
-                        .padding(.leading, checkColumn + 10)
+                        .padding(.leading, PocketSettingsMetrics.separatorLeadingInset)
                 }
                 .padding(.bottom, 4)
             }
@@ -56,11 +56,11 @@ struct HostRowView: View {
     }
 
     private var mainRow: some View {
-        HStack(spacing: 10) {
-            Image(systemName: isCurrent ? "checkmark.square.fill" : "square")
-                .font(.body)
+        HStack(spacing: PocketSettingsMetrics.rowSpacing) {
+            Image(systemName: isCurrent ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 20))
                 .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(isCurrent ? Color.accentColor : Color.secondary.opacity(0.5))
+                .foregroundStyle(isCurrent ? PocketTheme.brandText : Color.secondary.opacity(0.45))
                 .frame(width: checkColumn, alignment: .center)
 
             VStack(alignment: .leading, spacing: 3) {
@@ -95,8 +95,8 @@ struct HostRowView: View {
                 }
             } else if isCurrent {
                 Text(model.connection.isConnected ? L10n.t("已连接") : L10n.t("未连接"))
-                    .font(.caption)
-                    .foregroundStyle(model.connection.isConnected ? Color.accentColor : Color.secondary)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(model.connection.isConnected ? PocketTheme.brandText : Color.secondary)
             }
 
             if host.endpoints.count > 1 {
@@ -138,12 +138,12 @@ struct HostRowView: View {
     }
 
     private func addressRow(_ endpoint: SavedEndpoint, isActive: Bool) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: isActive ? "checkmark.square.fill" : "square")
-                .font(.body)
+        HStack(spacing: 8) {
+            Image(systemName: isActive ? "checkmark.circle.fill" : "circle")
+                .font(.subheadline)
                 .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(isActive ? Color.accentColor : Color.secondary.opacity(0.5))
-                .frame(width: checkColumn, alignment: .center)
+                .foregroundStyle(isActive ? PocketTheme.brandText : Color.secondary.opacity(0.45))
+                .frame(width: 20, alignment: .center)
             Text(endpoint.kind.label)
                 .font(.caption2)
                 .foregroundStyle(.secondary)

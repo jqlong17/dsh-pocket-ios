@@ -17,5 +17,15 @@ extension L10n {
         "浅色": "Light",
         "深色": "Dark",
         "复制代码": "Copy code",
+        "电脑与连接": "Computers & Connection",
+        "点一行即切换；点右侧箭头展开多条地址，左滑可重命名或删除整台。": "Tap a row to switch. Tap the arrow to view addresses, or swipe left to rename or delete.",
+        "复制地址": "Copy address",
+        "智能选路": "Smart Routing",
+        "会话与工具": "Sessions & Tools",
+        "已同意": "Accepted",
+        "未同意": "Not accepted",
+        "开发者与诊断": "Developer & Diagnostics",
+        "已复制诊断信息": "Diagnostics copied",
+        "诊断": "Diagnostics",
     ]
 }

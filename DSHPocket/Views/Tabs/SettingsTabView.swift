@@ -11,8 +11,6 @@ struct SettingsTabView: View {
     var body: some View {
         NavigationStack {
             AppSettingsSheet(model: model, showsDoneButton: false)
-                .navigationTitle(AppTab.settings.title)
-                .navigationBarTitleDisplayMode(.inline)
         }
     }
 }

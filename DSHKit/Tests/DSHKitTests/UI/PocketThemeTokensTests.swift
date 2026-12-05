@@ -55,4 +55,16 @@ final class PocketThemeTokensTests: XCTestCase {
         XCTAssertLessThan(PocketRadius.control, PocketRadius.card)
         XCTAssertLessThan(PocketRadius.card, PocketRadius.userBubble)
     }
+
+    func testSettingsIconBadgeMetricsMatchAppleHIG() {
+        XCTAssertEqual(PocketSettingsMetrics.badgeSize, 29)
+        XCTAssertEqual(PocketSettingsMetrics.badgeCornerRadius, 7)
+        XCTAssertEqual(PocketSettingsMetrics.glyphSize, 15)
+        XCTAssertEqual(PocketSettingsMetrics.rowSpacing, 12)
+        // 分割线起点 = 徽章宽度 + 间距，与文字左边缘精准对齐
+        XCTAssertEqual(
+            PocketSettingsMetrics.separatorLeadingInset,
+            PocketSettingsMetrics.badgeSize + PocketSettingsMetrics.rowSpacing
+        )
+    }
 }

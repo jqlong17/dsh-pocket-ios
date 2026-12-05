@@ -101,6 +101,8 @@
 		92DA97E13258E82377C0946D /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ECBAA07D63C1C0961D0CDAD /* OnboardingView.swift */; };
 		9BDCD100737709BA71E4C9D0 /* MetricKitReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74FBB63C899FFEA7AF48D0C8 /* MetricKitReporter.swift */; };
 		F35BE702AC3119F62269BDAE /* SettingsTailSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6D3CCC23FE5366F411218B7 /* SettingsTailSections.swift */; };
+		E2C607250000000000000001 /* SettingsComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2C607250000000000000002 /* SettingsComponents.swift */; };
+		E2C607250000000000000003 /* SettingsSubpages.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2C607250000000000000004 /* SettingsSubpages.swift */; };
 		2C5BD6E0D3DAB65835DB1453 /* AppSettingsSheet+Sections.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5B2B4E6BEAD09455DF5650A /* AppSettingsSheet+Sections.swift */; };
 		1EF0622326ABCEA56A5C6777 /* Sparkline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46B70BB87C9AD8683E3EAF9A /* Sparkline.swift */; };
 		CF879C2AB8910A7C409131B8 /* PrivacyConsentSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20AEB6DBB9B187DF47A77C2 /* PrivacyConsentSheet.swift */; };
@@ -258,6 +260,8 @@
 		2ECBAA07D63C1C0961D0CDAD /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Views/OnboardingView.swift"; sourceTree = "<group>"; };
 		74FBB63C899FFEA7AF48D0C8 /* MetricKitReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Support/MetricKitReporter.swift"; sourceTree = "<group>"; };
 		A6D3CCC23FE5366F411218B7 /* SettingsTailSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Views/SettingsTailSections.swift"; sourceTree = "<group>"; };
+		E2C607250000000000000002 /* SettingsComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Views/SettingsComponents.swift"; sourceTree = "<group>"; };
+		E2C607250000000000000004 /* SettingsSubpages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Views/SettingsSubpages.swift"; sourceTree = "<group>"; };
 		F5B2B4E6BEAD09455DF5650A /* AppSettingsSheet+Sections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Views/AppSettingsSheet+Sections.swift"; sourceTree = "<group>"; };
 		46B70BB87C9AD8683E3EAF9A /* Sparkline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Views/Sparkline.swift"; sourceTree = "<group>"; };
 		F20AEB6DBB9B187DF47A77C2 /* PrivacyConsentSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Views/PrivacyConsentSheet.swift"; sourceTree = "<group>"; };
@@ -433,6 +437,8 @@
 				2ECBAA07D63C1C0961D0CDAD /* OnboardingView.swift */,
 				74FBB63C899FFEA7AF48D0C8 /* MetricKitReporter.swift */,
 				A6D3CCC23FE5366F411218B7 /* SettingsTailSections.swift */,
+				E2C607250000000000000002 /* SettingsComponents.swift */,
+				E2C607250000000000000004 /* SettingsSubpages.swift */,
 				F5B2B4E6BEAD09455DF5650A /* AppSettingsSheet+Sections.swift */,
 				46B70BB87C9AD8683E3EAF9A /* Sparkline.swift */,
 				F20AEB6DBB9B187DF47A77C2 /* PrivacyConsentSheet.swift */,
@@ -749,6 +755,8 @@
 				92DA97E13258E82377C0946D /* OnboardingView.swift in Sources */,
 				9BDCD100737709BA71E4C9D0 /* MetricKitReporter.swift in Sources */,
 				F35BE702AC3119F62269BDAE /* SettingsTailSections.swift in Sources */,
+				E2C607250000000000000001 /* SettingsComponents.swift in Sources */,
+				E2C607250000000000000003 /* SettingsSubpages.swift in Sources */,
 				2C5BD6E0D3DAB65835DB1453 /* AppSettingsSheet+Sections.swift in Sources */,
 				1EF0622326ABCEA56A5C6777 /* Sparkline.swift in Sources */,
 				CF879C2AB8910A7C409131B8 /* PrivacyConsentSheet.swift in Sources */,

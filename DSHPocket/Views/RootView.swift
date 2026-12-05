@@ -23,11 +23,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var languageRevision = 0
     @State private var showingOnboarding = false
-#if DEBUG
-    @State private var selectedTab: AppTab = DebugLaunch.showSettings ? .settings : .sessions
-#else
     @State private var selectedTab: AppTab = .sessions
-#endif
     @AppStorage(TextSizePreference.storageKey) private var textSizeRaw = TextSizePreference.small.rawValue
     /// 只控制记忆 tab 是否出现；和 host 上「是否开启记忆」互不影响。
     @AppStorage("dsh-pocket.show-memory-tab") private var showMemoryTab = false
@@ -155,6 +151,11 @@ struct RootView: View {
 
         .task {
             await model.restoreConnection()
+#if DEBUG
+            if DebugLaunch.showSettings {
+                selectedTab = .settings
+            }
+#endif
             // 恢复连接不走 persistConnectedState（那条路径只覆盖“扫码/切换”），
             // 于是 identity 核对从未发生、局域网地址永远停在旧端口（2026-11-30 实测）。
             // 这里补一次：连上之后核对实例、并用插件上报的 lan 更新局域网地址。
