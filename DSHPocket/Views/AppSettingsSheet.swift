@@ -25,6 +25,7 @@ struct AppSettingsSheet: View {
     /// 而「连不上」恰恰是最需要诊断的时候（2026-11-15 用户反馈）。
     // 这三个状态被 AppSettingsSheet+Sections 读写，**不能是 private**（跨文件不可见）。
     @AppStorage(TextSizePreference.storageKey) var textSizeRaw = TextSizePreference.small.rawValue
+    @AppStorage(AppearancePreference.storageKey) var appearanceRaw = AppearancePreference.system.rawValue
     @State private var diagnosticsCopied = false
     @State var showingDisconnectConfirm = false
     @State private var showingPrivacy = false

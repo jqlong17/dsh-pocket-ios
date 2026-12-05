@@ -14,5 +14,7 @@ extension L10n {
         "审批提交失败，请重试": "Couldn't submit approval. Try again.",
         "待授权：工具 %@": "Approval needed: tool %@",
         "权限审批": "Permission approval",
+        "浅色": "Light",
+        "深色": "Dark",
     ]
 }

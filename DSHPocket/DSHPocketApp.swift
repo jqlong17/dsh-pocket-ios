@@ -20,6 +20,7 @@ struct DSHPocketApp: App {
     @State private var showingConsent = false
     @State private var showingOnboarding = false
     @State private var model = ConnectionModel()
+    @AppStorage(AppearancePreference.storageKey) private var appearanceRaw = AppearancePreference.system.rawValue
 
     init() {
         // 必须在 didFinishLaunching 之前注册，否则首次唤醒会失败。
@@ -53,7 +54,7 @@ struct DSHPocketApp: App {
                         if demo { model.startDemoMode() }
                     }
                 }
-                .preferredColorScheme(.light)
+                .preferredColorScheme((AppearancePreference(rawValue: appearanceRaw) ?? .system).colorScheme)
                 .task {
                     // DEBUG 自动化：地址和密码都从环境变量来，启动即连，
                     // 供手机端插件面板的截图/端到端验证使用（正式包恒为 false）。

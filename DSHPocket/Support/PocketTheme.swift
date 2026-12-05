@@ -69,3 +69,28 @@ enum PocketTheme {
         UIColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
     }
 }
+
+/// 外观模式偏好：默认跟随系统，也可在设置里强制浅色或深色。
+enum AppearancePreference: String, CaseIterable, Identifiable {
+    static let storageKey = "dsh-pocket.appearance"
+
+    case system, light, dark
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: return L10n.t("跟随系统")
+        case .light: return L10n.t("浅色")
+        case .dark: return L10n.t("深色")
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}

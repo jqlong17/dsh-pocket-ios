@@ -141,6 +141,12 @@ extension AppSettingsSheet {
     @ViewBuilder
     var appearanceSection: some View {
         Section {
+            Picker(L10n.t("外观"), selection: $appearanceRaw) {
+                ForEach(AppearancePreference.allCases) { mode in
+                    Text(mode.title).tag(mode.rawValue)
+                }
+            }
+            .pickerStyle(.segmented)
             Picker(L10n.t("字号"), selection: $textSizeRaw) {
                 ForEach(TextSizePreference.allCases) { size in
                     Text(size.title).tag(size.rawValue)
