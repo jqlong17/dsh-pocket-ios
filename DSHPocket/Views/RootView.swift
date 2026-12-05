@@ -23,7 +23,11 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var languageRevision = 0
     @State private var showingOnboarding = false
+#if DEBUG
+    @State private var selectedTab: AppTab = DebugLaunch.showSettings ? .settings : .sessions
+#else
     @State private var selectedTab: AppTab = .sessions
+#endif
     @AppStorage(TextSizePreference.storageKey) private var textSizeRaw = TextSizePreference.small.rawValue
     /// 只控制记忆 tab 是否出现；和 host 上「是否开启记忆」互不影响。
     @AppStorage("dsh-pocket.show-memory-tab") private var showMemoryTab = false
