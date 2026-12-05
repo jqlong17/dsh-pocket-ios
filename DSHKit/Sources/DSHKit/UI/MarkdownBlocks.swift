@@ -8,7 +8,7 @@ public enum MarkdownBlock: Equatable, Sendable {
     case paragraph(String)
     case listItem(marker: String, text: String, depth: Int)
     case quote(String)
-    case code(String)
+    case code(String, language: String? = nil)
     case table(header: [String], rows: [[String]])
     case image(destination: String, alt: String)
     case divider
@@ -21,6 +21,7 @@ public enum MarkdownBlockParser {
         var blocks: [MarkdownBlock] = []
         var paragraphLines: [String] = []
         var codeLines: [String] = []
+        var codeLanguage: String? = nil
         var inCode = false
         var listDepthStack: [Int] = []
 
@@ -33,14 +34,18 @@ public enum MarkdownBlockParser {
         for line in raw.components(separatedBy: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
 
-            // 代码围栏：内部原样保留（含空行）
+            // 代码围栏：内部原样保留（含空行），开围栏提取语言名（如 ```swift）
             if trimmed.hasPrefix("```") {
                 if inCode {
-                    blocks.append(.code(codeLines.joined(separator: "\n")))
+                    blocks.append(.code(codeLines.joined(separator: "\n"), language: codeLanguage))
                     codeLines.removeAll()
+                    codeLanguage = nil
                     inCode = false
                 } else {
                     flushParagraph()
+                    let info = trimmed.dropFirst(3).trimmingCharacters(in: .whitespaces)
+                    let token = info.split(whereSeparator: \.isWhitespace).first.map(String.init)
+                    codeLanguage = (token?.isEmpty == false) ? token : nil
                     inCode = true
                 }
                 continue
@@ -108,7 +113,7 @@ public enum MarkdownBlockParser {
         }
 
         if inCode, !codeLines.isEmpty {
-            blocks.append(.code(codeLines.joined(separator: "\n")))
+            blocks.append(.code(codeLines.joined(separator: "\n"), language: codeLanguage))
         }
         flushParagraph()
 
@@ -206,6 +211,36 @@ public enum MarkdownBlockParser {
         let destination = String(line[closing.upperBound..<line.index(before: line.endIndex)])
         guard !destination.isEmpty else { return nil }
         return (destination, alt)
+    }
+}
+
+/// 线程安全、支持系统内存压力自动驱逐的 Markdown 块级解析缓存。
+///
+/// 避免 SwiftUI 滚动或状态刷新时反复对同一段消息文本执行行级解析。
+public enum MarkdownBlockCache {
+    private final class Box: NSObject {
+        let blocks: [MarkdownBlock]
+        init(_ blocks: [MarkdownBlock]) { self.blocks = blocks }
+    }
+
+    private static let cache: NSCache<NSString, Box> = {
+        let c = NSCache<NSString, Box>()
+        c.countLimit = 256
+        return c
+    }()
+
+    public static func blocks(for raw: String) -> [MarkdownBlock] {
+        let key = raw as NSString
+        if let hit = cache.object(forKey: key) {
+            return hit.blocks
+        }
+        let parsed = MarkdownBlockParser.blocks(from: raw)
+        cache.setObject(Box(parsed), forKey: key)
+        return parsed
+    }
+
+    public static func clear() {
+        cache.removeAllObjects()
     }
 }
 

@@ -64,7 +64,7 @@ public enum SelectableTextPlanner {
                     SelectableLine(text: "▍\($0)", style: .quote)
                 })
 
-            case .code(let code):
+            case .code(let code, _):
                 // 代码块保留原样（含缩进），每行一个段落，选中时不会变成一整坨。
                 appendBlock(code.components(separatedBy: "\n").map {
                     SelectableLine(text: $0, style: .code)

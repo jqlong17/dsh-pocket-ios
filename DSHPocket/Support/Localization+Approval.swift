@@ -17,6 +17,7 @@ extension L10n {
         "浅色": "Light",
         "深色": "Dark",
         "复制代码": "Copy code",
+        "代码": "Code",
         "电脑与连接": "Computers & Connection",
         "点一行即切换；点右侧箭头展开多条地址，左滑可重命名或删除整台。": "Tap a row to switch. Tap the arrow to view addresses, or swipe left to rename or delete.",
         "复制地址": "Copy address",

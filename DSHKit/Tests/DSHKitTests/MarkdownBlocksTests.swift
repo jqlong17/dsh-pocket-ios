@@ -42,4 +42,22 @@ final class MarkdownBlocksTests: XCTestCase {
         // "outlook.com" 里的点不能被当成有序列表标记
         XCTAssertEqual(MarkdownBlockParser.blocks(from: "v1.2 发布"), [.paragraph("v1.2 发布")])
     }
+
+    func testCodeFenceExtractsLanguageName() {
+        let blocks = MarkdownBlockParser.blocks(from: "```swift\nlet a = 1\n```")
+        XCTAssertEqual(blocks, [.code("let a = 1", language: "swift")])
+    }
+
+    func testCodeFenceTrimsExtraInfoAfterLanguage() {
+        let blocks = MarkdownBlockParser.blocks(from: "```typescript title=\"app.ts\"\nconst x = 1\n```")
+        XCTAssertEqual(blocks, [.code("const x = 1", language: "typescript")])
+    }
+
+    func testMarkdownBlockCacheReturnsSameParsedBlocks() {
+        let sample = "# Title\n\n```python\nprint(42)\n```"
+        let first = MarkdownBlockCache.blocks(for: sample)
+        let second = MarkdownBlockCache.blocks(for: sample)
+        XCTAssertEqual(first, second)
+        XCTAssertEqual(first, [.heading(level: 1, text: "Title"), .code("print(42)", language: "python")])
+    }
 }
