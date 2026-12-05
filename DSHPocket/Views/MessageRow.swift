@@ -496,7 +496,7 @@ struct MessageRow: View {
             Button { model.beginQuote(message) } label: {
                 Label(L10n.t("引用"), systemImage: "quote.bubble")
             }
-            if !message.text.isEmpty {
+            if FeatureFlags.memory && !message.text.isEmpty {
                 Button { savingMemoryMessage = message } label: {
                     Label(L10n.t("生成记忆"), systemImage: "brain")
                 }

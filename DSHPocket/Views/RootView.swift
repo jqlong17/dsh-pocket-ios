@@ -26,7 +26,7 @@ struct RootView: View {
     @State private var selectedTab: AppTab = .sessions
     @AppStorage(TextSizePreference.storageKey) private var textSizeRaw = TextSizePreference.small.rawValue
     /// 只控制记忆 tab 是否出现；和 host 上「是否开启记忆」互不影响。
-    @AppStorage("dsh-pocket.show-memory-tab") private var showMemoryTab = true
+    @AppStorage("dsh-pocket.show-memory-tab") private var showMemoryTab = false
     @State private var showingConnect = false
     @State private var inlineApproval: PendingApprovalRequest?
     var body: some View {
@@ -34,7 +34,7 @@ struct RootView: View {
             sessionsTab
                 .tabItem { Label(AppTab.sessions.title, systemImage: AppTab.sessions.symbol) }
                 .tag(AppTab.sessions)
-            if showMemoryTab {
+            if FeatureFlags.memory && showMemoryTab {
                 MemoryTabView(model: model) { selectedTab = .settings }
                     .tabItem { Label(AppTab.memory.title, systemImage: AppTab.memory.symbol) }
                     .tag(AppTab.memory)
