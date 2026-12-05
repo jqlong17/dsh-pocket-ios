@@ -20,7 +20,7 @@ struct SettingsTailSections: View {
     let versionText: String
 
     /// 品牌色（与主文件里的对勾保持一致）。
-    private let accent = Color(red: 0.08, green: 0.48, blue: 0.37)
+    private let accent = PocketTheme.brandText
 
     var body: some View {
         Group {

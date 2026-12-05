@@ -88,7 +88,7 @@ struct ModelPickerSheet: View {
                             Spacer()
                             if model.selectedModelLabel == option.name {
                                 Image(systemName: "checkmark")
-                                    .foregroundStyle(Color(red: 0.08, green: 0.48, blue: 0.37))
+                                    .foregroundStyle(PocketTheme.brandText)
                             }
                         }
                     }
@@ -138,7 +138,7 @@ struct ModelPickerSheet: View {
             Spacer()
             if selected {
                 Image(systemName: "checkmark")
-                    .foregroundStyle(Color(red: 0.08, green: 0.48, blue: 0.37))
+                    .foregroundStyle(PocketTheme.brandText)
             }
         }
     }

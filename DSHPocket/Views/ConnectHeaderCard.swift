@@ -10,7 +10,7 @@ struct ConnectHeaderCard: View {
     /// 使用说明文档地址。
     static let usageDocURL = URL(string: "https://dsh-pocket.docs.notta.uk")!
 
-    private var brand: Color { Color(red: 0.08, green: 0.48, blue: 0.37) }
+    private var brand: Color { PocketTheme.brand }
     private var card: Color { Color(uiColor: .secondarySystemGroupedBackground) }
 
     var body: some View {

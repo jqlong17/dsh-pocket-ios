@@ -169,7 +169,12 @@ struct MarkdownRenderer: View, Equatable {
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .background(foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+            .background(foreground.opacity(0.06),
+                        in: RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous)
+                    .stroke(foreground.opacity(0.10), lineWidth: 0.5)
+            )
 
         case .table(let header, let rows):
             MarkdownTable(header: header, rows: rows, tint: foreground)
@@ -255,9 +260,9 @@ struct MarkdownTable: View {
             }
         }
         // 单元格文字可长按选择（每格各自可选；跨格做不到，所以另给「复制整表」）
-        .background(tint.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+        .background(tint.opacity(0.04), in: RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 6).stroke(tint.opacity(0.12), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous).stroke(tint.opacity(0.12), lineWidth: 0.5)
         )
         .overlay(alignment: .topTrailing) {
             // 表格是选择边界：多行多列用系统选择框选不出整张表，

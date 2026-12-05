@@ -52,7 +52,7 @@ struct ComposerBar: View {
             }
             .padding(.leading, 12)
             .overlay(alignment: .leading) {
-                Capsule().fill(Color(red: 0.08, green: 0.48, blue: 0.37)).frame(width: 3)
+                Capsule().fill(PocketTheme.brand).frame(width: 3)
             }
             Spacer(minLength: 0)
             Button { model.cancelQuote() } label: {
@@ -64,7 +64,7 @@ struct ComposerBar: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .background(Color(uiColor: .secondarySystemBackground),
-                    in: RoundedRectangle(cornerRadius: PocketChrome.bubbleRadius, style: .continuous))
+                    in: RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous))
         .padding(.horizontal)
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity)
@@ -79,7 +79,7 @@ struct ComposerBar: View {
                     ZStack(alignment: .topTrailing) {
                         Image(uiImage: image.uiImage).resizable().scaledToFill()
                             .frame(width: 64, height: 64)
-                            .clipShape(RoundedRectangle(cornerRadius: PocketChrome.bubbleRadius, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: PocketTheme.Radius.chip, style: .continuous))
                         Button {
                             model.removeDraftImage(id: image.id)
                         } label: {

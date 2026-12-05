@@ -36,7 +36,7 @@ struct ConnectView: View {
 
     private var card: Color { Color(uiColor: .secondarySystemGroupedBackground) }
     private var pageBackground: Color { Color(uiColor: .systemGroupedBackground) }
-    private var brand: Color { Color(red: 0.08, green: 0.48, blue: 0.37) }
+    private var brand: Color { PocketTheme.brand }
 
     var body: some View {
         ScrollView {

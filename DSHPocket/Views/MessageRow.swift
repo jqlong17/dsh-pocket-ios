@@ -21,9 +21,10 @@ struct MessageRow: View {
     /// 精简模式：只渲染纯文本摘要，不跑 Markdown。
     ///
     var isCompact: Bool = false
-    /// 气泡宽度上限：由列表容器量出来的行宽减去 44（气泡左侧的最小留白）。
-    ///
-    var maxBubbleWidth: CGFloat = 340
+    /// 列表容器宽度：用户气泡与助手无框通栏阅读宽度均由 `DSHKit.BubbleWidthPolicy` 计算。
+    var containerWidth: CGFloat = 393
+    private var maxBubbleWidth: CGFloat { BubbleWidthPolicy.maxBubbleWidth(containerWidth: containerWidth) }
+    private var assistantContentWidth: CGFloat { BubbleWidthPolicy.assistantContentWidth(containerWidth: containerWidth) }
     @State private var previewItem: PreviewImageItem?
     @State private var copied = false
     /// 打开纯文本选择面板（长按选不中时的兜底，2026-11-26）。
@@ -64,18 +65,6 @@ struct MessageRow: View {
     }
 
     /// 气泡内的 Markdown（含原位置插图）。
-    private var avatar: some View {
-        ZStack {
-            Circle().fill(message.isUser ? PocketChrome.brand : Color.secondary.opacity(0.15))
-            Group {
-                if message.isUser { Text(L10n.t("我")).foregroundStyle(.white) }
-                else { Image(systemName: "sparkle").foregroundStyle(PocketChrome.brandText) }
-            }
-            .font(.footnote.weight(.semibold))
-        }
-        .frame(width: PocketChrome.avatarSize, height: PocketChrome.avatarSize)
-        .accessibilityHidden(true)
-    }
     @ViewBuilder
     private var markdownContent: some View {
         if isSelecting {
@@ -111,7 +100,7 @@ struct MessageRow: View {
                     switch segment {
                     case .text(let markdown):
                         MarkdownBody(text: markdown, foreground: .white).equatable()
-                            .tint(Color(red: 0.10, green: 0.35, blue: 0.95))
+                            .tint(PocketTheme.linkOnUserBubble)
                     case .image(let url, let caption):
                         RemoteMarkdownImage(url: url, caption: caption,
                                         allImageURLs: model.conversationMarkdownImageURLs)
@@ -315,7 +304,7 @@ struct MessageRow: View {
                 .layoutDebug("C4", text: LayoutDebug.font(.body))
                         // 绿色气泡里选区高亮默认取全局绿色 tint → 选中几乎看不出来。
                         // 保持同一绿色色系，用更浅的薄荷绿做选区高亮，和深绿气泡形成明暗对比；
-                        .tint(message.isUser ? Color(red: 0.66, green: 0.95, blue: 0.84) : nil)
+                        .tint(message.isUser ? PocketTheme.linkOnUserBubble : PocketTheme.brandText)
                 case .image(let url, let caption):
                     RemoteMarkdownImage(url: url, caption: caption,
                                         allImageURLs: model.conversationMarkdownImageURLs)
@@ -396,11 +385,9 @@ struct MessageRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            if !message.isUser { avatar }
-            VStack(alignment: message.isUser ? .trailing : .leading, spacing: PocketChrome.messageSpacing) {
-            HStack {
-                if message.isUser { Spacer(minLength: 44) }
+        VStack(alignment: message.isUser ? .trailing : .leading, spacing: PocketChrome.messageSpacing) {
+            HStack(spacing: 0) {
+                if message.isUser { Spacer(minLength: BubbleWidthPolicy.bubbleLeadingGap) }
                 VStack(alignment: .leading, spacing: 8) {
                     if message.isUser, hasUserImages {
                         // 纯图片消息（无文字）：大图、右对齐、不套气泡底 ——
@@ -413,19 +400,19 @@ struct MessageRow: View {
                         // 尺寸沿用 88pt 缩略图（用户确认没问题）；这里只解决「位置」：
                         // 显式撑满并靠右，避免只靠外层 Spacer 时被布局挤到左侧。
                         .frame(maxWidth: .infinity, alignment: message.text.isEmpty ? .trailing : .leading)
-                        .padding(.horizontal, message.text.isEmpty ? 0 : 13)
-                        .padding(.vertical, message.text.isEmpty ? 0 : 10)
-                        .background(message.text.isEmpty ? Color.clear : Color(red: 0.08, green: 0.48, blue: 0.37),
-                                    in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                        .padding(.horizontal, message.text.isEmpty ? 0 : PocketChrome.bubblePaddingH)
+                        .padding(.vertical, message.text.isEmpty ? 0 : PocketChrome.bubblePaddingV)
+                        .background(message.text.isEmpty ? Color.clear : PocketTheme.brand,
+                                    in: RoundedRectangle(cornerRadius: PocketTheme.Radius.userBubble, style: .continuous))
                         .layoutDebug("C3", text: LayoutDebug.font(.body))
                         .foregroundStyle(.white)
                     } else {
-                        // 助手消息里的 attachment 图片仍显示在气泡上方。
+                        // 助手消息里的 attachment 图片显示在正文上方。
                         if !message.isUser, !message.localImages.isEmpty {
                             ForEach(Array(message.localImages.enumerated()), id: \.offset) { _, image in
                                 Image(uiImage: image).resizable().scaledToFill()
                                     .frame(width: 150, height: 150)
-                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: PocketTheme.Radius.card, style: .continuous))
                                     .contentShape(Rectangle())
                                     .onTapGesture { previewItem = PreviewImageItem(image: image) }
                             }
@@ -436,21 +423,25 @@ struct MessageRow: View {
                             }
                         }
                         if !message.text.isEmpty {
-                            markdownContent
-                                
-                                .padding(.horizontal, PocketChrome.bubblePaddingH).padding(.vertical, PocketChrome.bubblePaddingV)
-                                .background(message.isUser ? Color(red: 0.08, green: 0.48, blue: 0.37) : Color(red: 0.949, green: 0.949, blue: 0.965), in: RoundedRectangle(cornerRadius: PocketChrome.bubbleRadius, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: PocketChrome.bubbleRadius, style: .continuous)
-                                        .stroke(Color.primary.opacity(message.isUser ? 0 : 0.05), lineWidth: 0.5)
-                                )
-                                .foregroundStyle(message.isUser ? .white : .primary)
+                            if message.isUser {
+                                // 用户消息：右侧克制品牌色圆角气泡，统一 16pt 圆角。
+                                markdownContent
+                                    .padding(.horizontal, PocketChrome.bubblePaddingH)
+                                    .padding(.vertical, PocketChrome.bubblePaddingV)
+                                    .background(PocketTheme.brand,
+                                                in: RoundedRectangle(cornerRadius: PocketTheme.Radius.userBubble, style: .continuous))
+                                    .foregroundStyle(.white)
+                            } else {
+                                // 助手消息：无框通栏阅读排版，省掉气泡与头像留白（+45% 屏宽），明暗模式原生贴合画布。
+                                markdownContent
+                                    .padding(.vertical, 2)
+                                    .foregroundStyle(.primary)
+                            }
                         }
                     }
                 }
-                // 兜底：气泡内容再宽也不能超过「行宽 - 44」，否则会把整页撑宽、
-                // 把底部输入栏的发送按钮推出屏幕（2026-11-24）。这里只封顶、不强制撑满，
-                .frame(maxWidth: maxBubbleWidth, alignment: .leading)
+                // 用户气泡封顶 maxBubbleWidth；助手通栏阅读封顶 assistantContentWidth，避免宽内容把输入栏推出屏幕。
+                .frame(maxWidth: message.isUser ? maxBubbleWidth : assistantContentWidth, alignment: .leading)
                 // 长按由 ConversationView 在滚动视图上统一识别（要拿窗口坐标做定位）。
                 // 这里只登记自己的窗口 frame，供命中测试用。
                 .onGeometryChange(for: CGRect.self) { proxy in
@@ -461,7 +452,6 @@ struct MessageRow: View {
                 .onPreferenceChange(MarkdownRunFramesKey.self) { frames in
                     model.messageRunFrames[message.id] = frames
                 }
-                if !message.isUser { Spacer(minLength: 44) }
             }
             if isSelecting {
                 Button(L10n.t("完成")) { model.selectingMessageId = nil }
@@ -473,8 +463,6 @@ struct MessageRow: View {
             if message.isPending, let state = model.pendingSendState(for: message) {
                 PendingSendStatusView(message: message, model: model, state: state)
             }
-            }
-            if message.isUser { avatar }
         }
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
         // 长按弹菜单：动作可扩展（选择文本 / 生成记忆 / …）。

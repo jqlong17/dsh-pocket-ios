@@ -325,7 +325,7 @@ struct ConnectedView: View {
                     // 大字号下高度仍随文字自动长，不写死。
                     .listRowInsets(EdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16))
                 }
-                .listRowBackground(isPinned ? Color(red: 0.08, green: 0.48, blue: 0.37).opacity(0.05) : Color.clear)
+                .listRowBackground(isPinned ? PocketTheme.pinnedRowBackground : Color.clear)
                 // 整行读成一句：标题 + 状态（+ 置顶）。红绿点只是视觉，状态必须有文字。
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(AccessibilityLabels.sessionRow(
@@ -371,7 +371,7 @@ struct ConnectedView: View {
                         Label(model.sessionStore.pinnedSessionIds.contains(session.sessionId) ? L10n.t("取消置顶") : L10n.t("置顶"),
                               systemImage: "pin")
                     }
-                    .tint(Color(red: 0.08, green: 0.48, blue: 0.37))
+                    .tint(PocketTheme.brand)
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     Button(role: .destructive) {

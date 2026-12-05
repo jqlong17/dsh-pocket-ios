@@ -60,11 +60,8 @@ struct ConversationView: View {
     /// 复制后的短暂提示文字（2 秒消失）。nil 表示不显示。
     @State private var copiedToast: String?
     @State private var showingModelPicker = false
-    /// 列表容器宽度（气泡封顶用；不封顶会把整页撑宽、发送按钮被推出屏幕）。
+    /// 列表容器宽度（用户气泡与助手通栏宽度均由 `DSHKit.BubbleWidthPolicy` 换算）。
     @State private var listContentWidth: CGFloat = 0
-
-    /// 气泡宽度上限（换算见 DSHKit `BubbleWidthPolicy`，有单测）。
-    private var maxBubbleWidth: CGFloat { BubbleWidthPolicy.maxBubbleWidth(containerWidth: listContentWidth) }
 
     private var unreadReplies: Int {
         guard let mark = unreadSinceSequence else { return 0 }
@@ -126,7 +123,7 @@ struct ConversationView: View {
                                 // 富文本行数是主要成本，压到常数级就能回到 60fps。
                                 MessageRow(message: message, model: model,
                                            isCompact: isCompactMessage(entry),
-                                           maxBubbleWidth: maxBubbleWidth)
+                                           containerWidth: listContentWidth)
                                     .id(entry.id).padding(.top, topGap)
                             } else if let failure = entry.failure {
                                 TurnFailureRow(failure: failure).id(entry.id).padding(.top, topGap)

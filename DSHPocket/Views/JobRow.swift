@@ -31,7 +31,7 @@ struct JobRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Circle()
-                .fill(job.isRunning ? Color(red: 0.08, green: 0.48, blue: 0.37) : Color.secondary.opacity(0.35))
+                .fill(job.isRunning ? PocketTheme.brand : Color.secondary.opacity(0.35))
                 .frame(width: 8, height: 8)
                 .padding(.top, 6)
 
@@ -42,7 +42,7 @@ struct JobRow: View {
                 HStack(spacing: 6) {
                     Text(job.statusLabel)
                         .font(.caption2)
-                        .foregroundStyle(job.isRunning ? Color(red: 0.08, green: 0.48, blue: 0.37) : .secondary)
+                        .foregroundStyle(job.isRunning ? PocketTheme.brandText : .secondary)
                     Text(duration)
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)

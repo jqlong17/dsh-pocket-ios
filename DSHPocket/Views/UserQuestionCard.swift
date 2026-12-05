@@ -93,8 +93,8 @@ struct UserQuestionCard: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 42)
                     .foregroundStyle(.white)
-                    .background(Color(red: 0.08, green: 0.48, blue: 0.37).opacity(complete ? 1 : 0.35),
-                                in: RoundedRectangle(cornerRadius: 10))
+                    .background(PocketTheme.brand.opacity(complete ? 1 : 0.35),
+                                in: RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous))
             }
             .buttonStyle(.plain)
             .disabled(!complete)

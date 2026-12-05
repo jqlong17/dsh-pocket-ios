@@ -99,8 +99,8 @@ struct ApprovalCard: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 40)
                     .foregroundStyle(.white)
-                    .background(Color(red: 0.08, green: 0.48, blue: 0.37).opacity(isSubmitting ? 0.6 : 1),
-                                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(PocketTheme.brand.opacity(isSubmitting ? 0.6 : 1),
+                                in: RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .disabled(isSubmitting)
@@ -164,7 +164,7 @@ struct PendingApprovalBanner: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(Color(red: 0.08, green: 0.48, blue: 0.37), in: Capsule())
+                    .background(PocketTheme.brand, in: Capsule())
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)

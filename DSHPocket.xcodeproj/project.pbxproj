@@ -93,6 +93,7 @@
 		A1B2C3D4E5F60718293A4D16 /* Localization+Memory.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D15 /* Localization+Memory.swift */; };
 		A990B0010000000000000006 /* Localization+Approval.swift in Sources */ = {isa = PBXBuildFile; fileRef = A990B0010000000000000005 /* Localization+Approval.swift */; };
 		A990B0010000000000000008 /* FeatureFlags.swift in Sources */ = {isa = PBXBuildFile; fileRef = A990B0010000000000000007 /* FeatureFlags.swift */; };
+		A990B001000000000000000A /* PocketTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A990B0010000000000000009 /* PocketTheme.swift */; };
 		2BC40278314E436BB15FA154 /* AppTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0316A240BA3410E87055E6D /* AppTab.swift */; };
 		D1CFA11E000000000000004E /* RenameSessionSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E000000000000004D /* RenameSessionSheet.swift */; };
 		22CEEF6086235C79AF9AFB38 /* ConnectionModel+Demo.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC99A85848E67A75443E856D /* ConnectionModel+Demo.swift */; };
@@ -249,6 +250,7 @@
 		A1B2C3D4E5F60718293A4D15 /* Localization+Memory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Localization+Memory.swift"; sourceTree = "<group>"; };
 		A990B0010000000000000005 /* Localization+Approval.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Localization+Approval.swift"; sourceTree = "<group>"; };
 		A990B0010000000000000007 /* FeatureFlags.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureFlags.swift; sourceTree = "<group>"; };
+		A990B0010000000000000009 /* PocketTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketTheme.swift; sourceTree = "<group>"; };
 		A0316A240BA3410E87055E6D /* AppTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppTab.swift"; sourceTree = "<group>"; };
 		D1CFA11E000000000000004D /* RenameSessionSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenameSessionSheet.swift; sourceTree = "<group>"; };
 		DC99A85848E67A75443E856D /* ConnectionModel+Demo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ConnectionModel+Demo.swift"; sourceTree = "<group>"; };
@@ -390,6 +392,7 @@
 				A1B2C3D4E5F60718293A4D15 /* Localization+Memory.swift */,
 				A990B0010000000000000005 /* Localization+Approval.swift */,
 				A990B0010000000000000007 /* FeatureFlags.swift */,
+				A990B0010000000000000009 /* PocketTheme.swift */,
 				D1CFA11E0000000000000003 /* PocketMotion.swift */,
 				D1CFA11E000000000000003B /* AppInfo.swift */,
 				D1CFA11E000000000000004B /* DiagFileLog.swift */,
@@ -801,6 +804,7 @@
 				A1B2C3D4E5F60718293A4D16 /* Localization+Memory.swift in Sources */,
 				A990B0010000000000000006 /* Localization+Approval.swift in Sources */,
 				A990B0010000000000000008 /* FeatureFlags.swift in Sources */,
+				A990B001000000000000000A /* PocketTheme.swift in Sources */,
 				2BC40278314E436BB15FA154 /* AppTab.swift in Sources */,
 				D1CFA11E000000000000004E /* RenameSessionSheet.swift in Sources */,
 				D1CFA11E000000000000000A /* DraftImageStore.swift in Sources */,

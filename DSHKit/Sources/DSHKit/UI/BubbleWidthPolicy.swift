@@ -34,4 +34,12 @@ public enum BubbleWidthPolicy {
         let column = min(raw, maxColumnWidth)
         return max(minimumBubbleWidth, column - listHorizontalPadding - bubbleLeadingGap)
     }
+
+    /// 助手无框通栏阅读宽度：不再预留气泡侧边留白，完整利用列表列宽渲染 Markdown / 代码块 / 表格。
+    public static func assistantContentWidth(containerWidth: CGFloat,
+                                             fallbackContainerWidth: CGFloat = 393) -> CGFloat {
+        let raw = (containerWidth.isFinite && containerWidth > 0) ? containerWidth : fallbackContainerWidth
+        let column = min(raw, maxColumnWidth)
+        return max(minimumBubbleWidth, column - listHorizontalPadding)
+    }
 }

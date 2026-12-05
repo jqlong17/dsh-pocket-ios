@@ -47,7 +47,7 @@ struct RootView: View {
                 .tabItem { Label(AppTab.settings.title, systemImage: AppTab.settings.symbol) }
                 .tag(AppTab.settings)
         }
-        .tint(Color(red: 0.08, green: 0.48, blue: 0.37))
+        .tint(PocketTheme.brand)
         .dynamicTypeSize((TextSizePreference(rawValue: textSizeRaw) ?? .small).dynamicTypeSize)
         .onChange(of: showMemoryTab) { _, visible in
             if !visible, selectedTab == .memory { selectedTab = .sessions }
@@ -148,7 +148,7 @@ struct RootView: View {
             }
             .id(languageRevision)
         }
-        .tint(Color(red: 0.08, green: 0.48, blue: 0.37))
+        .tint(PocketTheme.brand)
         .onReceive(NotificationCenter.default.publisher(for: .appLanguageChanged)) { _ in
             languageRevision &+= 1
         }

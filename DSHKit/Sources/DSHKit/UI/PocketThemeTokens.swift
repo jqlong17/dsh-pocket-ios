@@ -1,0 +1,69 @@
+import Foundation
+import CoreGraphics
+
+/// sRGB 颜色值（0...1），用于在纯逻辑层定义主题色板并验证 WCAG 对比度。
+public struct PocketRGB: Equatable, Sendable {
+    public let red: Double
+    public let green: Double
+    public let blue: Double
+
+    public init(red: Double, green: Double, blue: Double) {
+        self.red = red
+        self.green = green
+        self.blue = blue
+    }
+
+    /// WCAG 2.1 相对亮度。
+    public var relativeLuminance: Double {
+        let r = Self.linearize(red)
+        let g = Self.linearize(green)
+        let b = Self.linearize(blue)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    /// 与另一个颜色之间的 WCAG 2.1 对比度（1.0 ... 21.0）。
+    public func contrastRatio(against other: PocketRGB) -> Double {
+        let l1 = max(relativeLuminance, other.relativeLuminance)
+        let l2 = min(relativeLuminance, other.relativeLuminance)
+        return (l1 + 0.05) / (l2 + 0.05)
+    }
+
+    private static func linearize(_ channel: Double) -> Double {
+        channel <= 0.03928 ? (channel / 12.92) : pow((channel + 0.055) / 1.055, 2.4)
+    }
+}
+
+/// 明暗双态语义色板单真源（App 层通过 `PocketTheme` 桥接为动态 `Color` / `UIColor`）。
+///
+/// 未来切换为 Notta 家族色系时只需调整此处常量，全 App 自动联动，且 `PocketThemeTokensTests` 会守护明暗模式对比度不退化。
+public enum PocketThemeTokens {
+    /// 浅色模式品牌主色（翡翠绿 `#147A5E`，白字对比度 ~5.1:1 >= 4.5:1）。
+    public static let brandLight = PocketRGB(red: 0.08, green: 0.48, blue: 0.37)
+    /// 深色模式品牌主色（克制翡翠绿 `#158063`，白字对比度 ~4.7:1 >= 4.5:1，暗底不刺眼）。
+    public static let brandDark = PocketRGB(red: 0.082, green: 0.502, blue: 0.388)
+
+    /// 浅色画布上的品牌文字/图标/链接色（深墨绿 `#0D5C47`，白底对比度 ~7.8:1 AAA）。
+    public static let brandTextLight = PocketRGB(red: 0.05, green: 0.36, blue: 0.28)
+    /// 深色画布上的品牌文字/图标/链接色（柔薄荷绿 `#4AD4AC`，暗底对比度 ~9.8:1 AAA）。
+    public static let brandTextDark = PocketRGB(red: 0.29, green: 0.83, blue: 0.67)
+
+    /// 品牌绿用户气泡内的链接与选区高亮色（浅薄荷 `#B8FCE3`）。
+    public static let linkOnUserBubble = PocketRGB(red: 0.72, green: 0.99, blue: 0.89)
+
+    /// 对比度测试参考画布色：浅色纯白、深色纯黑与系统二级暗灰（`#1C1C1E`）。
+    public static let canvasLight = PocketRGB(red: 1.0, green: 1.0, blue: 1.0)
+    public static let canvasDark = PocketRGB(red: 0.0, green: 0.0, blue: 0.0)
+    public static let surfaceDark = PocketRGB(red: 0.11, green: 0.11, blue: 0.118)
+}
+
+/// 全 App 统一圆角阶梯，消除 8pt / 14pt / 17pt 混用。
+public enum PocketRadius {
+    /// 小标签、引用竖条容器、小缩略图。
+    public static let chip: CGFloat = 8
+    /// 按钮、代码块、表格、会话列表图标。
+    public static let control: CGFloat = 10
+    /// 审批卡、提问卡、内嵌媒体卡片。
+    public static let card: CGFloat = 14
+    /// 用户消息气泡（纯文字与图文消息统一）。
+    public static let userBubble: CGFloat = 16
+}

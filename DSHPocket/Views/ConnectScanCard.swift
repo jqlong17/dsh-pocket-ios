@@ -9,7 +9,7 @@ import SwiftUI
 struct ConnectScanCard: View {
     @Binding var showingScanner: Bool
 
-    private var brand: Color { Color(red: 0.08, green: 0.48, blue: 0.37) }
+    private var brand: Color { PocketTheme.brand }
     private var card: Color { Color(uiColor: .secondarySystemGroupedBackground) }
 
     var body: some View {

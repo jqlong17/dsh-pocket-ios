@@ -81,10 +81,10 @@ struct SelectableMessageText: UIViewRepresentable {
         view.setContentCompressionResistancePriority(.required, for: .vertical)
         // TextKit 1：NSTextTable 只在 TextKit 1 下渲染。访问 layoutManager 会强制回退。
         _ = view.layoutManager
-        // 绿色气泡里默认选区是品牌绿，选中几乎看不见：换成浅薄荷。
+        // 绿色气泡里默认选区是品牌绿，选中几乎看不见：换成浅薄荷；助手正文则跟随动态品牌文字色（暗黑模式高对比）。
         view.tintColor = isUser
-            ? UIColor(red: 0.66, green: 0.95, blue: 0.84, alpha: 1)
-            : UIColor(red: 0.05, green: 0.36, blue: 0.28, alpha: 1)
+            ? PocketTheme.uiLinkOnUserBubble
+            : PocketTheme.uiBrandText
         view.accessibilityIdentifier = "message-selectable-text"
         return view
     }
@@ -194,7 +194,7 @@ struct SelectableMessageText: UIViewRepresentable {
                       codeBackground: UIColor.secondarySystemFill.withAlphaComponent(0.55),
                       border: UIColor.separator,
                       tableHeaderBackground: UIColor.secondarySystemFill.withAlphaComponent(0.45),
-                      link: UIColor(red: 0.05, green: 0.36, blue: 0.28, alpha: 1))
+                      link: PocketTheme.uiBrandText)
     }
 
     /// 选择模式的内容：**原始 Markdown 原样显示**（`**`、`#`、反引号都保留），

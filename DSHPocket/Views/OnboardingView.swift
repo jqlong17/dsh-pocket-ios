@@ -29,7 +29,7 @@ struct OnboardingView: View {
             bottomBar
         }
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
-        .tint(Color(red: 0.08, green: 0.48, blue: 0.37))
+        .tint(PocketTheme.brand)
         .interactiveDismissDisabled()
     }
 
@@ -66,7 +66,7 @@ struct OnboardingView: View {
         HStack(spacing: 7) {
             ForEach(0..<pageCount, id: \.self) { index in
                 Capsule()
-                    .fill(index == page ? Color(red: 0.08, green: 0.48, blue: 0.37) : Color.secondary.opacity(0.25))
+                    .fill(index == page ? PocketTheme.brand : Color.secondary.opacity(0.25))
                     .frame(width: index == page ? 18 : 7, height: 7)
                     .animation(.easeInOut(duration: 0.2), value: page)
             }
@@ -111,7 +111,7 @@ struct OnboardingView: View {
                 Image(systemName: "desktopcomputer.and.iphone")
                     .font(.largeTitle)
                     .imageScale(.large)
-                    .foregroundStyle(Color(red: 0.08, green: 0.48, blue: 0.37))
+                    .foregroundStyle(PocketTheme.brand)
                     .padding(.top, 24)
 
                 VStack(spacing: 10) {
@@ -143,7 +143,7 @@ struct OnboardingView: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: icon)
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(Color(red: 0.08, green: 0.48, blue: 0.37))
+                .foregroundStyle(PocketTheme.brand)
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.medium))
@@ -181,7 +181,7 @@ struct OnboardingView: View {
                     Text(row.0).font(.caption2.weight(index == 0 ? .semibold : .regular))
                     Spacer()
                     Text(row.1).font(.caption2)
-                        .foregroundStyle(index == 0 ? .secondary : Color(red: 0.08, green: 0.48, blue: 0.37))
+                        .foregroundStyle(index == 0 ? .secondary : PocketTheme.brand)
                 }
             }
         }
@@ -196,7 +196,7 @@ struct OnboardingView: View {
                 .font(.footnote)
                 .foregroundStyle(isUser ? .white : .primary)
                 .padding(.horizontal, 11).padding(.vertical, 8)
-                .background(isUser ? Color(red: 0.08, green: 0.48, blue: 0.37) : Color.primary.opacity(0.06),
+                .background(isUser ? PocketTheme.brand : Color.primary.opacity(0.06),
                             in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             if !isUser { Spacer() }
         }
@@ -213,14 +213,14 @@ struct OnboardingView: View {
                     ForEach(Array(["dsh-pocket-ios", "onto", L10n.t("投资分析")].enumerated()), id: \.offset) { index, name in
                         HStack(spacing: 10) {
                             Image(systemName: index == 0 ? "folder.fill" : "folder")
-                                .foregroundStyle(index == 0 ? Color(red: 0.08, green: 0.48, blue: 0.37) : .secondary)
+                                .foregroundStyle(index == 0 ? PocketTheme.brand : .secondary)
                             Text(name).font(.subheadline)
                             Spacer()
                             if index == 0 {
                                 Text(L10n.t("当前")).font(.caption2)
                                     .padding(.horizontal, 7).padding(.vertical, 3)
-                                    .background(Color(red: 0.08, green: 0.48, blue: 0.37).opacity(0.12), in: Capsule())
-                                    .foregroundStyle(Color(red: 0.08, green: 0.48, blue: 0.37))
+                                    .background(PocketTheme.brand.opacity(0.12), in: Capsule())
+                                    .foregroundStyle(PocketTheme.brand)
                             }
                         }
                         .padding(.horizontal, 14).padding(.vertical, 12)
@@ -246,7 +246,7 @@ struct OnboardingView: View {
                     ForEach(Array([("MacBook", L10n.t("已连接")), (L10n.t("云服务器"), L10n.t("未连接"))].enumerated()), id: \.offset) { index, row in
                         HStack(spacing: 10) {
                             Image(systemName: index == 0 ? "checkmark.square.fill" : "square")
-                                .foregroundStyle(index == 0 ? Color(red: 0.08, green: 0.48, blue: 0.37) : .secondary)
+                                .foregroundStyle(index == 0 ? PocketTheme.brand : .secondary)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(row.0).font(.subheadline)
                                 Text(index == 0 ? "https://ruska…ts.net" : "https://dsh-…:8443")
