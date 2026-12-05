@@ -1,15 +1,33 @@
 // ConversationStatusViews
 
 import SwiftUI
+import DSHKit
 
-/// 对话页顶部的状态条：错误提示、演示模式/连接状态。
+/// 对话页顶部的状态条：错误提示、跨会话待审批提醒、演示模式/连接状态。
 ///
-/// 纯展示，只有「重连」一个动作回调；拆出来是为了让 ConversationView 只留消息区与滚动逻辑。
+/// 纯展示，只有「重连」与「去处理审批」动作回调；拆出来是为了让 ConversationView 只留消息区与滚动逻辑。
 struct ConversationStatusBanner: View {
     @Bindable var model: ConnectionModel
+    @State private var inlineApproval: PendingApprovalRequest?
+
+    private var otherApproval: PendingApprovalRequest? {
+        model.approvalInbox.otherSessionPending(excluding: model.sessionStore.selected?.sessionId)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
+            if let approval = otherApproval {
+                PendingApprovalBanner(
+                    request: approval,
+                    sessionTitle: model.sessionTitle(forSessionId: approval.sessionId),
+                    onOpen: {
+                        if !model.openApprovalSession(approval) {
+                            inlineApproval = approval
+                        }
+                    }
+                )
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
             if let error = model.conversationError {
                 Text(error).font(.footnote).foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -36,6 +54,16 @@ struct ConversationStatusBanner: View {
                 .transition(.opacity)
             }
         }
+        .sheet(item: $inlineApproval) { approval in
+            ApprovalFallbackSheet(request: approval, model: model) {
+                inlineApproval = nil
+            }
+        }
+        .onChange(of: model.approvalInbox.queue.items) { _, items in
+            if let active = inlineApproval, !items.contains(where: { $0.eventId == active.eventId }) {
+                inlineApproval = nil
+            }
+        }
     }
 
     private var showsBanner: Bool {
@@ -57,12 +85,16 @@ struct ConversationStatusBanner: View {
     }
 }
 
-/// 输入栏上方的活动区：待回答问题卡、生成中状态（含停止）、补发进度。
+/// 输入栏上方的活动区：跨端审批卡、待回答问题卡、生成中状态（含停止）、补发进度。
 struct ConversationActivityBar: View {
     @Bindable var model: ConnectionModel
 
     var body: some View {
         VStack(spacing: 0) {
+            if let approval = model.approvalInbox.current(forSessionId: model.sessionStore.selected?.sessionId) {
+                ApprovalCard(request: approval, model: model)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if let question = model.pendingQuestion {
                 UserQuestionCard(request: question, model: model)
                     .transition(.move(edge: .bottom).combined(with: .opacity))

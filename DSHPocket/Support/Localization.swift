@@ -576,6 +576,8 @@ enum L10n {
         "默认工作区": "Default workspace",
     ]
 
-    /// 记忆相关文案拆到 Localization+Memory.swift，避免主字典超过 app 层 600 行。
-    static let en: [String: String] = enBase.merging(enMemory) { _, new in new }
+    /// 记忆与审批文案拆到独立扩展文件，避免主字典超过 app 层 600 行。
+    static let en: [String: String] = enBase
+        .merging(enMemory) { _, new in new }
+        .merging(enApproval) { _, new in new }
 }

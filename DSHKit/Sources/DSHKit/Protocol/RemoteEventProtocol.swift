@@ -82,8 +82,7 @@ public enum RemoteEventProtocol {
             guard let eventId, !eventId.isEmpty else { return .unknown(type: type) }
             return .cancel(eventId: eventId)
         case "emit":
-            guard let eventId, !eventId.isEmpty else { return .unknown(type: type) }
-            return .emit(eventId: eventId)
+            return .emit(eventId: eventId ?? "")
         default:
             guard let eventId, !eventId.isEmpty else { return .unknown(type: type) }
             return .request(eventId: eventId, raw: value)
@@ -97,9 +96,22 @@ public enum RemoteEventProtocol {
         return ["clientId": clientId, "eventId": eventId, "outcome": outcome]
     }
 
+    /// 透传回传体：`{ clientId, eventId, outcome: { kind: "next" } }`。
+    ///
+    /// 本端不处理的 waterfall 请求必须回 `next` 而不是 `rejected`：
+    /// 在官方 Gateway 中 `rejected` 会直接取消整条请求（连电脑端弹窗也会被中止），
+    /// `next` 才会把请求继续交给其它在线客户端。
+    public static func nextBody(clientId: String, eventId: String) -> [String: Any] {
+        [
+            "clientId": clientId,
+            "eventId": eventId,
+            "outcome": ["kind": "next"]
+        ]
+    }
+
     /// 拒绝回传体：`{ clientId, eventId, outcome: { kind: "rejected", error: { name, message } } }`。
     ///
-    /// 必须回传——服务端在等这个结果，不回传会让那条 waterfall 一直挂着。
+    /// 仅在客户端处理流程抛出异常时使用；普通「本端不处理」请使用 `nextBody`。
     public static func rejectionBody(clientId: String, eventId: String, message: String) -> [String: Any] {
         [
             "clientId": clientId,
@@ -113,25 +125,47 @@ public enum RemoteEventProtocol {
 
     /// 从请求帧里取方法名。
     ///
-    /// 帧的字段名在实测前不确定（浏览器端 compression 后看不出），所以这里按几个
-    /// 常见位置依次尝试。实测确认后可收敛到单一路径。
+    /// 官方 DSH Gateway `RemoteEventInvocationFrame` 使用顶层 `event` 字段，
+    /// 兼容历史 `method` / `endpoint` / `payload.*` 写法。
     public static func methodName(in raw: [String: Any]) -> String? {
-        if let method = raw["method"] as? String { return method }
-        if let endpoint = raw["endpoint"] as? String { return endpoint }
+        if let event = raw["event"] as? String, !event.isEmpty { return event }
+        if let method = raw["method"] as? String, !method.isEmpty { return method }
+        if let endpoint = raw["endpoint"] as? String, !endpoint.isEmpty { return endpoint }
         if let payload = raw["payload"] as? [String: Any] {
-            if let method = payload["method"] as? String { return method }
-            if let endpoint = payload["endpoint"] as? String { return endpoint }
+            if let event = payload["event"] as? String, !event.isEmpty { return event }
+            if let method = payload["method"] as? String, !method.isEmpty { return method }
+            if let endpoint = payload["endpoint"] as? String, !endpoint.isEmpty { return endpoint }
         }
-        // 兜底：整帧里找已知的问答方法名
+        // 兜底：整帧里找已知的交互方法名
         let text = String(describing: raw)
+        if text.contains("approval/request") { return "approval/request" }
         if text.contains("user-questions/request") { return "user-questions/request" }
         return nil
     }
 
+    /// 从请求帧里取关联会话 ID（官方字段 `agentId`）。
+    public static func agentId(in raw: [String: Any]) -> String? {
+        if let id = raw["agentId"] as? String, !id.isEmpty { return id }
+        if let payload = raw["payload"] as? [String: Any],
+           let id = payload["agentId"] as? String, !id.isEmpty {
+            return id
+        }
+        if let request = raw["request"] as? [String: Any],
+           let id = request["agentId"] as? String, !id.isEmpty {
+            return id
+        }
+        return nil
+    }
+
     /// 从请求帧里取参数对象。
+    ///
+    /// 官方 DSH Gateway `RemoteEventInvocationFrame` 使用顶层 `request` 字段，
+    /// 兼容历史 `args` / `payload.args` 写法。
     public static func arguments(in raw: [String: Any]) -> [String: Any]? {
+        if let request = raw["request"] as? [String: Any] { return request }
         if let args = raw["args"] as? [String: Any] { return args }
         if let payload = raw["payload"] as? [String: Any] {
+            if let request = payload["request"] as? [String: Any] { return request }
             if let args = payload["args"] as? [String: Any] { return args }
             return payload
         }

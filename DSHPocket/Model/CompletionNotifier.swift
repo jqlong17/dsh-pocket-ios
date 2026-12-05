@@ -92,6 +92,23 @@ final class CompletionNotifier: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().add(request)
     }
 
+    /// 后台收到跨端授权审批请求时发出本地通知，点击直达对应会话。
+    func notifyApproval(sessionId: String, title: String, toolName: String, reason: String?) {
+        requestPermission()
+        let content = UNMutableNotificationContent()
+        content.title = title.isEmpty ? L10n.t("需要授权") : "\(L10n.t("需要授权")) · \(title)"
+        let trimmed = (reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        content.body = trimmed.isEmpty ? L10n.tf("工具 %@ 请求越权执行", toolName) : trimmed
+        content.sound = .default
+        if !sessionId.isEmpty {
+            content.threadIdentifier = sessionId
+            content.userInfo = [Self.sessionIdKey: sessionId, "title": title]
+        }
+        let identifier = sessionId.isEmpty ? "approval-\(toolName)" : "approval-\(sessionId)"
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request)
+    }
+
     /// 把 Markdown 正文压成「适合通知栏的一行字」。
     ///
     /// 通知栏不渲染 Markdown，保留 `**`/`#`/`|` 这些记号只会显得脏；

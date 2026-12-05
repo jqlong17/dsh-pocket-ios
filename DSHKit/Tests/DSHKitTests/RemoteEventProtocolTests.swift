@@ -28,6 +28,9 @@ final class RemoteEventProtocolTests: XCTestCase {
     func testEmitFrame() {
         XCTAssertEqual(RemoteEventProtocol.frame(from: ["type": "emit", "eventId": "e2"]),
                        .emit(eventId: "e2"))
+        // 官方 RemoteEventEmitFrame 不带 eventId，也应归类为 .emit 而非 .unknown。
+        XCTAssertEqual(RemoteEventProtocol.frame(from: ["type": "emit", "event": "api-session/status", "args": []]),
+                       .emit(eventId: ""))
     }
 
     func testRequestFrameIsDefaultForUnknownTypeWithEventId() {
@@ -91,5 +94,43 @@ final class RemoteEventProtocolTests: XCTestCase {
         XCTAssertEqual(RemoteEventProtocol.arguments(in: ["payload": ["args": ["q": "w"]]])?["q"] as? String,
                        "w")
         XCTAssertNil(RemoteEventProtocol.arguments(in: ["nothing": 1]))
+    }
+
+    // MARK: - 官方 waterfall 真实帧格式（event / agentId / request / next）
+
+    func testOfficialWaterfallApprovalFrameExtraction() {
+        let raw: [String: Any] = [
+            "type": "waterfall",
+            "event": "approval/request",
+            "eventId": "ev-approve-1",
+            "agentId": "session-alpha",
+            "request": [
+                "toolName": "write_file",
+                "callId": "call-1",
+                "reason": "Write outside workspace: /Users/bill/Desktop/doc.md",
+                "displayReason": [
+                    "en": "Write outside workspace",
+                    "zh": "请求向工作区外写入文件"
+                ]
+            ]
+        ]
+        guard case .request(let eventId, let payload) = RemoteEventProtocol.frame(from: raw) else {
+            return XCTFail("official waterfall frame should classify as .request")
+        }
+        XCTAssertEqual(eventId, "ev-approve-1")
+        XCTAssertEqual(RemoteEventProtocol.methodName(in: payload), "approval/request")
+        XCTAssertEqual(RemoteEventProtocol.agentId(in: payload), "session-alpha")
+        let args = RemoteEventProtocol.arguments(in: payload)
+        XCTAssertEqual(args?["toolName"] as? String, "write_file")
+        XCTAssertEqual(args?["callId"] as? String, "call-1")
+    }
+
+    func testNextBodyShapeMatchesGatewayContract() {
+        let body = RemoteEventProtocol.nextBody(clientId: "c-1", eventId: "e-1")
+        XCTAssertEqual(body["clientId"] as? String, "c-1")
+        XCTAssertEqual(body["eventId"] as? String, "e-1")
+        let outcome = body["outcome"] as? [String: Any]
+        XCTAssertEqual(outcome?["kind"] as? String, "next")
+        XCTAssertEqual(outcome?.count, 1)
     }
 }

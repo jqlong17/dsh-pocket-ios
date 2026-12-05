@@ -28,6 +28,7 @@ struct RootView: View {
     /// 只控制记忆 tab 是否出现；和 host 上「是否开启记忆」互不影响。
     @AppStorage("dsh-pocket.show-memory-tab") private var showMemoryTab = true
     @State private var showingConnect = false
+    @State private var inlineApproval: PendingApprovalRequest?
     var body: some View {
         TabView(selection: $selectedTab) {
             sessionsTab
@@ -64,12 +65,25 @@ struct RootView: View {
                 } else if model.connection.isConnected || !model.hosts.isEmpty {
                     ConnectedView(model: model)
                         .safeAreaInset(edge: .top, spacing: 0) {
-                            if !model.connection.isConnected {
-                                DisconnectedBanner(
-                                    isReconnecting: model.connection.isConnecting,
-                                    onRetry: { Task { await model.connect() } },
-                                    onOpenConnect: { showingConnect = true }
-                                )
+                            VStack(spacing: 0) {
+                                if let approval = model.approvalInbox.otherSessionPending(excluding: nil) {
+                                    PendingApprovalBanner(
+                                        request: approval,
+                                        sessionTitle: model.sessionTitle(forSessionId: approval.sessionId),
+                                        onOpen: {
+                                            if !model.openApprovalSession(approval) {
+                                                inlineApproval = approval
+                                            }
+                                        }
+                                    )
+                                }
+                                if !model.connection.isConnected {
+                                    DisconnectedBanner(
+                                        isReconnecting: model.connection.isConnecting,
+                                        onRetry: { Task { await model.connect() } },
+                                        onOpenConnect: { showingConnect = true }
+                                    )
+                                }
                             }
                         }
                 } else {
@@ -86,6 +100,16 @@ struct RootView: View {
                         }
                 }
             }
+            .sheet(item: $inlineApproval) { approval in
+                ApprovalFallbackSheet(request: approval, model: model) {
+                    inlineApproval = nil
+                }
+            }
+            .onChange(of: model.approvalInbox.queue.items) { _, items in
+                if let active = inlineApproval, !items.contains(where: { $0.eventId == active.eventId }) {
+                    inlineApproval = nil
+                }
+            }
             .navigationTitle("DSH Pocket")
             .navigationBarTitleDisplayMode(.inline)
             // 系统「减少动态效果」写入统一门闸，模型层的 withAnimation 也跟着关。
@@ -94,6 +118,7 @@ struct RootView: View {
                 // 诊断数据源装配一次（幂等）：诊断不反向依赖模型，只能由入口注入。
                 model.installDiagnosticsProviders()
                 model.installQuestionProviders()
+                model.installApprovalProviders()
                 model.installSessionAPIProviders()
                 model.installNetworkWatcher()
                 startRestoreWatchdog()
@@ -155,6 +180,15 @@ struct RootView: View {
             // 回到前台只静默刷新列表，不自动切换网络，避免打断当前会话。
             guard phase == .active, model.connection.isConnected else { return }
             Task { await model.loadSessions(silently: true) }
+        }
+        .task(id: "\(model.connection.isConnected)|\(model.connection.serverAddress)") {
+            // 切换主机、切换局域网/Tailscale 或重新连上时，必须把 `$events` 切到当前目标服务器；
+            // 否则 `$events` 会一直滞留在启动时的旧主机上（2026-12-05 真机实测踩坑）。
+            guard model.connection.isConnected, !model.isDemoMode else {
+                model.stopRemoteEvents()
+                return
+            }
+            model.restartRemoteEvents()
         }
         .task(id: model.connection.isConnected) {
             // 周期刷新会话列表，识别"其他会话跑完了"（完成提醒的红点/通知）。

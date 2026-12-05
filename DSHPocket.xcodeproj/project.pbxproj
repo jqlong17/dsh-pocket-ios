@@ -46,6 +46,7 @@
 		D1CFA11E000000000000001C /* ConnectHeaderCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E000000000000001B /* ConnectHeaderCard.swift */; };
 		D1CFA11E0000000000000050 /* PendingSendStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E000000000000004F /* PendingSendStatusView.swift */; };
 		D1CFA11E000000000000001E /* QuestionInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E000000000000001D /* QuestionInbox.swift */; };
+		A990B0010000000000000002 /* ApprovalInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = A990B0010000000000000001 /* ApprovalInbox.swift */; };
 		D1CFA11E0000000000000020 /* ConnectionValueTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E000000000000001F /* ConnectionValueTypes.swift */; };
 		D1CFA11E0000000000000022 /* SessionAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E0000000000000021 /* SessionAPI.swift */; };
 		D1CFA11E0000000000000024 /* SessionActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E0000000000000023 /* SessionActions.swift */; };
@@ -90,6 +91,7 @@
 		A1B2C3D4E5F60718293A4D18 /* MemoryDataActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D17 /* MemoryDataActions.swift */; };
 		A1B2C3D4E5F60718293A4D20 /* MemoryAutoTasksSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D19 /* MemoryAutoTasksSection.swift */; };
 		A1B2C3D4E5F60718293A4D16 /* Localization+Memory.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D15 /* Localization+Memory.swift */; };
+		A990B0010000000000000006 /* Localization+Approval.swift in Sources */ = {isa = PBXBuildFile; fileRef = A990B0010000000000000005 /* Localization+Approval.swift */; };
 		2BC40278314E436BB15FA154 /* AppTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0316A240BA3410E87055E6D /* AppTab.swift */; };
 		D1CFA11E000000000000004E /* RenameSessionSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E000000000000004D /* RenameSessionSheet.swift */; };
 		22CEEF6086235C79AF9AFB38 /* ConnectionModel+Demo.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC99A85848E67A75443E856D /* ConnectionModel+Demo.swift */; };
@@ -149,6 +151,7 @@
 		106A00462AB962C44389D1B4 /* SessionListMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AE55C5264E5C1CE5EBB34A2 /* SessionListMode.swift */; };
 		968FD4B86719F532D08EBEE9 /* TurnFailureRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1E8F8DF3D62D60746D3DACE /* TurnFailureRow.swift */; };
 		BBEF506D7DA55C1D03AA7564 /* UserQuestionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E003B5499B61166B328F688D /* UserQuestionCard.swift */; };
+		A990B0010000000000000004 /* ApprovalCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = A990B0010000000000000003 /* ApprovalCard.swift */; };
 		D1CFA11E0000000000000002 /* ConnectFailureMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E0000000000000001 /* ConnectFailureMessage.swift */; };
 		D1CFA11E0000000000000006 /* OutboxAttachment.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E0000000000000005 /* OutboxAttachment.swift */; };
 		D1CFA11E0000000000000008 /* ImagePipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E0000000000000007 /* ImagePipeline.swift */; };
@@ -200,6 +203,7 @@
 		D1CFA11E000000000000001B /* ConnectHeaderCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectHeaderCard.swift; sourceTree = "<group>"; };
 		D1CFA11E000000000000004F /* PendingSendStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PendingSendStatusView.swift; sourceTree = "<group>"; };
 		D1CFA11E000000000000001D /* QuestionInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionInbox.swift; sourceTree = "<group>"; };
+		A990B0010000000000000001 /* ApprovalInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalInbox.swift; sourceTree = "<group>"; };
 		D1CFA11E000000000000001F /* ConnectionValueTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionValueTypes.swift; sourceTree = "<group>"; };
 		D1CFA11E0000000000000021 /* SessionAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionAPI.swift; sourceTree = "<group>"; };
 		D1CFA11E0000000000000023 /* SessionActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionActions.swift; sourceTree = "<group>"; };
@@ -242,6 +246,7 @@
 		A1B2C3D4E5F60718293A4D17 /* MemoryDataActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryDataActions.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4D19 /* MemoryAutoTasksSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryAutoTasksSection.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4D15 /* Localization+Memory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Localization+Memory.swift"; sourceTree = "<group>"; };
+		A990B0010000000000000005 /* Localization+Approval.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Localization+Approval.swift"; sourceTree = "<group>"; };
 		A0316A240BA3410E87055E6D /* AppTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppTab.swift"; sourceTree = "<group>"; };
 		D1CFA11E000000000000004D /* RenameSessionSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenameSessionSheet.swift; sourceTree = "<group>"; };
 		DC99A85848E67A75443E856D /* ConnectionModel+Demo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ConnectionModel+Demo.swift"; sourceTree = "<group>"; };
@@ -303,6 +308,7 @@
 		2AE55C5264E5C1CE5EBB34A2 /* SessionListMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionListMode.swift; sourceTree = "<group>"; };
 		A1E8F8DF3D62D60746D3DACE /* TurnFailureRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TurnFailureRow.swift; sourceTree = "<group>"; };
 		E003B5499B61166B328F688D /* UserQuestionCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserQuestionCard.swift; sourceTree = "<group>"; };
+		A990B0010000000000000003 /* ApprovalCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalCard.swift; sourceTree = "<group>"; };
 		D1CFA11E0000000000000001 /* ConnectFailureMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectFailureMessage.swift; sourceTree = "<group>"; };
 		D1CFA11E0000000000000005 /* OutboxAttachment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutboxAttachment.swift; sourceTree = "<group>"; };
 		D1CFA11E0000000000000007 /* ImagePipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImagePipeline.swift; sourceTree = "<group>"; };
@@ -380,6 +386,7 @@
 				1B24E20851924BFCB4BF7469 /* TelemetryReporter.swift */,
 				97313FE375E37A4D2B14B193 /* Localization.swift */,
 				A1B2C3D4E5F60718293A4D15 /* Localization+Memory.swift */,
+				A990B0010000000000000005 /* Localization+Approval.swift */,
 				D1CFA11E0000000000000003 /* PocketMotion.swift */,
 				D1CFA11E000000000000003B /* AppInfo.swift */,
 				D1CFA11E000000000000004B /* DiagFileLog.swift */,
@@ -402,6 +409,7 @@
 				227349BE92EC46178D82EC85 /* BackgroundRefresh.swift */,
 				D1CFA11E000000000000000D /* JobRoster.swift */,
 				D1CFA11E000000000000001D /* QuestionInbox.swift */,
+				A990B0010000000000000001 /* ApprovalInbox.swift */,
 				D1CFA11E000000000000001F /* ConnectionValueTypes.swift */,
 				D1CFA11E0000000000000021 /* SessionAPI.swift */,
 				D1CFA11E000000000000002D /* NotificationBridge.swift */,
@@ -539,6 +547,7 @@
 				2AE55C5264E5C1CE5EBB34A2 /* SessionListMode.swift */,
 				A1E8F8DF3D62D60746D3DACE /* TurnFailureRow.swift */,
 				E003B5499B61166B328F688D /* UserQuestionCard.swift */,
+				A990B0010000000000000003 /* ApprovalCard.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -709,6 +718,7 @@
 				D1CFA11E000000000000000C /* Diagnostics.swift in Sources */,
 				D1CFA11E000000000000000E /* JobRoster.swift in Sources */,
 				D1CFA11E000000000000001E /* QuestionInbox.swift in Sources */,
+				A990B0010000000000000002 /* ApprovalInbox.swift in Sources */,
 				D1CFA11E0000000000000020 /* ConnectionValueTypes.swift in Sources */,
 				D1CFA11E0000000000000022 /* SessionAPI.swift in Sources */,
 				D1CFA11E000000000000002E /* NotificationBridge.swift in Sources */,
@@ -786,6 +796,7 @@
 				A1B2C3D4E5F60718293A4D18 /* MemoryDataActions.swift in Sources */,
 				A1B2C3D4E5F60718293A4D20 /* MemoryAutoTasksSection.swift in Sources */,
 				A1B2C3D4E5F60718293A4D16 /* Localization+Memory.swift in Sources */,
+				A990B0010000000000000006 /* Localization+Approval.swift in Sources */,
 				2BC40278314E436BB15FA154 /* AppTab.swift in Sources */,
 				D1CFA11E000000000000004E /* RenameSessionSheet.swift in Sources */,
 				D1CFA11E000000000000000A /* DraftImageStore.swift in Sources */,
@@ -836,6 +847,7 @@
 				106A00462AB962C44389D1B4 /* SessionListMode.swift in Sources */,
 				968FD4B86719F532D08EBEE9 /* TurnFailureRow.swift in Sources */,
 				BBEF506D7DA55C1D03AA7564 /* UserQuestionCard.swift in Sources */,
+				A990B0010000000000000004 /* ApprovalCard.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
