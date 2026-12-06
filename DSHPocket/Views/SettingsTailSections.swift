@@ -12,41 +12,44 @@ struct SettingsTailSections: View {
     let versionText: String
 
     var body: some View {
-        Section {
-            NavigationLink {
-                PrivacySettingsView(model: model, showingPrivacy: $showingPrivacy)
-            } label: {
-                SettingsNavRow(
-                    title: L10n.t("数据与隐私"),
-                    icon: "hand.raised.fill",
-                    iconColor: .green,
-                    value: PrivacyConsent.hasAccepted ? L10n.t("已同意") : L10n.t("未同意")
-                )
-            }
-            .settingsRowSeparatorInset()
+        SettingsPlainSectionHeader(title: L10n.t("其他"))
 
-            NavigationLink {
-                AboutSettingsView(model: model, versionText: versionText)
-            } label: {
-                SettingsNavRow(
-                    title: L10n.t("关于"),
-                    icon: "info.circle.fill",
-                    iconColor: Color(uiColor: .systemGray),
-                    value: versionText
-                )
-            }
-            .settingsRowSeparatorInset()
-
-            NavigationLink {
-                DebugSettingsView(model: model)
-            } label: {
-                SettingsNavRow(
-                    title: L10n.t("开发者与诊断"),
-                    icon: "wrench.and.screwdriver.fill",
-                    iconColor: Color(uiColor: .systemGray2)
-                )
-            }
-            .settingsRowSeparatorInset()
+        NavigationLink {
+            PrivacySettingsView(model: model, showingPrivacy: $showingPrivacy)
+        } label: {
+            SettingsNavRow(
+                title: L10n.t("数据与隐私"),
+                icon: "hand.raised.fill",
+                iconColor: .green,
+                value: PrivacyConsent.hasAccepted ? L10n.t("已同意") : L10n.t("未同意")
+            )
         }
+        .settingsRowSeparatorInset()
+        .settingsPlainRowInsets()
+
+        NavigationLink {
+            AboutSettingsView(model: model, versionText: versionText)
+        } label: {
+            SettingsNavRow(
+                title: L10n.t("关于"),
+                icon: "info.circle.fill",
+                iconColor: Color(uiColor: .systemGray),
+                value: versionText
+            )
+        }
+        .settingsRowSeparatorInset()
+        .settingsPlainRowInsets()
+
+        NavigationLink {
+            DebugSettingsView(model: model)
+        } label: {
+            SettingsNavRow(
+                title: L10n.t("开发者与诊断"),
+                icon: "wrench.and.screwdriver.fill",
+                iconColor: Color(uiColor: .systemGray2)
+            )
+        }
+        .settingsRowSeparatorInset()
+        .settingsPlainRowInsets()
     }
 }

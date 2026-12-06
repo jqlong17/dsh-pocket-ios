@@ -93,3 +93,17 @@ public enum PocketSessionListTypography {
     public static let groupHeaderBaseSize: CGFloat = 12
     public static let subtitleBaseSize: CGFloat = 12
 }
+
+/// 跨 Tab（会话 / 设置）共享的顶部导航、水平边距与纯平列表韵律单真源。
+public enum PocketTabChromeMetrics {
+    /// 会话列表与设置列表统一左右边距（20pt）。
+    public static let horizontalPadding: CGFloat = 20
+    /// 顶部 inline 居中导航标题字号（17pt semibold）。
+    public static let navTitleSize: CGFloat = 17
+    /// 顶部导航标题字距（0.2pt）。
+    public static let navTitleTracking: CGFloat = 0.2
+    /// 纯平列表行上下内边距（10pt）。
+    public static let rowVerticalPadding: CGFloat = 10
+    /// 非首个分组头顶部间距（14pt）。
+    public static let sectionHeaderTopPadding: CGFloat = 14
+}

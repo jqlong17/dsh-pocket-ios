@@ -48,6 +48,44 @@ final class DemoFlowUITests: XCTestCase {
                       "删一条地址连累了同主机的其它地址")
     }
 
+    /// 设置 Tab 必须与会话 Tab 统一：紧凑 inline 顶部导航栏，且列表可见行不得与底部 TabBar 重叠。
+    func testSettingsTabHasNoTabBarOverlapAndMatchesInlineChrome() {
+        let app = launchDemoHosts(settings: true)
+        let navBar = app.navigationBars.firstMatch
+        XCTAssertTrue(navBar.waitForExistence(timeout: 15), "设置页导航栏未出现")
+        let firstHeader = app.staticTexts["电脑与连接"].firstMatch
+        XCTAssertTrue(firstHeader.waitForExistence(timeout: 10), "设置页首组标题未出现")
+
+        // inline 导航栏高度紧凑（<= 64pt），不得退回高 ~96pt 的 .large 大标题栏导致切 Tab 跳动
+        XCTAssertLessThanOrEqual(
+            navBar.frame.height,
+            64,
+            "设置 Tab 导航栏高度 \(navBar.frame.height) 超过 inline 上限，说明仍在使用 .large 大标题"
+        )
+
+        // 底部 TabBar 存在，且设置列表容器必须严格终止在 TabBar 之上（不得向下延伸到悬浮底栏背后造成文字重叠）
+        let tabBar = app.tabBars.firstMatch
+        XCTAssertTrue(tabBar.waitForExistence(timeout: 5), "底部 TabBar 未出现")
+        let settingsList = app.collectionViews["settings-root-list"].firstMatch.exists
+            ? app.collectionViews["settings-root-list"].firstMatch
+            : app.tables["settings-root-list"].firstMatch
+        XCTAssertTrue(settingsList.waitForExistence(timeout: 5), "设置根列表容器未出现")
+        XCTAssertLessThanOrEqual(
+            settingsList.frame.maxY,
+            tabBar.frame.minY + 1,
+            "设置根列表底边 \(settingsList.frame.maxY) 延伸进了底部 TabBar(\(tabBar.frame.minY)) 区域"
+        )
+        // 可见文字标签（如「调整工作区顺序」「外观与阅读」）不得与 TabBar 相交
+        for label in ["外观与阅读", "提醒与发送", "调整工作区顺序"] {
+            let text = app.staticTexts[label].firstMatch
+            XCTAssertTrue(text.waitForExistence(timeout: 3), "设置项「\(label)」未显示")
+            XCTAssertFalse(
+                text.frame.intersects(tabBar.frame),
+                "设置项「\(label)」(\(text.frame)) 与底部 TabBar(\(tabBar.frame)) 重叠"
+            )
+        }
+    }
+
     private func launchDemo(session: String = "demo-1", failedMessage: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DSH_DEMO"] = "1"

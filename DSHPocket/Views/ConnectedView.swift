@@ -415,8 +415,8 @@ struct ConnectedView: View {
             // 导航标题的默认样式会变，品牌标题要保持一致。
             ToolbarItem(placement: .principal) {
                 Text("DSH Pocket")
-                    .font(.system(size: 17, weight: .semibold, design: .default))
-                    .tracking(0.2)
+                    .font(.system(size: PocketTabChromeMetrics.navTitleSize, weight: .semibold, design: .default))
+                    .tracking(PocketTabChromeMetrics.navTitleTracking)
                     .accessibilityAddTraits(.isHeader)
             }
             ToolbarItemGroup(placement: .topBarTrailing) {

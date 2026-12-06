@@ -84,4 +84,12 @@ final class PocketThemeTokensTests: XCTestCase {
             "会话标题与副标题应至少拉开 3pt 梯级"
         )
     }
+
+    func testTabChromeMetricsMatchSessionsStyle() {
+        XCTAssertEqual(PocketTabChromeMetrics.horizontalPadding, 20)
+        XCTAssertEqual(PocketTabChromeMetrics.navTitleSize, 17)
+        XCTAssertEqual(PocketTabChromeMetrics.navTitleTracking, 0.2, accuracy: 0.001)
+        XCTAssertEqual(PocketTabChromeMetrics.rowVerticalPadding, 10)
+        XCTAssertEqual(PocketTabChromeMetrics.sectionHeaderTopPadding, 14)
+    }
 }

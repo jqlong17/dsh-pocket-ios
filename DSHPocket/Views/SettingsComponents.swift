@@ -84,11 +84,67 @@ struct SettingsActionRow: View {
     }
 }
 
+/// 纯平设置列表分组头：与会话列表工作区分组头保持同一字号、颜色与 20pt 左右对齐，无吸顶灰条。
+struct SettingsPlainSectionHeader: View {
+    let title: String
+    var topPadding: CGFloat = PocketTabChromeMetrics.sectionHeaderTopPadding
+
+    var body: some View {
+        Text(title)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .textCase(nil)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .listRowInsets(EdgeInsets(
+                top: topPadding,
+                leading: PocketTabChromeMetrics.horizontalPadding,
+                bottom: 4,
+                trailing: PocketTabChromeMetrics.horizontalPadding
+            ))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// 纯平设置列表分组脚注：紧跟组尾，轻灰小字，不占独立卡片空隙。
+struct SettingsPlainFooterText: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .listRowInsets(EdgeInsets(
+                top: 6,
+                leading: PocketTabChromeMetrics.horizontalPadding,
+                bottom: 4,
+                trailing: PocketTabChromeMetrics.horizontalPadding
+            ))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+    }
+}
+
 extension View {
     /// 将系统列表分割线的起点对齐到标题文字左边缘（Apple 原生设置页标准对齐方式）。
     func settingsRowSeparatorInset() -> some View {
         alignmentGuide(.listRowSeparatorLeading) { dimensions in
             dimensions[.leading] + PocketSettingsMetrics.separatorLeadingInset
         }
+    }
+
+    /// 统一纯平设置行的内边距与透明底色，和会话列表（20pt 左右边距）保持一致。
+    func settingsPlainRowInsets() -> some View {
+        self
+            .listRowInsets(EdgeInsets(
+                top: PocketTabChromeMetrics.rowVerticalPadding,
+                leading: PocketTabChromeMetrics.horizontalPadding,
+                bottom: PocketTabChromeMetrics.rowVerticalPadding,
+                trailing: PocketTabChromeMetrics.horizontalPadding
+            ))
+            .listRowBackground(Color.clear)
     }
 }

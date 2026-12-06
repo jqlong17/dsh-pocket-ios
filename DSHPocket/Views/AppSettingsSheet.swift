@@ -86,16 +86,29 @@ struct AppSettingsSheet: View {
     }
 
     private var settingsContent: some View {
-        Form {
-            // ===== Apple 原生「3 组总览 + 二级详情页」结构（2026-12-06）=====
-            // 组 1：电脑与连接（主机列表置顶一键切换 + 扫码添加 + 当前连接详情入口）
-            // 组 2：体验与偏好（外观与阅读 / 提醒与发送 / 调整工作区顺序 / 语言 / [实验]记忆）
-            // 组 3：隐私、关于与开发者诊断（SettingsTailSections）
-            connectionSection
-            preferencesSection
-            SettingsTailSections(model: model,
-                                 showingPrivacy: $showingPrivacy,
-                                 versionText: versionText)
+        VStack(spacing: 0) {
+            List {
+                // ===== 与会话 Tab 统一的纯平分组列表 + 二级详情结构（2026-12-06）=====
+                // 组 1：电脑与连接（主机列表置顶一键切换 + 扫码添加 + 当前连接详情入口）
+                // 组 2：偏好（外观与阅读 / 提醒与发送 / 调整工作区顺序 / 语言 / [实验]记忆）
+                // 组 3：其他（数据与隐私 / 关于 / 开发者与诊断）
+                connectionSection
+                preferencesSection
+                SettingsTailSections(model: model,
+                                     showingPrivacy: $showingPrivacy,
+                                     versionText: versionText)
+            }
+            .listStyle(.plain)
+            .clipped()
+            .accessibilityIdentifier("settings-root-list")
+
+            // Tab 模式下让 List 严格终止在底栏上方，并向下铺设与会话页同源的 .bar 底栏承托，
+            // 彻底杜绝滚动内容渗入或遮挡底部悬浮 TabBar。
+            if !showsDoneButton {
+                Divider()
+                    .frame(maxWidth: .infinity)
+                    .background(.bar, ignoresSafeAreaEdges: .bottom)
+            }
         }
         .sheet(isPresented: $showingPrivacy) {
             PrivacyConsentSheet(onAccept: { PrivacyConsent.hasAccepted = true },
@@ -110,8 +123,14 @@ struct AppSettingsSheet: View {
             }
         }
         .navigationTitle(L10n.t("设置"))
-        .navigationBarTitleDisplayMode(showsDoneButton ? .inline : .large)
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(L10n.t("设置"))
+                    .font(.system(size: PocketTabChromeMetrics.navTitleSize, weight: .semibold, design: .default))
+                    .tracking(PocketTabChromeMetrics.navTitleTracking)
+                    .accessibilityAddTraits(.isHeader)
+            }
             if showsDoneButton {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.t("完成")) { dismiss() }
