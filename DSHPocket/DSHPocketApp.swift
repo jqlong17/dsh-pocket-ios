@@ -33,6 +33,15 @@ struct DSHPocketApp: App {
         DiagFileLog.log("boot-t0 footprint=\(Int(Diagnostics.memoryFootprintMB()))MB")
     }
 
+    private var resolvedColorScheme: ColorScheme? {
+#if DEBUG
+        if let forced = DebugLaunch.forcedAppearance {
+            return forced.colorScheme
+        }
+#endif
+        return (AppearancePreference(rawValue: appearanceRaw) ?? .system).colorScheme
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView(model: model, sessionStore: model.sessionStore)
@@ -54,7 +63,7 @@ struct DSHPocketApp: App {
                         if demo { model.startDemoMode() }
                     }
                 }
-                .preferredColorScheme((AppearancePreference(rawValue: appearanceRaw) ?? .system).colorScheme)
+                .preferredColorScheme(resolvedColorScheme)
                 .task {
                     // DEBUG 自动化：地址和密码都从环境变量来，启动即连，
                     // 供手机端插件面板的截图/端到端验证使用（正式包恒为 false）。

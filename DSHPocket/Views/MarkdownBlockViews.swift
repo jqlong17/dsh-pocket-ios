@@ -10,7 +10,7 @@ import SwiftUI
 import UIKit
 import DSHKit
 
-// MARK: - 极简代码块（无厚重顶栏，配色 A 翡翠绿+灰阶）
+// MARK: - 极简代码块（无厚重顶栏与分割线，配色 A 翡翠绿+灰阶，首行零遮挡）
 
 struct MarkdownCodeBlock: View {
     let code: String
@@ -21,27 +21,16 @@ struct MarkdownCodeBlock: View {
     private var isOnUserBubble: Bool { foreground == .white }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            Text(MarkdownRenderCache.highlightedCode(code, language: language, isOnUserBubble: isOnUserBubble))
-                .font(.system(.footnote, design: .monospaced))
-                .lineSpacing(3)
-                .padding(.vertical, 10)
-                .padding(.leading, 10)
-                // 右侧预留轻巧复制图标空间，避免遮盖首行末字符
-                .padding(.trailing, 34)
-        }
-        .background(
-            isOnUserBubble ? Color.white.opacity(0.14) : Color.primary.opacity(0.045),
-            in: RoundedRectangle(cornerRadius: PocketTheme.Radius.chip, style: .continuous)
-        )
-        .overlay(alignment: .topTrailing) {
-            HStack(spacing: 4) {
-                if let language, !language.isEmpty, !copied {
+        VStack(alignment: .leading, spacing: 0) {
+            // 静默轻巧的顶部角标行（无分割线、无厚重底栏），彻底避免浮层按钮遮挡首行长代码
+            HStack(spacing: 6) {
+                if let language, !language.isEmpty {
                     Text(language.lowercased())
                         .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(isOnUserBubble ? Color.white.opacity(0.55) : Color.secondary.opacity(0.7))
+                        .foregroundStyle(isOnUserBubble ? Color.white.opacity(0.6) : Color.secondary.opacity(0.75))
                         .lineLimit(1)
                 }
+                Spacer(minLength: 8)
                 Button {
                     UIPasteboard.general.string = code
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -55,20 +44,36 @@ struct MarkdownCodeBlock: View {
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(copied
                                          ? (isOnUserBubble ? .white : PocketTheme.brandText)
-                                         : (isOnUserBubble ? Color.white.opacity(0.7) : Color.secondary.opacity(0.85)))
-                        .frame(width: 24, height: 24)
+                                         : (isOnUserBubble ? Color.white.opacity(0.72) : Color.secondary.opacity(0.85)))
+                        .frame(width: 22, height: 20)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(L10n.t("复制代码"))
+                .accessibilityIdentifier("code-copy-button")
             }
-            .padding(.top, 4)
-            .padding(.trailing, 5)
+            .padding(.horizontal, 10)
+            .padding(.top, 5)
+            .padding(.bottom, 2)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(MarkdownRenderCache.highlightedCode(code, language: language, isOnUserBubble: isOnUserBubble))
+                    .font(.system(.footnote, design: .monospaced))
+                    .lineSpacing(3)
+                    .accessibilityIdentifier("code-body-text")
+                    .padding(.horizontal, 10)
+                    .padding(.top, 2)
+                    .padding(.bottom, 10)
+            }
         }
+        .background(
+            isOnUserBubble ? Color.white.opacity(0.14) : Color.primary.opacity(0.045),
+            in: RoundedRectangle(cornerRadius: PocketTheme.Radius.chip, style: .continuous)
+        )
     }
 }
 
-// MARK: - 极简细网格横滑表格（对齐 Textual PhoneTableStyle：原生 Grid 自动列宽）
+// MARK: - 极简细网格横滑表格（对齐 Textual PhoneTableStyle：原生 Grid 自动列宽 + 零遮挡复制入口）
 
 struct MarkdownTable: View {
     let header: [String]
@@ -82,45 +87,8 @@ struct MarkdownTable: View {
     private var columnCount: Int { max(header.count, rows.map(\.count).max() ?? 0) }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
-                if !header.isEmpty {
-                    GridRow {
-                        ForEach(0..<columnCount, id: \.self) { col in
-                            let text = col < header.count ? header[col] : ""
-                            cellView(text, isHeader: true, isLastColumn: col == columnCount - 1)
-                        }
-                    }
-                    .background(isOnUserBubble ? Color.white.opacity(0.10) : Color.primary.opacity(0.035))
-
-                    Rectangle()
-                        .fill(lineColor)
-                        .frame(height: 0.5)
-                        .gridCellUnsizedAxes(.horizontal)
-                }
-
-                ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, cells in
-                    GridRow {
-                        ForEach(0..<columnCount, id: \.self) { col in
-                            let text = col < cells.count ? cells[col] : ""
-                            cellView(text, isHeader: false, isLastColumn: col == columnCount - 1)
-                        }
-                    }
-                    if rowIndex + 1 < rows.count {
-                        Rectangle()
-                            .fill(lineColor.opacity(0.75))
-                            .frame(height: 0.5)
-                            .gridCellUnsizedAxes(.horizontal)
-                    }
-                }
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .stroke(lineColor, lineWidth: 0.5)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .overlay(alignment: .topTrailing) {
+        VStack(alignment: .trailing, spacing: 3) {
+            // 复制入口置于表格网格正上方右侧，无论 2 列还是 8 列横滑表头均 0 遮挡
             Menu {
                 Button {
                     UIPasteboard.general.string = MarkdownTableCopy.tsv(header: header, rows: rows)
@@ -139,13 +107,51 @@ struct MarkdownTable: View {
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(copied
                                      ? (isOnUserBubble ? .white : PocketTheme.brandText)
-                                     : (isOnUserBubble ? Color.white.opacity(0.75) : Color.secondary.opacity(0.85)))
-                    .frame(width: 24, height: 24)
+                                     : (isOnUserBubble ? Color.white.opacity(0.75) : Color.secondary.opacity(0.8)))
+                    .frame(width: 22, height: 18)
                     .contentShape(Rectangle())
             }
-            .padding(.top, 2)
-            .padding(.trailing, 2)
             .accessibilityLabel(L10n.t("复制表格"))
+            .accessibilityIdentifier("table-copy-button")
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+                    if !header.isEmpty {
+                        GridRow {
+                            ForEach(0..<columnCount, id: \.self) { col in
+                                let text = col < header.count ? header[col] : ""
+                                cellView(text, isHeader: true, isLastColumn: col == columnCount - 1)
+                            }
+                        }
+                        .background(isOnUserBubble ? Color.white.opacity(0.10) : Color.primary.opacity(0.035))
+
+                        Rectangle()
+                            .fill(lineColor)
+                            .frame(height: 0.5)
+                            .gridCellUnsizedAxes(.horizontal)
+                    }
+
+                    ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, cells in
+                        GridRow {
+                            ForEach(0..<columnCount, id: \.self) { col in
+                                let text = col < cells.count ? cells[col] : ""
+                                cellView(text, isHeader: false, isLastColumn: col == columnCount - 1)
+                            }
+                        }
+                        if rowIndex + 1 < rows.count {
+                            Rectangle()
+                                .fill(lineColor.opacity(0.75))
+                                .frame(height: 0.5)
+                                .gridCellUnsizedAxes(.horizontal)
+                        }
+                    }
+                }
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(lineColor, lineWidth: 0.5)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
         }
     }
 
@@ -155,8 +161,7 @@ struct MarkdownTable: View {
             .lineSpacing(2)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: 220, alignment: .leading)
-            .padding(.leading, 8)
-            .padding(.trailing, (isHeader && isLastColumn) ? 28 : 8)
+            .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .overlay(alignment: .trailing) {
                 if !isLastColumn {
@@ -217,7 +222,8 @@ struct MarkdownListItemData: Equatable {
         switch depth {
         case 0: return "•"
         case 1: return "◦"
-        default: return "▪"
+        // 用短破折号 `–` 替代 Unicode `▪`：避免 iOS 回退成彩色 Emoji 黑色方块（2026-12-06 截图实测）。
+        default: return "–"
         }
     }
 }

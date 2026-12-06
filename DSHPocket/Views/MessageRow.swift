@@ -431,6 +431,8 @@ struct MessageRow: View {
                                     .background(PocketTheme.brand,
                                                 in: RoundedRectangle(cornerRadius: PocketTheme.Radius.userBubble, style: .continuous))
                                     .foregroundStyle(.white)
+                                    .accessibilityElement(children: .contain)
+                                    .accessibilityIdentifier("message-bubble-\(message.sequence)")
                             } else {
                                 // 助手消息：回归 v1.2.1 浅灰圆角气泡（动态适配 Dark Mode），边界清晰紧致。
                                 markdownContent
@@ -443,6 +445,8 @@ struct MessageRow: View {
                                             .stroke(PocketTheme.assistantBubbleStroke, lineWidth: 0.5)
                                     )
                                     .foregroundStyle(.primary)
+                                    .accessibilityElement(children: .contain)
+                                    .accessibilityIdentifier("message-bubble-\(message.sequence)")
                             }
                         }
                     }
