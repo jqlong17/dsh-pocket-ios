@@ -46,9 +46,10 @@ final class PluginMobileChannelPolicyTests: XCTestCase {
     }
 
     func testMissingAggregatorMessageIsActionable() {
-        // 文案必须告诉用户「做什么」，而不只是「哪里错了」。
+        // 文案必须告诉用户「做什么」，且不得再给出缺少 --profile 的失效旧命令。
         let message = PluginMobileChannelPolicy.missingAggregatorMessage
-        XCTAssertTrue(message.contains("dsh-pocket-ios"), "应指出要装哪个插件")
-        XCTAssertTrue(message.contains("dsh plugin add"), "应给出可执行的命令")
+        XCTAssertTrue(message.contains("dsh-pocket-ios"), "应指出要更新哪个插件")
+        XCTAssertFalse(message.contains("dsh plugin add "), "不应包含缺少 --profile 的失效旧命令")
+        XCTAssertTrue(message.contains("dsh plugin --profile "), "应给出带 --profile 的命令行更新方式")
     }
 }

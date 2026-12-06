@@ -135,7 +135,7 @@ function printUpdateHint(installed, latest) {
   if (!installed || !latest) return null
   if (!isNewer(latest, installed)) return null
   console.log(`  ⬆ 插件有新版本 ${latest}（已装 ${installed}）`)
-  console.log('    运行 dsh plugin add dsh-pocket-ios@latest，然后重启 DSH')
+  console.log('    运行 dsh plugin --profile <name> add dsh-pocket-ios@latest（桌面端请在插件详情页更新），然后重启 DSH')
   console.log('')
   return { installed, latest }
 }

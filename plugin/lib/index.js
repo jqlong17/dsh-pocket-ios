@@ -1938,7 +1938,7 @@ export function apply(ctx) {
   setTimeout(() => {
     void pluginUpdateStatus().then(async (status) => {
       if (!status.updateAvailable) return
-      const hint = `插件有新版本 ${status.latest}（当前 ${status.current}）：运行 dsh plugin add dsh-pocket-ios@latest，然后重启 DSH。`
+      const hint = `插件有新版本 ${status.latest}（当前 ${status.current}）：桌面端请在「插件」详情页更新，非桌面 profile 运行 dsh plugin --profile <name> add dsh-pocket-ios@latest，然后重启 DSH。`
       ctx?.logger?.info?.(`dsh-pocket-ios: ${hint}`)
       await logLine(hint)
     }).catch(() => { /* 离线/超时：不打扰 */ })

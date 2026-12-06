@@ -394,8 +394,8 @@ window.__ModuleLoader__.load({
                        padding: "7px 9px", borderRadius: 8, marginBottom: 8 }
             },
               makeT(currentLang())(
-                "插件有新版本 " + updateInfo.latest + "（当前 " + updateInfo.current + "）：在终端运行 dsh plugin add dsh-pocket-ios@latest，然后重启 DSH。",
-                "Plugin update available: " + updateInfo.latest + " (current " + updateInfo.current + "). Run `dsh plugin add dsh-pocket-ios@latest` in a terminal, then restart DSH."))
+                "插件有新版本 " + updateInfo.latest + "（当前 " + updateInfo.current + "）：桌面端请在「插件 → 本插件详情页」更新（CLI / 服务器运行 dsh plugin --profile <名称> add dsh-pocket-ios@latest），完成后重启 DSH。",
+                "Plugin update available: " + updateInfo.latest + " (current " + updateInfo.current + "). Update in DSH Desktop (Plugins → this plugin), or run `dsh plugin --profile <name> add dsh-pocket-ios@latest` for CLI/server profiles, then restart DSH."))
           : null,
         React.createElement("div", { style: { height: 1, background: "rgba(0,0,0,.06)", margin: "10px 0" } }),
         React.createElement("div", { style: { display: "flex", gap: 14, alignItems: "flex-start", flexWrap: "wrap" } },

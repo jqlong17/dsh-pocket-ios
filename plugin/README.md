@@ -19,10 +19,13 @@
 
 > 完整使用说明（含四种方式的分步说明、常见问题）：<https://dsh-pocket.docs.notta.uk>
 
-## 安装
+## 安装与更新
+
+- **DSH 桌面端**：在 DSH「插件市场」搜索并安装 `dsh-pocket-ios`；有新版本时在「插件 → 本插件详情页」一键更新。
+- **CLI / 无头服务器 profile**（如 `web`、`tui`）：
 
 ```bash
-dsh plugin add dsh-pocket-ios
+dsh plugin --profile web add dsh-pocket-ios@latest
 ```
 
 安装后**重启 DSH** 并刷新页面（client 模块在启动时加载）。

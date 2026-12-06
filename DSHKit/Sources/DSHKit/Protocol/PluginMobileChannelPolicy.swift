@@ -38,5 +38,5 @@ public enum PluginMobileChannelPolicy {
     /// 这个文案是「可操作性」的唯一保障：早先这里直接抛 HTTP 404，
     /// 用户看不出该装什么、该更新什么。
     public static let missingAggregatorMessage =
-        "电脑上的 DSH 需要更新：运行 dsh plugin add dsh-pocket-ios 后重启 DSH。"
+        "电脑上的 DSH 插件需要更新：桌面端请在插件详情页更新 dsh-pocket-ios（CLI/服务器运行 dsh plugin --profile <名称> add dsh-pocket-ios@latest），完成后重启 DSH。"
 }

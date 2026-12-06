@@ -286,7 +286,7 @@ enum L10n {
         "顶部导航栏": "Navigation bar",
         "插件列表": "Plugins",
         "返回插件列表": "Back to plugins",
-        "电脑上的 DSH 需要更新：运行 dsh plugin add dsh-pocket-ios 后重启 DSH。": "The DSH on your Mac needs an update: run `dsh plugin add dsh-pocket-ios` and restart DSH.",
+        "电脑上的 DSH 插件需要更新：桌面端请在插件详情页更新 dsh-pocket-ios（CLI/服务器运行 dsh plugin --profile <名称> add dsh-pocket-ios@latest），完成后重启 DSH。": "The DSH plugin on your computer needs an update: update `dsh-pocket-ios` in DSH Desktop's Plugins page (or run `dsh plugin --profile <name> add dsh-pocket-ios@latest` for CLI/server profiles), then restart DSH.",
         "演示模式提示条": "Demo banner",
         "列表页": "Session list",
         "对话页": "Conversation",
