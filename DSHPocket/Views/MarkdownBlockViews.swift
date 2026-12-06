@@ -114,38 +114,28 @@ struct MarkdownTable: View {
             .accessibilityLabel(L10n.t("复制表格"))
             .accessibilityIdentifier("table-copy-button")
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
-                    if !header.isEmpty {
-                        GridRow {
-                            ForEach(0..<columnCount, id: \.self) { col in
-                                let text = col < header.count ? header[col] : ""
-                                cellView(text, isHeader: true, isLastColumn: col == columnCount - 1)
-                            }
-                        }
-                        .background(isOnUserBubble ? Color.white.opacity(0.10) : Color.primary.opacity(0.035))
+            let widths = MarkdownTableLayout.columnWidths(header: header, rows: rows)
 
+            ScrollView(.horizontal, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    if !header.isEmpty {
+                        tableRow(header, widths: widths, isHeader: true)
+                            .background(isOnUserBubble ? Color.white.opacity(0.10) : Color.primary.opacity(0.035))
                         Rectangle()
                             .fill(lineColor)
                             .frame(height: 0.5)
-                            .gridCellUnsizedAxes(.horizontal)
                     }
 
                     ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, cells in
-                        GridRow {
-                            ForEach(0..<columnCount, id: \.self) { col in
-                                let text = col < cells.count ? cells[col] : ""
-                                cellView(text, isHeader: false, isLastColumn: col == columnCount - 1)
-                            }
-                        }
+                        tableRow(cells, widths: widths, isHeader: false)
                         if rowIndex + 1 < rows.count {
                             Rectangle()
                                 .fill(lineColor.opacity(0.75))
                                 .frame(height: 0.5)
-                                .gridCellUnsizedAxes(.horizontal)
                         }
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .stroke(lineColor, lineWidth: 0.5)
@@ -155,21 +145,29 @@ struct MarkdownTable: View {
         }
     }
 
-    private func cellView(_ text: String, isHeader: Bool, isLastColumn: Bool) -> some View {
-        Text(MarkdownRenderCache.inlineAttributed(text, foreground: tint))
-            .font(isHeader ? .footnote.weight(.semibold) : .footnote)
-            .lineSpacing(2)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: 220, alignment: .leading)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .overlay(alignment: .trailing) {
-                if !isLastColumn {
+    private func tableRow(_ cells: [String], widths: [CGFloat], isHeader: Bool) -> some View {
+        // 关键：ScrollView(.horizontal) 向下传 width == nil。
+        // 用 HStack + 有限列宽 width + fixedSize(vertical: true)，既保证多文字精准多行折行、
+        // 竖线自动撑满行高，又不会像 Grid + maxHeight(.infinity) 那样裁切末行或拉高表头。
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(0..<columnCount, id: \.self) { col in
+                if col > 0 {
                     Rectangle()
                         .fill(lineColor.opacity(0.75))
                         .frame(width: 0.5)
                 }
+                let text = col < cells.count ? cells[col] : ""
+                let colWidth = col < widths.count ? widths[col] : MarkdownTableLayout.minColumnWidth
+                Text(MarkdownRenderCache.inlineAttributed(text, foreground: tint))
+                    .font(isHeader ? .footnote.weight(.semibold) : .footnote)
+                    .lineSpacing(2)
+                    .multilineTextAlignment(.leading)
+                    .frame(width: colWidth, alignment: .topLeading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
             }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func flashCopied() {

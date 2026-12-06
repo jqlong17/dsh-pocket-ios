@@ -23,6 +23,12 @@ final class MarkdownTableLayoutTests: XCTestCase {
         ]
         let widths = MarkdownTableLayout.columnWidths(header: header, rows: rows)
         XCTAssertEqual(widths.count, 5)
-        XCTAssertGreaterThan(widths.reduce(0, +), 353, "5 列中文宽表总宽应大于手机阅读宽以触发横向滚动")
+        XCTAssertGreaterThan(widths.reduce(0, +), 341, "5 列中文宽表总宽应大于气泡宽度以触发横向滚动")
+    }
+
+    func testInlineMarkdownDelimitersDoNotInflateColumnWidth() {
+        let plain = MarkdownTableLayout.columnWidths(header: ["A"], rows: [["ok"]])
+        let marked = MarkdownTableLayout.columnWidths(header: ["**A**"], rows: [["`ok`"]])
+        XCTAssertEqual(plain, marked)
     }
 }

@@ -8,10 +8,10 @@ import CoreGraphics
 import Foundation
 
 public enum MarkdownTableLayout {
-    public static let minColumnWidth: CGFloat = 64
-    public static let maxColumnWidth: CGFloat = 220
-    private static let unitCharWidth: CGFloat = 7.4
-    private static let horizontalCellPadding: CGFloat = 20
+    public static let minColumnWidth: CGFloat = 52
+    public static let maxColumnWidth: CGFloat = 200
+    private static let unitCharWidth: CGFloat = 7.2
+    private static let horizontalCellPadding: CGFloat = 16
 
     public static func columnWidths(header: [String], rows: [[String]]) -> [CGFloat] {
         let columnCount = max(header.count, rows.map(\.count).max() ?? 0)
@@ -21,7 +21,8 @@ public enum MarkdownTableLayout {
 
         func measure(_ cells: [String], weightBoost: CGFloat) {
             for (index, cell) in cells.enumerated() where index < columnCount {
-                let visualUnits = visualCharacterUnits(cell)
+                let plain = stripInlineDelimiters(cell)
+                let visualUnits = visualCharacterUnits(plain)
                 let estimated = visualUnits * unitCharWidth * weightBoost + horizontalCellPadding
                 let clamped = min(max(estimated, minColumnWidth), maxColumnWidth)
                 widths[index] = max(widths[index], ceil(clamped))
@@ -33,6 +34,14 @@ public enum MarkdownTableLayout {
             measure(row, weightBoost: 1.0)
         }
         return widths
+    }
+
+    private static func stripInlineDelimiters(_ text: String) -> String {
+        var result = text
+        for token in ["**", "__", "`", "~~"] {
+            result = result.replacingOccurrences(of: token, with: "")
+        }
+        return result
     }
 
     private static func visualCharacterUnits(_ text: String) -> CGFloat {

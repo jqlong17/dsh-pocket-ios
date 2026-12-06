@@ -116,6 +116,27 @@ final class MarkdownLayoutUITests: XCTestCase {
             }
         }
 
+        // 3b. 多文字长单元格必须按有限列宽真正多行折行（高度 >= 36pt，宽度 <= 230pt，不与邻列重叠）
+        let longCell = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "短消息紧贴文字宽度且长消息")).firstMatch
+        let neighborCell = app.staticTexts["无框通栏"].firstMatch
+        XCTAssertTrue(longCell.waitForExistence(timeout: 5), "长文本表格单元格未出现")
+        XCTAssertTrue(neighborCell.waitForExistence(timeout: 5), "邻列单元格未出现")
+        XCTAssertGreaterThanOrEqual(longCell.frame.height, 36,
+                                    "30+ 字表格单元格未正常多行折行：frame=\(longCell.frame)")
+        XCTAssertLessThanOrEqual(longCell.frame.width, 230,
+                                 "30+ 字表格单元格被拉成超宽单行：frame=\(longCell.frame)")
+        XCTAssertFalse(longCell.frame.intersects(neighborCell.frame),
+                       "长文本单元格(\(longCell.frame))与邻列(\(neighborCell.frame))发生重叠")
+
+        // 3c. 表格首行表头不被异常拉高，末行不被垂直裁切
+        let headerDim = app.staticTexts["维度"].firstMatch
+        let lastRowDim = app.staticTexts["代码高亮"].firstMatch
+        XCTAssertTrue(headerDim.waitForExistence(timeout: 5))
+        XCTAssertTrue(lastRowDim.waitForExistence(timeout: 5))
+        XCTAssertLessThan(headerDim.frame.height, 32, "单行表头高度异常拉高：\(headerDim.frame)")
+        XCTAssertLessThan(lastRowDim.frame.maxY, codeCopy.frame.minY,
+                          "表格末行越界压近代码块：lastRow=\(lastRowDim.frame), codeCopy=\(codeCopy.frame)")
+
         // 4. 长 URL 行正常折行不越界
         let longURL = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "长链接折行验证")).firstMatch
         XCTAssertTrue(longURL.waitForExistence(timeout: 5))
