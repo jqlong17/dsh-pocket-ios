@@ -4,23 +4,23 @@ import XCTest
 final class TimelineSpacingTests: XCTestCase {
     func testSameSpeakerIsTight() {
         XCTAssertEqual(TimelineSpacing.between(previousIsGroup: false, currentIsGroup: false,
-                                               previousIsUser: true, currentIsUser: true), 6)
+                                               previousIsUser: true, currentIsUser: true), 5)
     }
 
     func testSpeakerChangeAndNewTurnRhythm() {
-        // 用户发问 → 助手无框回复：16pt 呼吸感
+        // 用户发问 → 助手气泡回复：12pt 紧凑呼吸感
         XCTAssertEqual(TimelineSpacing.between(previousIsGroup: false, currentIsGroup: false,
-                                               previousIsUser: true, currentIsUser: false), 16)
-        // 助手回复结束 → 下一轮用户发问：22pt 清晰章节分隔
+                                               previousIsUser: true, currentIsUser: false), 12)
+        // 助手回复结束 → 下一轮用户发问：18pt 清晰轮次分隔
         XCTAssertEqual(TimelineSpacing.between(previousIsGroup: false, currentIsGroup: false,
-                                               previousIsUser: false, currentIsUser: true), 22)
+                                               previousIsUser: false, currentIsUser: true), 18)
     }
 
     func testProcessRowsUseGroupSpacing() {
         XCTAssertEqual(TimelineSpacing.between(previousIsGroup: true, currentIsGroup: false,
-                                               previousIsUser: nil, currentIsUser: true), 10)
+                                               previousIsUser: nil, currentIsUser: true), 8)
         XCTAssertEqual(TimelineSpacing.between(previousIsGroup: false, currentIsGroup: false,
-                                               previousIsUser: nil, currentIsUser: nil), 10)
+                                               previousIsUser: nil, currentIsUser: nil), 8)
     }
 }
 

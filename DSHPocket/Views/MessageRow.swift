@@ -424,7 +424,7 @@ struct MessageRow: View {
                         }
                         if !message.text.isEmpty {
                             if message.isUser {
-                                // 用户消息：右侧克制品牌色圆角气泡，统一 16pt 圆角。
+                                // 用户消息：右侧品牌色圆角气泡，短消息紧贴文字宽度。
                                 markdownContent
                                     .padding(.horizontal, PocketChrome.bubblePaddingH)
                                     .padding(.vertical, PocketChrome.bubblePaddingV)
@@ -432,16 +432,24 @@ struct MessageRow: View {
                                                 in: RoundedRectangle(cornerRadius: PocketTheme.Radius.userBubble, style: .continuous))
                                     .foregroundStyle(.white)
                             } else {
-                                // 助手消息：无框通栏阅读排版，省掉气泡与头像留白（+45% 屏宽），明暗模式原生贴合画布。
+                                // 助手消息：回归 v1.2.1 浅灰圆角气泡（动态适配 Dark Mode），边界清晰紧致。
                                 markdownContent
-                                    .padding(.vertical, 2)
+                                    .padding(.horizontal, PocketChrome.bubblePaddingH)
+                                    .padding(.vertical, PocketChrome.bubblePaddingV)
+                                    .background(PocketTheme.assistantBubble,
+                                                in: RoundedRectangle(cornerRadius: PocketTheme.Radius.userBubble, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: PocketTheme.Radius.userBubble, style: .continuous)
+                                            .stroke(PocketTheme.assistantBubbleStroke, lineWidth: 0.5)
+                                    )
                                     .foregroundStyle(.primary)
                             }
                         }
                     }
                 }
-                // 用户气泡封顶 maxBubbleWidth；助手通栏阅读封顶 assistantContentWidth，避免宽内容把输入栏推出屏幕。
-                .frame(maxWidth: message.isUser ? maxBubbleWidth : assistantContentWidth, alignment: .leading)
+                // 用户气泡靠右紧贴文字并封顶 maxBubbleWidth；助手气泡靠左并封顶 assistantContentWidth。
+                .frame(maxWidth: message.isUser ? maxBubbleWidth : assistantContentWidth,
+                       alignment: message.isUser ? .trailing : .leading)
                 // 长按由 ConversationView 在滚动视图上统一识别（要拿窗口坐标做定位）。
                 // 这里只登记自己的窗口 frame，供命中测试用。
                 .onGeometryChange(for: CGRect.self) { proxy in
@@ -452,6 +460,7 @@ struct MessageRow: View {
                 .onPreferenceChange(MarkdownRunFramesKey.self) { frames in
                     model.messageRunFrames[message.id] = frames
                 }
+                if !message.isUser { Spacer(minLength: BubbleWidthPolicy.assistantBubbleTrailingGap) }
             }
             if isSelecting {
                 Button(L10n.t("完成")) { model.selectingMessageId = nil }

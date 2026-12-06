@@ -139,15 +139,11 @@ struct ProcessRow: View {
             }
         }
         .animation(PocketMotion.animation(PocketMotion.disclosure), value: expanded)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PocketTheme.surfaceCard,
+        .background(Color(uiColor: .tertiarySystemFill).opacity(0.55),
                     in: RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous)
-                .stroke(PocketTheme.hairline, lineWidth: 0.5)
-        )
-        .layoutDebug("C1", gap: "10pt", text: LayoutDebug.font(.footnote))
+        .layoutDebug("C1", gap: "8pt", text: LayoutDebug.font(.footnote))
     }
 }

@@ -1,9 +1,10 @@
 // MarkdownRenderer
 //
-// 自包含 Markdown 渲染器（零重型第三方依赖，兼容 iOS 17+）：
-// - 解析与富文本统一走 MarkdownBlockCache + MarkdownRenderCache（NSCache 内存压力自动驱逐）；
-// - 独立渲染标题/段落、真左竖条引用卡、悬挂缩进列表、带语言顶栏与轻量高亮的代码块、横滑宽表格；
-// - 保留 MarkdownRunFramesKey 几何上报，确保长按「选择文本」精准定位手指下的词。
+// 自包含出版级 Markdown 渲染器（对齐 Textual ChatHeadingStyle 克制感，同时保持 ~56MB 低内存与 iOS 17 兼容）：
+// - 解析与富文本统一走 MarkdownBlockCache + MarkdownRenderCache；
+// - 取消一刀切 VStack(spacing: 12)，改用 MarkdownBlockSpacing 实现标题「上 12pt / 下 4pt」非对称紧凑排版；
+// - 不强行加 .frame(maxWidth: .infinity)，彻底修复短消息气泡被撑成整行宽条的布局 Bug；
+// - 保留 MarkdownRunFramesKey 几何上报，确保长按选词定位精准。
 
 import SwiftUI
 import DSHKit
@@ -42,32 +43,46 @@ struct MarkdownRenderer: View, Equatable {
         case table(header: [String], rows: [[String]])
         case image(destination: String, alt: String)
         case divider
+
+        var blockKind: MarkdownBlockKind {
+            switch self {
+            case .heading: return .heading
+            case .paragraph: return .paragraph
+            case .quote: return .quote
+            case .list: return .list
+            case .code: return .code
+            case .table: return .table
+            case .image: return .image
+            case .divider: return .divider
+            }
+        }
     }
 
     var body: some View {
         let segments = Self.visualSegments(from: MarkdownBlockCache.blocks(for: text))
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
+                let prevKind = index > 0 ? segments[index - 1].blockKind : nil
+                let topGap = MarkdownBlockSpacing.topPadding(previous: prevKind, current: segment.blockKind)
                 segmentView(segment, index: index)
+                    .padding(.top, topGap)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
     private func segmentView(_ segment: VisualSegment, index: Int) -> some View {
         switch segment {
         case .heading(let level, let content):
+            // 对齐 ChatHeadingStyle：标题贴近正文字号，靠字重区分层次，不抢眼。
             Text(MarkdownRenderCache.inlineAttributed(content, foreground: foreground))
-                .font(level <= 2 ? .title3.weight(.semibold) : .headline)
-                .lineSpacing(3)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .font(level <= 2 ? .body.weight(.semibold) : .subheadline.weight(.semibold))
+                .lineSpacing(2)
                 .reportRunFrame(index: index, plainText: Self.stripInline(content))
 
         case .paragraph(let content):
             Text(MarkdownRenderCache.inlineAttributed(content, foreground: foreground))
-                .lineSpacing(4)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .lineSpacing(2.5)
                 .reportRunFrame(index: index, plainText: Self.stripInline(content))
 
         case .quote(let lines):
@@ -94,11 +109,11 @@ struct MarkdownRenderer: View, Equatable {
             MarkdownImageBlock(destination: destination, alt: alt, tint: foreground)
 
         case .divider:
-            Divider().opacity(0.4).padding(.vertical, 2)
+            Divider().opacity(0.35).padding(.vertical, 2)
         }
     }
 
-    /// 把扁平的 `MarkdownBlock` 分组为适合原生排版的视觉块（连续引用合一张引用卡，连续列表项合一组悬挂缩进列表）。
+    /// 把扁平的 `MarkdownBlock` 分组为视觉块（连续引用合并，连续列表合并）。
     private static func visualSegments(from blocks: [MarkdownBlock]) -> [VisualSegment] {
         var result: [VisualSegment] = []
         var pendingQuotes: [String] = []
@@ -185,7 +200,7 @@ private struct MarkdownImageBlock: View {
         if let url = URL(string: destination), let scheme = url.scheme?.lowercased(),
            scheme == "http" || scheme == "https" {
             RemoteMarkdownImage(url: url, caption: alt.isEmpty ? nil : alt, allImageURLs: [])
-                .frame(maxWidth: 320, alignment: .leading)
+                .frame(maxWidth: 300, alignment: .leading)
         } else {
             Text(alt.isEmpty ? "[图片]" : "[图片] \(alt)")
                 .font(.footnote)

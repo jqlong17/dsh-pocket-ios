@@ -15,10 +15,10 @@ public enum TimelineSpacing {
         return (!previousIsUser && currentIsUser) ? newTurnSpacing : speakerChangeSpacing
     }
 
-    public static let groupSpacing = 10
-    public static let sameSpeakerSpacing = 6
-    public static let speakerChangeSpacing = 16
-    public static let newTurnSpacing = 22
+    public static let groupSpacing = 8
+    public static let sameSpeakerSpacing = 5
+    public static let speakerChangeSpacing = 12
+    public static let newTurnSpacing = 18
 }
 
 public enum UnreadCounter {

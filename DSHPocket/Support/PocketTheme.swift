@@ -36,6 +36,12 @@ enum PocketTheme {
     /// 对话与主列表画布背景（替代此前写死的浅灰 `0.95`）。
     static let chatBackground = Color(uiColor: .systemBackground)
 
+    /// 助手消息圆角气泡底色（浅色柔和浅灰，深色柔和暗灰，还原 v1.2.1 边界感且原生支持 Dark Mode）。
+    static let assistantBubble = Color(uiColor: .secondarySystemBackground)
+
+    /// 助手气泡极细轮廓线。
+    static let assistantBubbleStroke = Color.primary.opacity(0.06)
+
     /// 卡片表面色（审批卡、提问卡、代码块、表格）。
     static let surfaceCard = Color(uiColor: .secondarySystemGroupedBackground)
 

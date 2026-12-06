@@ -1,16 +1,16 @@
 // MarkdownBlockViews
 //
-// Markdown 块级渲染组件（从 MarkdownRenderer 拆出，保持单文件轻量）：
-// - MarkdownCodeBlock：语言顶栏 + 轻量纯 Swift 语法高亮 + 一键复制反馈
-// - MarkdownTable：横向可滚动 + CJK 智能列宽 + 表头浅底 + TSV/Markdown 复制菜单
-// - MarkdownQuoteBlock：真正的左侧 3pt 竖条 + 柔和底色容器
-// - MarkdownListBlock：真正的悬挂缩进（多行折行与正文左缘对齐）
+// 极简出版级块组件（对齐 Textual PhoneTableStyle + GitHubBlockQuoteStyle + GitHubCodeBlockStyle）：
+// - MarkdownCodeBlock：无厚重顶栏，极淡底色 + 配色 A（翡翠绿+灰阶）+ 右上角轻巧透明复制图标
+// - MarkdownTable：原生 SwiftUI Grid 自动贴合真实列宽 + 极细 0.5pt 网格线 + 横向平滑滚动
+// - MarkdownQuoteBlock：无灰底卡片框，纯左侧 2.5pt 细竖线 + 次级文字色
+// - MarkdownListBlock：三级层级符号（• / ◦ / ▪）+ 3pt 紧凑条目 + 悬挂缩进
 
 import SwiftUI
 import UIKit
 import DSHKit
 
-// MARK: - 代码块（语言头栏 + 语法高亮 + 复制）
+// MARK: - 极简代码块（无厚重顶栏，配色 A 翡翠绿+灰阶）
 
 struct MarkdownCodeBlock: View {
     let code: String
@@ -20,20 +20,28 @@ struct MarkdownCodeBlock: View {
 
     private var isOnUserBubble: Bool { foreground == .white }
 
-    private var headerTitle: String {
-        if let language, !language.isEmpty { return language.lowercased() }
-        return L10n.t("代码")
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // 顶部极简语言栏 + 一键复制按钮（对标 Claude / ChatGPT iOS）
-            HStack(spacing: 8) {
-                Text(headerTitle)
-                    .font(.system(.caption, design: .monospaced).weight(.medium))
-                    .foregroundStyle(isOnUserBubble ? Color.white.opacity(0.78) : .secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
+        ScrollView(.horizontal, showsIndicators: false) {
+            Text(MarkdownRenderCache.highlightedCode(code, language: language, isOnUserBubble: isOnUserBubble))
+                .font(.system(.footnote, design: .monospaced))
+                .lineSpacing(3)
+                .padding(.vertical, 10)
+                .padding(.leading, 10)
+                // 右侧预留轻巧复制图标空间，避免遮盖首行末字符
+                .padding(.trailing, 34)
+        }
+        .background(
+            isOnUserBubble ? Color.white.opacity(0.14) : Color.primary.opacity(0.045),
+            in: RoundedRectangle(cornerRadius: PocketTheme.Radius.chip, style: .continuous)
+        )
+        .overlay(alignment: .topTrailing) {
+            HStack(spacing: 4) {
+                if let language, !language.isEmpty, !copied {
+                    Text(language.lowercased())
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(isOnUserBubble ? Color.white.opacity(0.55) : Color.secondary.opacity(0.7))
+                        .lineLimit(1)
+                }
                 Button {
                     UIPasteboard.general.string = code
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -43,53 +51,24 @@ struct MarkdownCodeBlock: View {
                         copied = false
                     }
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                            .font(.caption2.weight(.medium))
-                        Text(copied ? L10n.t("已复制") : L10n.t("复制"))
-                            .font(.caption2.weight(.medium))
-                    }
-                    .foregroundStyle(copied
-                                     ? (isOnUserBubble ? .white : PocketTheme.brandText)
-                                     : (isOnUserBubble ? Color.white.opacity(0.82) : .secondary))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        isOnUserBubble ? Color.white.opacity(0.12) : Color(uiColor: .tertiarySystemFill),
-                        in: Capsule()
-                    )
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(copied
+                                         ? (isOnUserBubble ? .white : PocketTheme.brandText)
+                                         : (isOnUserBubble ? Color.white.opacity(0.7) : Color.secondary.opacity(0.85)))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(L10n.t("复制代码"))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-
-            Rectangle()
-                .fill(isOnUserBubble ? Color.white.opacity(0.16) : PocketTheme.hairline)
-                .frame(height: 0.5)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(MarkdownRenderCache.highlightedCode(code, language: language, isOnUserBubble: isOnUserBubble))
-                    .font(.system(.footnote, design: .monospaced))
-                    .lineSpacing(3.5)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            .padding(.top, 4)
+            .padding(.trailing, 5)
         }
-        .background(
-            isOnUserBubble ? Color.white.opacity(0.14) : PocketTheme.surfaceCard,
-            in: RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous)
-                .stroke(isOnUserBubble ? Color.white.opacity(0.20) : PocketTheme.hairline, lineWidth: 0.5)
-        )
     }
 }
 
-// MARK: - 宽表格（横向滚动 + 智能列宽 + 表头浅底 + 复制菜单）
+// MARK: - 极简细网格横滑表格（对齐 Textual PhoneTableStyle：原生 Grid 自动列宽）
 
 struct MarkdownTable: View {
     let header: [String]
@@ -99,44 +78,48 @@ struct MarkdownTable: View {
     @State private var copied = false
 
     private var isOnUserBubble: Bool { tint == .white }
+    private var lineColor: Color { isOnUserBubble ? Color.white.opacity(0.24) : Color.primary.opacity(0.14) }
+    private var columnCount: Int { max(header.count, rows.map(\.count).max() ?? 0) }
 
     var body: some View {
-        let widths = MarkdownTableLayout.columnWidths(header: header, rows: rows)
-
-        VStack(alignment: .leading, spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 0) {
-                    if !header.isEmpty {
-                        tableRow(header, widths: widths, isHeader: true)
-                            .background(
-                                isOnUserBubble
-                                    ? Color.white.opacity(0.14)
-                                    : Color(uiColor: .secondarySystemFill).opacity(0.55)
-                            )
-                        Rectangle()
-                            .fill(isOnUserBubble ? Color.white.opacity(0.22) : PocketTheme.hairline)
-                            .frame(height: 0.5)
-                    }
-                    ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, cells in
-                        tableRow(cells, widths: widths, isHeader: false)
-                        if rowIndex + 1 < rows.count {
-                            Rectangle()
-                                .fill(isOnUserBubble ? Color.white.opacity(0.12) : PocketTheme.hairline.opacity(0.7))
-                                .frame(height: 0.5)
+        ScrollView(.horizontal, showsIndicators: false) {
+            Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+                if !header.isEmpty {
+                    GridRow {
+                        ForEach(0..<columnCount, id: \.self) { col in
+                            let text = col < header.count ? header[col] : ""
+                            cellView(text, isHeader: true, isLastColumn: col == columnCount - 1)
                         }
+                    }
+                    .background(isOnUserBubble ? Color.white.opacity(0.10) : Color.primary.opacity(0.035))
+
+                    Rectangle()
+                        .fill(lineColor)
+                        .frame(height: 0.5)
+                        .gridCellUnsizedAxes(.horizontal)
+                }
+
+                ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, cells in
+                    GridRow {
+                        ForEach(0..<columnCount, id: \.self) { col in
+                            let text = col < cells.count ? cells[col] : ""
+                            cellView(text, isHeader: false, isLastColumn: col == columnCount - 1)
+                        }
+                    }
+                    if rowIndex + 1 < rows.count {
+                        Rectangle()
+                            .fill(lineColor.opacity(0.75))
+                            .frame(height: 0.5)
+                            .gridCellUnsizedAxes(.horizontal)
                     }
                 }
             }
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(lineColor, lineWidth: 0.5)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
-        .background(
-            isOnUserBubble ? Color.white.opacity(0.08) : PocketTheme.surfaceCard,
-            in: RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous)
-                .stroke(isOnUserBubble ? Color.white.opacity(0.20) : PocketTheme.hairline, lineWidth: 0.5)
-        )
         .overlay(alignment: .topTrailing) {
             Menu {
                 Button {
@@ -156,32 +139,32 @@ struct MarkdownTable: View {
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(copied
                                      ? (isOnUserBubble ? .white : PocketTheme.brandText)
-                                     : (isOnUserBubble ? Color.white.opacity(0.8) : .secondary))
-                    .padding(6)
-                    .background(
-                        isOnUserBubble ? Color.white.opacity(0.16) : PocketTheme.surfaceCard.opacity(0.92),
-                        in: Circle()
-                    )
+                                     : (isOnUserBubble ? Color.white.opacity(0.75) : Color.secondary.opacity(0.85)))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
-            .padding(5)
+            .padding(.top, 2)
+            .padding(.trailing, 2)
             .accessibilityLabel(L10n.t("复制表格"))
         }
     }
 
-    private func tableRow(_ cells: [String], widths: [CGFloat], isHeader: Bool) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            ForEach(Array(widths.enumerated()), id: \.offset) { colIndex, colWidth in
-                let text = colIndex < cells.count ? cells[colIndex] : ""
-                Text(MarkdownRenderCache.inlineAttributed(text, foreground: tint))
-                    .font(isHeader ? .footnote.weight(.semibold) : .footnote)
-                    .lineSpacing(2)
-                    .frame(width: colWidth, alignment: .leading)
+    private func cellView(_ text: String, isHeader: Bool, isLastColumn: Bool) -> some View {
+        Text(MarkdownRenderCache.inlineAttributed(text, foreground: tint))
+            .font(isHeader ? .footnote.weight(.semibold) : .footnote)
+            .lineSpacing(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 220, alignment: .leading)
+            .padding(.leading, 8)
+            .padding(.trailing, (isHeader && isLastColumn) ? 28 : 8)
+            .padding(.vertical, 6)
+            .overlay(alignment: .trailing) {
+                if !isLastColumn {
+                    Rectangle()
+                        .fill(lineColor.opacity(0.75))
+                        .frame(width: 0.5)
+                }
             }
-        }
-        .padding(.leading, 10)
-        // 为右上角复制按钮预留呼吸空间，避免遮挡最后一列表头文字
-        .padding(.trailing, isHeader ? 34 : 10)
-        .padding(.vertical, 8)
     }
 
     private func flashCopied() {
@@ -194,7 +177,7 @@ struct MarkdownTable: View {
     }
 }
 
-// MARK: - 引用卡片（左 3pt 语义圆角竖条 + 柔和底色）
+// MARK: - 极简引用（无灰底盒子，纯左 2.5pt 细竖线 + 次级文字色）
 
 struct MarkdownQuoteBlock: View {
     let lines: [String]
@@ -205,31 +188,38 @@ struct MarkdownQuoteBlock: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Capsule()
-                .fill(isOnUserBubble ? Color.white.opacity(0.65) : PocketTheme.brandText.opacity(0.55))
-                .frame(width: 3)
-            VStack(alignment: .leading, spacing: 4) {
+                .fill(isOnUserBubble ? Color.white.opacity(0.55) : Color.primary.opacity(0.24))
+                .frame(width: 2.5)
+            VStack(alignment: .leading, spacing: 3) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(MarkdownRenderCache.inlineAttributed(line, foreground: foreground.opacity(isOnUserBubble ? 0.92 : 0.82)))
-                        .lineSpacing(4)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(MarkdownRenderCache.inlineAttributed(
+                        line,
+                        foreground: isOnUserBubble ? Color.white.opacity(0.88) : .secondary,
+                        toneKey: isOnUserBubble ? "UQ" : "AQ"
+                    ))
+                    .lineSpacing(2.5)
                 }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            isOnUserBubble ? Color.white.opacity(0.12) : PocketTheme.surfaceCard.opacity(0.75),
-            in: RoundedRectangle(cornerRadius: PocketTheme.Radius.chip, style: .continuous)
-        )
+        .padding(.vertical, 1)
     }
 }
 
-// MARK: - 列表组（真正的悬挂缩进）
+// MARK: - 列表组（三级层级符号 • / ◦ / ▪ + 紧凑 3pt 条目 + 悬挂缩进）
 
 struct MarkdownListItemData: Equatable {
     let marker: String
     let text: String
     let depth: Int
+
+    var displayMarker: String {
+        guard marker == "•" else { return marker }
+        switch depth {
+        case 0: return "•"
+        case 1: return "◦"
+        default: return "▪"
+        }
+    }
 }
 
 struct MarkdownListBlock: View {
@@ -237,18 +227,18 @@ struct MarkdownListBlock: View {
     let foreground: Color
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 3) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Text(item.marker)
-                        .font(.body.weight(item.marker == "•" ? .semibold : .regular))
+                let symbol = item.displayMarker
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(symbol)
+                        .font(.body.weight(item.marker == "•" ? .medium : .regular))
                         .foregroundStyle(foreground.opacity(0.55))
-                        .frame(minWidth: item.marker == "•" ? 10 : 18, alignment: .leading)
+                        .frame(minWidth: item.marker == "•" ? 9 : 16, alignment: .leading)
                     Text(MarkdownRenderCache.inlineAttributed(item.text, foreground: foreground))
-                        .lineSpacing(4)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .lineSpacing(2.5)
                 }
-                .padding(.leading, CGFloat(item.depth) * 16)
+                .padding(.leading, CGFloat(item.depth) * 14)
             }
         }
     }

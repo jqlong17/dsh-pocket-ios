@@ -3,19 +3,19 @@ import XCTest
 
 final class BubbleWidthPolicyTests: XCTestCase {
     func testIPhoneWidthReservesPaddingAndLeadingGap() {
-        // 393 - 40（左右各 20pt）- 44 = 309：5 张 88pt 缩略图（+间距）铺不满一行，必须换行。
-        XCTAssertEqual(BubbleWidthPolicy.maxBubbleWidth(containerWidth: 393), 309)
+        // 393 - 32（左右各 16pt）- 44 = 317
+        XCTAssertEqual(BubbleWidthPolicy.maxBubbleWidth(containerWidth: 393), 317)
     }
 
     func testUnmeasuredContainerFallsBackToPhoneWidth() {
-        XCTAssertEqual(BubbleWidthPolicy.maxBubbleWidth(containerWidth: 0), 309)
-        XCTAssertEqual(BubbleWidthPolicy.maxBubbleWidth(containerWidth: .nan), 309)
-        XCTAssertEqual(BubbleWidthPolicy.maxBubbleWidth(containerWidth: .infinity), 309)
+        XCTAssertEqual(BubbleWidthPolicy.maxBubbleWidth(containerWidth: 0), 317)
+        XCTAssertEqual(BubbleWidthPolicy.maxBubbleWidth(containerWidth: .nan), 317)
+        XCTAssertEqual(BubbleWidthPolicy.maxBubbleWidth(containerWidth: .infinity), 317)
     }
 
     func testIPadUseCaseCapsColumnAtSevenTwenty() {
         XCTAssertEqual(BubbleWidthPolicy.maxBubbleWidth(containerWidth: 1_366),
-                       720 - 40 - 44)
+                       720 - 32 - 44)
     }
 
     func testVeryNarrowSplitViewNeverGoesNegative() {
@@ -24,22 +24,22 @@ final class BubbleWidthPolicyTests: XCTestCase {
     }
 
     func testFallbackIsConfigurable() {
-        XCTAssertEqual(BubbleWidthPolicy.maxBubbleWidth(containerWidth: 0, fallbackContainerWidth: 430), 346)
+        XCTAssertEqual(BubbleWidthPolicy.maxBubbleWidth(containerWidth: 0, fallbackContainerWidth: 430), 354)
     }
 
-    // MARK: - 助手无框通栏阅读宽度
+    // MARK: - 助手气泡阅读宽度
 
-    func testAssistantContentWidthUsesFullColumnWithoutBubbleLeadingGap() {
-        // 393 - 40（左右各 20pt）= 353，比用户气泡 309 多出 44pt。
-        XCTAssertEqual(BubbleWidthPolicy.assistantContentWidth(containerWidth: 393), 353)
+    func testAssistantContentWidthReservesCompactTrailingBreathingGap() {
+        // 393 - 32（左右各 16pt）- 20（助手气泡右侧留白）= 341
+        XCTAssertEqual(BubbleWidthPolicy.assistantContentWidth(containerWidth: 393), 341)
         XCTAssertGreaterThan(BubbleWidthPolicy.assistantContentWidth(containerWidth: 393),
                              BubbleWidthPolicy.maxBubbleWidth(containerWidth: 393))
     }
 
     func testAssistantContentWidthHandlesFallbackIPadAndNarrow() {
-        XCTAssertEqual(BubbleWidthPolicy.assistantContentWidth(containerWidth: 0), 353)
-        XCTAssertEqual(BubbleWidthPolicy.assistantContentWidth(containerWidth: .nan), 353)
-        XCTAssertEqual(BubbleWidthPolicy.assistantContentWidth(containerWidth: 1_366), 720 - 40)
+        XCTAssertEqual(BubbleWidthPolicy.assistantContentWidth(containerWidth: 0), 341)
+        XCTAssertEqual(BubbleWidthPolicy.assistantContentWidth(containerWidth: .nan), 341)
+        XCTAssertEqual(BubbleWidthPolicy.assistantContentWidth(containerWidth: 1_366), 720 - 32 - 20)
         XCTAssertEqual(BubbleWidthPolicy.assistantContentWidth(containerWidth: 120),
                        BubbleWidthPolicy.minimumBubbleWidth)
     }

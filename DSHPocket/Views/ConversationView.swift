@@ -166,8 +166,8 @@ struct ConversationView: View {
                         // 靠外层 padding 会被滚出屏幕，视觉上就是最后一条消息贴着输入栏（踩过）。
                         Color.clear.frame(height: Self.bottomBreathingRoom).id(Self.bottomAnchorID)
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 16)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
                     .frame(maxWidth: 720)
                     .frame(maxWidth: .infinity)
                     .background(

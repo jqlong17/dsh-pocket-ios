@@ -16,10 +16,12 @@ import CoreGraphics
 ///  = 317
 /// ```
 public enum BubbleWidthPolicy {
-    /// 列表左右内边距之和（`ConversationView` 左右各 20pt，保证无框长文不贴屏边）。
-    public static let listHorizontalPadding: CGFloat = 40
+    /// 列表左右内边距之和（`ConversationView` 左右各 16pt）。
+    public static let listHorizontalPadding: CGFloat = 32
     /// 用户消息气泡左侧的最小留白（`HStack { Spacer(minLength: 44); 气泡 }`）。
     public static let bubbleLeadingGap: CGFloat = 44
+    /// 助手气泡右侧的最小留白，保持清晰左对齐气泡形态，同时给代码块/表格留出充裕宽度。
+    public static let assistantBubbleTrailingGap: CGFloat = 20
     /// 宽屏（iPad / 横屏）下气泡列的宽度上限，与列表的 `maxWidth: 720` 对齐。
     public static let maxColumnWidth: CGFloat = 720
     /// 再窄也要留一点宽度，不能算出负数。
@@ -35,11 +37,11 @@ public enum BubbleWidthPolicy {
         return max(minimumBubbleWidth, column - listHorizontalPadding - bubbleLeadingGap)
     }
 
-    /// 助手无框通栏阅读宽度：不再预留气泡侧边留白，完整利用列表列宽渲染 Markdown / 代码块 / 表格。
+    /// 助手气泡阅读宽度上限：左右 16pt 边距 + 右侧 20pt 呼吸留白。
     public static func assistantContentWidth(containerWidth: CGFloat,
                                              fallbackContainerWidth: CGFloat = 393) -> CGFloat {
         let raw = (containerWidth.isFinite && containerWidth > 0) ? containerWidth : fallbackContainerWidth
         let column = min(raw, maxColumnWidth)
-        return max(minimumBubbleWidth, column - listHorizontalPadding)
+        return max(minimumBubbleWidth, column - listHorizontalPadding - assistantBubbleTrailingGap)
     }
 }
