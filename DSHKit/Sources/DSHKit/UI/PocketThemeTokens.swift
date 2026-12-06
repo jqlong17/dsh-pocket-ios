@@ -81,3 +81,15 @@ public enum PocketSettingsMetrics {
     /// 列表行分割线起点（与标题文字左边缘对齐，不穿过图标徽章）。
     public static let separatorLeadingInset: CGFloat = badgeSize + rowSpacing
 }
+
+/// 会话列表字号层级单真源（以 App 默认 `.small` Dynamic Type 档位为基准 pt）。
+///
+/// 对应 `ConnectedView` 语义字号：
+/// - 会话标题：`.body.weight(.medium)`（15pt，与对话正文和设置页行标题齐平）
+/// - 工作区分组头：`.footnote.weight(.semibold)`（12pt，低于标题避免主次倒挂）
+/// - 副标题（时间/状态）：`.footnote`（12pt，与标题保持 3pt 清晰梯级）
+public enum PocketSessionListTypography {
+    public static let titleBaseSize: CGFloat = 15
+    public static let groupHeaderBaseSize: CGFloat = 12
+    public static let subtitleBaseSize: CGFloat = 12
+}

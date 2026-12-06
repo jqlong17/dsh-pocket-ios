@@ -67,4 +67,21 @@ final class PocketThemeTokensTests: XCTestCase {
             PocketSettingsMetrics.badgeSize + PocketSettingsMetrics.rowSpacing
         )
     }
+
+    func testSessionListTypographyHierarchyPreventsInversion() {
+        // 默认 `.small` 档位下：会话标题(.body=15pt) 必须严格大于分组头(.footnote=12pt)与副标题(.footnote=12pt)
+        XCTAssertEqual(PocketSessionListTypography.titleBaseSize, 15)
+        XCTAssertEqual(PocketSessionListTypography.groupHeaderBaseSize, 12)
+        XCTAssertEqual(PocketSessionListTypography.subtitleBaseSize, 12)
+        XCTAssertGreaterThan(
+            PocketSessionListTypography.titleBaseSize,
+            PocketSessionListTypography.groupHeaderBaseSize,
+            "会话标题字号必须严格大于工作区分组头，避免层级倒挂"
+        )
+        XCTAssertGreaterThanOrEqual(
+            PocketSessionListTypography.titleBaseSize - PocketSessionListTypography.subtitleBaseSize,
+            3,
+            "会话标题与副标题应至少拉开 3pt 梯级"
+        )
+    }
 }

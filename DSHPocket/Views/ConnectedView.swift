@@ -243,12 +243,11 @@ struct ConnectedView: View {
                     } label: {
                         HStack(spacing: 6) {
                             Text(group.title)
-                                // 原来是 .caption（12pt），真机看着偏小；升到 .subheadline（15pt）。
-                                // 用语义字号而不是 .system(size:15)，跟随用户字号设置。
-                                .font(.subheadline.weight(.semibold))
+                                // 使用 .footnote（默认 .small 档位下 12pt），低于会话标题（.body 15pt），避免主次倒挂。
+                                .font(.footnote.weight(.semibold))
                                 .foregroundStyle(.secondary)
                                 .textCase(nil)
-                                .layoutDebug("S3", text: LayoutDebug.font(.subheadline))
+                                .layoutDebug("S3", text: LayoutDebug.font(.footnote))
                             if isCollapsed(group.id) {
                                 Text("\(group.sessions.count)")
                                     .font(.caption2)
@@ -297,8 +296,8 @@ struct ConnectedView: View {
                             .layoutDebug("S2")
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 5) {
-                                Text(session.displayTitle).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
-                                    .layoutDebug("S7", text: LayoutDebug.font(.subheadline))
+                                Text(session.displayTitle).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
+                                    .layoutDebug("S7", text: LayoutDebug.font(.body))
                                 if isPinned {
                                     Image(systemName: "pin.fill")
                                         .font(.caption2)
@@ -307,8 +306,8 @@ struct ConnectedView: View {
                                 }
                             }
                             Text(sessionSubtitle(session, finishedAwaiting: finishedAwaiting, needsApproval: needsApproval))
-                                .font(.caption)
-                                .layoutDebug("S8", text: LayoutDebug.font(.caption))
+                                .font(.footnote)
+                                .layoutDebug("S8", text: LayoutDebug.font(.footnote))
                                 .foregroundStyle(needsApproval ? Color.orange : (finishedAwaiting ? Color.red : .secondary))
                                 .lineLimit(1)
                         }
@@ -322,7 +321,7 @@ struct ConnectedView: View {
                         }
                     }
                     // S6 = 会话行整体。
-                    .layoutDebug("S6", gap: "上下 8pt", text: LayoutDebug.font(.subheadline))
+                    .layoutDebug("S6", gap: "上下 8pt", text: LayoutDebug.font(.body))
                     .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
                 }
                 .listRowBackground(isPinned ? PocketTheme.pinnedRowBackground : Color.clear)
