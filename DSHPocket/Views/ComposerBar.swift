@@ -25,8 +25,23 @@ struct ComposerBar: View {
         !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.draftImages.isEmpty
     }
 
+    private var queuedMessages: [PocketQueuedMessage] {
+        model.activeConversation?.queuedMessages ?? []
+    }
+
     var body: some View {
         VStack(spacing: 8) {
+            if !queuedMessages.isEmpty {
+                QueuedMessagesTrayView(
+                    items: queuedMessages,
+                    onSendNow: { model.sendQueuedMessageImmediately($0) },
+                    onEdit: {
+                        model.editQueuedMessage($0)
+                        focused.wrappedValue = true
+                    },
+                    onDelete: { model.removeQueuedMessage($0) }
+                )
+            }
             if let quote = model.pendingQuote {
                 quoteBar(quote)
             }
@@ -108,7 +123,15 @@ struct ComposerBar: View {
                     .pocketSystemGlassCircle(size: Self.controlHeight)
             }
             .accessibilityLabel(L10n.t("添加图片或拍照"))
-            TextField(L10n.t("发送消息"), text: $model.draft, axis: .vertical).lineLimit(1...5)
+            let placeholderText: String = {
+                if model.isTurnRunning {
+                    return model.busyEnterPreference == .steer
+                        ? L10n.t("插话发送，立即引导当前回复")
+                        : L10n.t("排队发送，完成后自动发出")
+                }
+                return L10n.t("发送消息")
+            }()
+            TextField(placeholderText, text: $model.draft, axis: .vertical).lineLimit(1...5)
                 .focused(focused)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
@@ -128,18 +151,19 @@ struct ComposerBar: View {
                       return .handled
                   }
                 .accessibilityIdentifier("composer-field")
+            let sendIcon = (model.isTurnRunning && model.busyEnterPreference == .steer) ? "arrow.right" : "arrow.up"
             Button {
                 focused.wrappedValue = false
                 model.sendMessage(in: session)
             } label: {
                 if canSend {
-                    Image(systemName: "arrow.up")
+                    Image(systemName: sendIcon)
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(.white)
                         .frame(width: Self.controlHeight, height: Self.controlHeight)
                         .background(PocketTheme.brand, in: Circle())
                 } else {
-                    Image(systemName: "arrow.up")
+                    Image(systemName: sendIcon)
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(.tertiary)
                         .pocketSystemGlassCircle(size: Self.controlHeight)
@@ -157,5 +181,112 @@ struct ComposerBar: View {
         .padding(.bottom, UIDevice.current.userInterfaceIdiom == .pad ? 24 : 10)
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// 输入栏正上方的「待发送消息」托盘卡片（对标 Antigravity / Notta macOS 排队样式）。
+private struct QueuedMessagesTrayView: View {
+    let items: [PocketQueuedMessage]
+    let onSendNow: (PocketQueuedMessage) -> Void
+    let onEdit: (PocketQueuedMessage) -> Void
+    let onDelete: (PocketQueuedMessage) -> Void
+    @State private var isExpanded = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(PocketMotion.animation(.easeInOut(duration: 0.16))) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(L10n.t("待发送消息"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text("\(items.count)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Color(uiColor: .tertiarySystemFill)))
+                    Text(L10n.t("当前回复完成后自动发送"))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.up")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                VStack(spacing: 6) {
+                    ForEach(items) { item in
+                        HStack(alignment: .center, spacing: 8) {
+                            if let thumb = item.attachments.first?.uiImage {
+                                Image(uiImage: thumb)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 28, height: 28)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            }
+                            Text(item.previewText)
+                                .font(.footnote)
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            HStack(spacing: 2) {
+                                trayIconButton("arrow.right", label: L10n.t("立即插话发送")) { onSendNow(item) }
+                                trayIconButton("pencil", label: L10n.t("放回输入框编辑")) { onEdit(item) }
+                                trayIconButton("trash", label: L10n.t("移出队列")) { onDelete(item) }
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(
+                            Color(uiColor: .systemBackground),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(PocketTheme.hairline, lineWidth: 0.5)
+                        )
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(
+            Color(uiColor: .secondarySystemBackground),
+            in: RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: PocketTheme.Radius.control, style: .continuous)
+                .stroke(PocketTheme.hairline, lineWidth: 0.5)
+        )
+        .padding(.horizontal)
+        .padding(.top, 8)
+        .frame(maxWidth: 720)
+        .frame(maxWidth: .infinity)
+        .transition(.opacity.combined(with: .move(edge: .bottom)))
+        .accessibilityIdentifier("queued-messages-tray")
+    }
+
+    private func trayIconButton(_ systemName: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 30, height: 30)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }

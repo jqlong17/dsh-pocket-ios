@@ -102,7 +102,59 @@ extension ConnectionModel {
         }
         // 立刻清空：不等异步 performSend 的 guard，也避免中文输入法把 marked text 留在框里。
         clearDraftImmediately()
+        if LocalMessageQueue.resolveSubmitAction(isTurnRunning: isTurnRunning, preference: busyEnterPreference) == .enqueueLocally,
+           let conversation = activeConversation {
+            let item = PocketQueuedMessage(text: outgoingText, attachments: attachments)
+            conversation.queuedMessages.append(item)
+            recordDiagnostic("当前轮生成中，消息已加入本地排队：剩余 \(conversation.queuedMessages.count) 条")
+            return
+        }
         sendTask = Task { await self.performSend(text: outgoingText, attachments: attachments) }
+    }
+
+    /// 立即发送一条排队消息：若当前仍在生成，以 `steer` 模式立即插话引导。
+    @MainActor
+    func sendQueuedMessageImmediately(_ item: PocketQueuedMessage) {
+        guard let conversation = activeConversation,
+              let idx = conversation.queuedMessages.firstIndex(where: { $0.id == item.id }) else { return }
+        let removed = conversation.queuedMessages.remove(at: idx)
+        let mode: PromptMode = isTurnRunning ? .steer : .queue
+        sendTask?.cancel()
+        sendTask = Task { await self.performSend(text: removed.text, attachments: removed.attachments, forcedMode: mode) }
+    }
+
+    /// 将排队消息放回输入框继续编辑（若框内已有草稿则合并，不丢用户输入）。
+    @MainActor
+    func editQueuedMessage(_ item: PocketQueuedMessage) {
+        guard let conversation = activeConversation,
+              let idx = conversation.queuedMessages.firstIndex(where: { $0.id == item.id }) else { return }
+        let removed = conversation.queuedMessages.remove(at: idx)
+        let existing = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft = existing.isEmpty ? removed.text : "\(removed.text)\n\(draft)"
+        if !removed.attachments.isEmpty {
+            draftImages.append(contentsOf: removed.attachments)
+        }
+        conversation.draft = draft
+        conversation.draftImages = draftImages
+        DraftStore.save(draft, for: conversation.sessionId)
+    }
+
+    /// 从排队列表中移除指定条目。
+    @MainActor
+    func removeQueuedMessage(_ item: PocketQueuedMessage) {
+        activeConversation?.queuedMessages.removeAll { $0.id == item.id }
+    }
+
+    /// 当前轮次自然结束后自动弹出队首并发送。
+    @MainActor
+    func drainNextQueuedMessageIfNeeded(forSessionId sessionId: String) {
+        guard !isSending, !isTurnRunning,
+              sessionStore.selected?.sessionId == sessionId,
+              let conversation = sessionStore.conversations[sessionId],
+              !conversation.queuedMessages.isEmpty else { return }
+        let next = conversation.queuedMessages.removeFirst()
+        recordDiagnostic("轮次已结束，自动发送下一条排队消息：剩余 \(conversation.queuedMessages.count) 条")
+        sendTask = Task { await self.performSend(text: next.text, attachments: next.attachments, forcedMode: .queue) }
     }
 
 
@@ -151,7 +203,7 @@ extension ConnectionModel {
 
 
     @MainActor
-    func performSend(text: String, attachments: [PocketDraftImage]) async {
+    func performSend(text: String, attachments: [PocketDraftImage], forcedMode: PromptMode? = nil) async {
         guard let session = sessionStore.selected, !isSending else { return }
         let sendConversation = sessionStore.conversations[session.sessionId]
         let lastSequence = messages.filter { !$0.isPending }.map(\.sequence).max() ?? -1
@@ -207,10 +259,10 @@ extension ConnectionModel {
             // 只有「确认过实时 turn 事件、且确实在跑」才用 steer 打断；
             // 没见到实时事件时按 queue 处理——queue 最多排到本轮之后，steer 会打断正在做的事。
             // 在跑时用用户偏好（默认 steer），空闲时一律新开一轮。
-            let promptMode = PromptPolicy.liveMode(
+            let promptMode = (forcedMode ?? PromptPolicy.liveMode(
                 isRunning: isTurnRunning,
                 preference: busyEnterPreference
-            ).rawValue
+            )).rawValue
             recordDiagnostic("发送模式：\(promptMode)（生成中=\(isTurnRunning)）")
             // 来源落盘：diag.log 是纯文本、带时间戳，排查时不用去解析消息里的零宽字符。
             // 只记元数据，**不记正文**（隐私）。

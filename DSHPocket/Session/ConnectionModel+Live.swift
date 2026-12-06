@@ -423,6 +423,7 @@ extension ConnectionModel {
                 clearPendingQuestion()
             }
             Task { await activeConversation?.coordinator?.setExpectingActivity(false) }
+            if let sid = activeConversation?.sessionId { drainNextQueuedMessageIfNeeded(forSessionId: sid) }
         }
     }
 

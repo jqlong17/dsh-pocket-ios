@@ -32,5 +32,16 @@ extension L10n {
         "已保存地址": "Saved addresses",
         "切换到这台电脑": "Switch to this computer",
         "管理": "Manage",
+        "待发送消息": "Queued Messages",
+        "当前回复完成后自动发送": "Sends after current reply finishes",
+        "排队发送，完成后自动发出": "Queue message — sends after reply",
+        "插话发送，立即引导当前回复": "Steer — guides current reply now",
+        "立即插话发送": "Send now and steer",
+        "放回输入框编辑": "Move back to composer",
+        "移出队列": "Remove from queue",
+        "排队": "Queue",
+        "插话": "Steer",
+        "切换为排队发送": "Switch to queue mode",
+        "切换为插话发送": "Switch to steer mode",
     ]
 }

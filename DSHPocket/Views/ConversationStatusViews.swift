@@ -111,6 +111,22 @@ struct ConversationActivityBar: View {
                             .monospacedDigit()
                     }
                     Spacer()
+                    Button {
+                        let next: PromptMode = model.busyEnterPreference == .steer ? .queue : .steer
+                        Task { await model.setBusyEnterPreference(next) }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: model.busyEnterPreference == .steer ? "arrow.turn.down.right" : "clock")
+                            Text(model.busyEnterPreference == .steer ? L10n.t("插话") : L10n.t("排队"))
+                        }
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color(uiColor: .secondarySystemFill)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(model.busyEnterPreference == .steer ? L10n.t("切换为排队发送") : L10n.t("切换为插话发送"))
                     Button { Task { await model.cancelTurn() } } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "stop.circle.fill")

@@ -15,6 +15,33 @@ import ImageIO
 import UserNotifications
 
 
+/// 输入框上方「待发送消息」卡片中的单条排队消息。
+struct PocketQueuedMessage: Identifiable {
+    let id: String
+    let text: String
+    let attachments: [PocketDraftImage]
+    let createdAt: Date
+
+    init(
+        id: String = UUID().uuidString.lowercased(),
+        text: String,
+        attachments: [PocketDraftImage] = [],
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.text = text
+        self.attachments = attachments
+        self.createdAt = createdAt
+    }
+
+    var previewText: String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        if !attachments.isEmpty { return "[\(attachments.count) \(L10n.t("图片"))]" }
+        return ""
+    }
+}
+
 /// 单个会话独立的展示/发送状态。
 /// 切换会话时切换 activeConversation 实例，旧会话数据自然不会出现在新会话里（从结构上隔离）。
 @Observable
@@ -23,6 +50,8 @@ final class ConversationState {
     /// 该会话自己的输入框草稿（切换会话/退出后恢复）。
     var draft: String = ""
     var draftImages: [PocketDraftImage] = []
+    /// 当前轮生成期间用户排队的待发送消息（轮次结束后自动 FIFO 出队发送）。
+    var queuedMessages: [PocketQueuedMessage] = []
     var messages: [PocketMessage] = []
     var steps: [PocketStep] = []
     var isLoadingConversation = false
