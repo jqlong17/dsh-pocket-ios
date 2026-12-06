@@ -7,22 +7,93 @@ import SwiftUI
 import UIKit
 import DSHKit
 
-// MARK: - 当前连接详情
+// MARK: - 主机与连接详情（Wi-Fi 式 ⓘ 下沉页）
 
-struct CurrentConnectionSettingsView: View {
+struct HostDetailSettingsView: View {
     @Bindable var model: ConnectionModel
+    let hostId: String
     let connectionKindLabel: String
     let connectionStatusColor: Color
     let stability: (label: String, color: Color)
+    let onSwitchToHost: (DSHHost) -> Void
     let onDisconnected: () -> Void
 
     @State private var showingDisconnectConfirm = false
-    @State private var addressCopied = false
+    @State private var showingDeleteHostConfirm = false
+    @State private var pendingEndpointDelete: SavedEndpoint?
+    @State private var showingRenameAlert = false
+    @State private var renameText = ""
     @Environment(\.dismiss) private var dismiss
+
+    private var host: DSHHost? {
+        model.hosts.first { $0.id == hostId }
+    }
+
+    private var isCurrent: Bool {
+        host?.id == model.connectedHost?.id
+    }
 
     var body: some View {
         Form {
-            Section(L10n.t("连接状态")) {
+            if let host {
+                statusSection(host)
+                endpointsSection(host)
+                if isCurrent {
+                    smartRoutingSection
+                }
+                manageSection(host)
+            }
+        }
+        .navigationTitle(host?.name ?? L10n.t("连接详情"))
+        .navigationBarTitleDisplayMode(.inline)
+        .alert(L10n.t("断开与电脑的连接？"), isPresented: $showingDisconnectConfirm) {
+            Button(L10n.t("断开连接"), role: .destructive) {
+                model.disconnect()
+                dismiss()
+                onDisconnected()
+            }
+            Button(L10n.t("取消"), role: .cancel) {}
+        }
+        .alert(L10n.t("删除这台主机？"), isPresented: $showingDeleteHostConfirm) {
+            Button(L10n.t("删除"), role: .destructive) {
+                if let host {
+                    model.removeHost(id: host.id)
+                }
+                dismiss()
+            }
+            Button(L10n.t("取消"), role: .cancel) {}
+        } message: {
+            if let host {
+                Text(L10n.tf("%@ 下的 %d 条地址会一起删除。只想删一条，请在地址行上单独删除。", host.name, host.endpoints.count))
+            }
+        }
+        .alert(L10n.t("删除这条地址？"), isPresented: Binding(
+            get: { pendingEndpointDelete != nil },
+            set: { if !$0 { pendingEndpointDelete = nil } }
+        ), presenting: pendingEndpointDelete) { endpoint in
+            Button(L10n.t("删除"), role: .destructive) {
+                model.removeEndpoint(endpoint.address)
+                pendingEndpointDelete = nil
+            }
+            Button(L10n.t("取消"), role: .cancel) { pendingEndpointDelete = nil }
+        } message: { endpoint in
+            Text(endpoint.address)
+        }
+        .alert(L10n.t("重命名主机"), isPresented: $showingRenameAlert) {
+            TextField(L10n.t("例如「Mac」「阿里云」"), text: $renameText)
+            Button(L10n.t("保存")) {
+                if let host {
+                    model.renameHost(id: host.id, name: renameText)
+                }
+            }
+            Button(L10n.t("取消"), role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder
+    private func statusSection(_ host: DSHHost) -> some View {
+        Section(L10n.t("连接状态")) {
+            if isCurrent {
                 LabeledContent(L10n.t("连接方式")) {
                     Text(connectionKindLabel)
                         .foregroundStyle(.secondary)
@@ -46,7 +117,6 @@ struct CurrentConnectionSettingsView: View {
                 .contextMenu {
                     Button {
                         UIPasteboard.general.string = model.connection.serverAddress
-                        addressCopied = true
                     } label: {
                         Label(L10n.t("复制地址"), systemImage: "doc.on.doc")
                     }
@@ -62,42 +132,117 @@ struct CurrentConnectionSettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-            }
-
-            Section {
-                Toggle(L10n.t("自动切换连接"), isOn: Binding(
-                    get: { model.autoRouteEnabled },
-                    set: { enabled in
-                        model.autoRouteEnabled = enabled
-                        if enabled { Task { await model.autoRouteIfEnabled() } }
-                    }
-                ))
-            } header: {
-                Text(L10n.t("智能选路"))
-            } footer: {
-                Text(L10n.t("局域网可用时优先用它（更快），不可用时切到最快的一条"))
-            }
-
-            Section {
-                Button(role: .destructive) {
-                    showingDisconnectConfirm = true
-                } label: {
-                    Text(L10n.t("断开连接"))
-                        .frame(maxWidth: .infinity, alignment: .center)
+            } else {
+                LabeledContent(L10n.t("状态")) {
+                    Text(L10n.t("未连接"))
+                        .foregroundStyle(.secondary)
                 }
-            } footer: {
-                Text(L10n.t("断开后需要重新扫码或输入访问密码。"))
+                Button(L10n.t("切换到这台电脑")) {
+                    onSwitchToHost(host)
+                }
+                .foregroundStyle(PocketTheme.brandText)
             }
         }
-        .navigationTitle(L10n.t("当前连接"))
-        .navigationBarTitleDisplayMode(.inline)
-        .alert(L10n.t("断开与电脑的连接？"), isPresented: $showingDisconnectConfirm) {
-            Button(L10n.t("断开连接"), role: .destructive) {
-                model.disconnect()
-                dismiss()
-                onDisconnected()
+    }
+
+    @ViewBuilder
+    private func endpointsSection(_ host: DSHHost) -> some View {
+        Section(L10n.t("已保存地址")) {
+            ForEach(host.endpoints) { endpoint in
+                let isActive = endpoint.address == model.connection.serverAddress
+                HStack(spacing: 10) {
+                    Image(systemName: isActive ? "checkmark.circle.fill" : "circle")
+                        .font(.body)
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(isActive ? PocketTheme.brandText : Color.secondary.opacity(0.45))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(endpoint.kind.label)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                        Text(endpoint.address)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(isActive ? .primary : .secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer(minLength: 6)
+                    if !isActive {
+                        Button {
+                            pendingEndpointDelete = endpoint
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 28, height: 28)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(L10n.t("删除这条地址"))
+                        .accessibilityIdentifier("endpoint-delete-\(endpoint.address)")
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    guard !isActive else { return }
+                    Task { await model.switchToEndpoint(endpoint) }
+                }
+                .contextMenu {
+                    Button {
+                        UIPasteboard.general.string = endpoint.address
+                    } label: {
+                        Label(L10n.t("复制地址"), systemImage: "doc.on.doc")
+                    }
+                    if !isActive {
+                        Button(role: .destructive) {
+                            pendingEndpointDelete = endpoint
+                        } label: {
+                            Label(L10n.t("删除这条地址"), systemImage: "trash")
+                        }
+                    }
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    if !isActive {
+                        Button(role: .destructive) {
+                            pendingEndpointDelete = endpoint
+                        } label: {
+                            Label(L10n.t("删除"), systemImage: "trash")
+                        }
+                    }
+                }
             }
-            Button(L10n.t("取消"), role: .cancel) {}
+        }
+    }
+
+    private var smartRoutingSection: some View {
+        Section {
+            Toggle(L10n.t("自动切换连接"), isOn: Binding(
+                get: { model.autoRouteEnabled },
+                set: { enabled in
+                    model.autoRouteEnabled = enabled
+                    if enabled { Task { await model.autoRouteIfEnabled() } }
+                }
+            ))
+        } header: {
+            Text(L10n.t("智能选路"))
+        } footer: {
+            Text(L10n.t("局域网可用时优先用它（更快），不可用时切到最快的一条"))
+        }
+    }
+
+    @ViewBuilder
+    private func manageSection(_ host: DSHHost) -> some View {
+        Section(L10n.t("管理")) {
+            Button(L10n.t("重命名主机")) {
+                renameText = host.name
+                showingRenameAlert = true
+            }
+            if isCurrent {
+                Button(L10n.t("断开连接"), role: .destructive) {
+                    showingDisconnectConfirm = true
+                }
+            }
+            Button(L10n.t("删除整台"), role: .destructive) {
+                showingDeleteHostConfirm = true
+            }
         }
     }
 }

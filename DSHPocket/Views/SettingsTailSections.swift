@@ -51,5 +51,6 @@ struct SettingsTailSections: View {
         }
         .settingsRowSeparatorInset()
         .settingsPlainRowInsets()
+        .listRowSeparator(.hidden, edges: .bottom)
     }
 }

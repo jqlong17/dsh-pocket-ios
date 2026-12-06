@@ -28,5 +28,9 @@ extension L10n {
         "开发者与诊断": "Developer & Diagnostics",
         "已复制诊断信息": "Diagnostics copied",
         "诊断": "Diagnostics",
+        "连接详情": "Connection details",
+        "已保存地址": "Saved addresses",
+        "切换到这台电脑": "Switch to this computer",
+        "管理": "Manage",
     ]
 }

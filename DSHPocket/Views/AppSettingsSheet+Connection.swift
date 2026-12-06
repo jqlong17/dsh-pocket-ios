@@ -17,28 +17,25 @@ extension AppSettingsSheet {
     }
 
 
-    /// 主机一行：**与连接页共用 HostRowView**（结构一致，2026-11-25）。
-    /// 设置页额外提供左滑动作（这里是 List，连接页不是）。
+    /// 设置页极简电脑行（Wi-Fi / 蓝牙风格）：一机一行，点整行切换（当前主机进详情），点 ⓘ 进连接与地址详情页，左滑快捷重命名/删除。
     @ViewBuilder
     func hostRow(_ host: DSHHost) -> some View {
         let isCurrent = host.id == model.connectedHost?.id
-        HostRowView(
-            model: model,
-            host: host,
+        SettingsHostRow(
+            name: hostDisplayName(host),
+            subtitle: hostSubtitle(host, isCurrent: isCurrent),
             isCurrent: isCurrent,
+            isConnected: model.connection.isConnected,
             isSwitching: switchingTo == host.id,
-            showsAddresses: showsAddresses(for: host),
-            onTap: { switchTo(host) },
-            onToggleAddresses: { toggleAddresses(for: host) },
-            onRename: {
-                renamingHostId = host.id
-                renameHostText = host.name
+            statusDotColor: isCurrent ? connectionStatusColor : nil,
+            onSelect: {
+                if isCurrent {
+                    inspectedHostId = host.id
+                } else {
+                    switchTo(host)
+                }
             },
-            onDeleteHost: { pendingHostDelete = host },
-            onDeleteEndpoint: { endpoint in pendingEndpointDelete = endpoint },
-            onSelectEndpoint: { endpoint in
-                Task { await model.switchToEndpoint(endpoint) }
-            }
+            onInspect: { inspectedHostId = host.id }
         )
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) {
@@ -56,28 +53,32 @@ extension AppSettingsSheet {
         }
     }
 
-    /// 当前主机的地址默认铺开；其它主机由用户点箭头展开。
-    private func showsAddresses(for host: DSHHost) -> Bool {
-        if expandedHostIds.contains(host.id) { return true }
-        // 没手动展开过任何主机时，当前主机默认展开（保持原来的默认视图）。
-        return expandedHostIds.isEmpty && isCurrentHost(host)
-    }
-
-    private func isCurrentHost(_ host: DSHHost) -> Bool {
-        host.id == model.connectedHost?.id
-    }
-
-    /// 展开/收起：一台主机展开时把别的收起来，避免列表被地址撑得太长。
-    private func toggleAddresses(for host: DSHHost) {
-        if expandedHostIds.contains(host.id) {
-            expandedHostIds.remove(host.id)
-        } else {
-            expandedHostIds = [host.id]
+    /// 同机多实例时追加端口区分，其它情况直接显示主机名。
+    private func hostDisplayName(_ host: DSHHost) -> String {
+        guard let port = host.port else { return host.name }
+        let hasSibling = model.hosts.contains {
+            $0.id != host.id && $0.machine == host.machine && $0.instanceId != host.instanceId
         }
+        return hasSibling ? "\(host.name) · \(L10n.t("端口")) \(port)" : host.name
+    }
+
+    /// 首页极简副标题：不展示原始 URL，只用人类可读的方式说明连接状态或地址概要。
+    private func hostSubtitle(_ host: DSHHost, isCurrent: Bool) -> String {
+        if isCurrent {
+            if model.connection.isConnected {
+                return "\(connectionKindLabel) · \(L10n.t("已连接"))"
+            }
+            return model.liveConnectionState
+        }
+        let kind = host.preferredEndpoint?.kind.label ?? L10n.t("未连接")
+        if host.endpoints.count > 1 {
+            return "\(kind) · \(L10n.tf("%d 条地址", host.endpoints.count))"
+        }
+        return kind
     }
 
     /// 点主机即切换；失败明示，不静默回退。
-    private func switchTo(_ host: DSHHost) {
+    func switchTo(_ host: DSHHost) {
         guard host.id != model.currentHostId, switchingTo == nil else { return }
         switchingTo = host.id
         Task {

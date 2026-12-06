@@ -89,7 +89,14 @@ final class PocketThemeTokensTests: XCTestCase {
         XCTAssertEqual(PocketTabChromeMetrics.horizontalPadding, 20)
         XCTAssertEqual(PocketTabChromeMetrics.navTitleSize, 17)
         XCTAssertEqual(PocketTabChromeMetrics.navTitleTracking, 0.2, accuracy: 0.001)
-        XCTAssertEqual(PocketTabChromeMetrics.rowVerticalPadding, 10)
-        XCTAssertEqual(PocketTabChromeMetrics.sectionHeaderTopPadding, 14)
+        XCTAssertEqual(PocketTabChromeMetrics.rowVerticalPadding, 11)
+        XCTAssertEqual(PocketTabChromeMetrics.sectionHeaderTopPadding, 20)
+        XCTAssertEqual(PocketTabChromeMetrics.tabBarTopCushion, 12)
+        XCTAssertEqual(PocketTabChromeMetrics.listBottomPadding, 16)
+        XCTAssertGreaterThanOrEqual(
+            PocketTabChromeMetrics.tabBarTopCushion,
+            10,
+            "底部分割线与悬浮 TabBar 之间必须保留 >= 10pt 呼吸间距，避免擦边局促"
+        )
     }
 }

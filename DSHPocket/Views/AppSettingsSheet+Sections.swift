@@ -11,10 +11,10 @@ extension AppSettingsSheet {
 
     // MARK: - 组 1：电脑与连接
 
-    /// 置顶独占第一组：主机列表一键切换，同一纯平分组内收纳扫码添加与当前连接详情入口。
+    /// Wi-Fi 式极简分组：每台电脑干净占一行（右侧 ⓘ 进连接与地址详情）+ 扫码添加入口，无重复状态行与冗长脚注。
     @ViewBuilder
     var connectionSection: some View {
-        SettingsPlainSectionHeader(title: L10n.t("电脑与连接"), topPadding: 8)
+        SettingsPlainSectionHeader(title: L10n.t("电脑与连接"), topPadding: 10)
 
         ForEach(model.hosts) { host in
             hostRow(host)
@@ -31,28 +31,7 @@ extension AppSettingsSheet {
             showingScanner = true
         }
         .settingsPlainRowInsets()
-
-        NavigationLink {
-            CurrentConnectionSettingsView(
-                model: model,
-                connectionKindLabel: connectionKindLabel,
-                connectionStatusColor: connectionStatusColor,
-                stability: stability,
-                onDisconnected: { dismissAfterDisconnect() }
-            )
-        } label: {
-            SettingsNavRow(
-                title: L10n.t("当前连接"),
-                icon: "network",
-                iconColor: connectionStatusColor,
-                value: currentConnectionSummary,
-                statusDotColor: connectionStatusColor
-            )
-        }
-        .settingsRowSeparatorInset()
-        .settingsPlainRowInsets()
-
-        SettingsPlainFooterText(text: L10n.t("点一行即切换；点右侧箭头展开多条地址，左滑可重命名或删除整台。"))
+        .listRowSeparator(.hidden, edges: .bottom)
     }
 
     // MARK: - 组 2：偏好
@@ -109,6 +88,7 @@ extension AppSettingsSheet {
         }
         .settingsRowSeparatorInset()
         .settingsPlainRowInsets()
+        .listRowSeparator(FeatureFlags.memory ? .visible : .hidden, edges: .bottom)
 
         if FeatureFlags.memory {
             NavigationLink {
@@ -126,17 +106,11 @@ extension AppSettingsSheet {
             }
             .settingsRowSeparatorInset()
             .settingsPlainRowInsets()
+            .listRowSeparator(.hidden, edges: .bottom)
         }
     }
 
     // MARK: - 右侧摘要文案
-
-    private var currentConnectionSummary: String {
-        if model.connection.isConnected {
-            return "\(connectionKindLabel) · \(L10n.t("已连接"))"
-        }
-        return model.liveConnectionState
-    }
 
     private var appearanceSummary: String {
         let appearance = AppearancePreference(rawValue: appearanceRaw) ?? .system

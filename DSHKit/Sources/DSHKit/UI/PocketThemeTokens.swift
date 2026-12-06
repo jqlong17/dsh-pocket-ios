@@ -102,8 +102,12 @@ public enum PocketTabChromeMetrics {
     public static let navTitleSize: CGFloat = 17
     /// 顶部导航标题字距（0.2pt）。
     public static let navTitleTracking: CGFloat = 0.2
-    /// 纯平列表行上下内边距（10pt）。
-    public static let rowVerticalPadding: CGFloat = 10
-    /// 非首个分组头顶部间距（14pt）。
-    public static let sectionHeaderTopPadding: CGFloat = 14
+    /// 纯平列表行上下内边距（11pt，保证舒展呼吸感）。
+    public static let rowVerticalPadding: CGFloat = 11
+    /// 非首个分组头顶部间距（20pt，组间清晰呼吸）。
+    public static let sectionHeaderTopPadding: CGFloat = 20
+    /// 列表底部分割线与悬浮玻璃 TabBar 顶边之间的呼吸缓冲（12pt，杜绝擦边局促）。
+    public static let tabBarTopCushion: CGFloat = 12
+    /// 列表滚到底部时的额外内容留白（16pt）。
+    public static let listBottomPadding: CGFloat = 16
 }

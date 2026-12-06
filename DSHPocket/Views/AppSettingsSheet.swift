@@ -40,8 +40,8 @@ struct AppSettingsSheet: View {
     /// 正在重命名的主机（nil 表示没有弹窗）。
     @State var renamingHostId: String?
     @State var renameHostText = ""
-    /// 已手动展开地址列表的主机（空 = 只有当前主机默认展开）。
-    @State var expandedHostIds: Set<String> = []
+    /// 点 ⓘ 查看详情的主机 id（推进 HostDetailSettingsView）。
+    @State var inspectedHostId: String?
     /// 正在切换的目标地址（nil 表示没在切）。
     @State var switchingTo: String?
     /// 切换失败的说明。失败时**不关闭设置、不动当前连接**，只把原因摆出来。
@@ -99,15 +99,21 @@ struct AppSettingsSheet: View {
                                      versionText: versionText)
             }
             .listStyle(.plain)
+            .contentMargins(.bottom, PocketTabChromeMetrics.listBottomPadding, for: .scrollContent)
             .clipped()
             .accessibilityIdentifier("settings-root-list")
 
-            // Tab 模式下让 List 严格终止在底栏上方，并向下铺设与会话页同源的 .bar 底栏承托，
-            // 彻底杜绝滚动内容渗入或遮挡底部悬浮 TabBar。
+            // Tab 模式下让 List 严格终止在底栏上方，并在分割线与悬浮玻璃 TabBar 之间留出 12pt 呼吸缓冲，
+            // 彻底消除擦边局促与内容渗入。
             if !showsDoneButton {
-                Divider()
-                    .frame(maxWidth: .infinity)
-                    .background(.bar, ignoresSafeAreaEdges: .bottom)
+                VStack(spacing: 0) {
+                    Divider()
+                        .opacity(0.55)
+                    Color.clear
+                        .frame(height: PocketTabChromeMetrics.tabBarTopCushion)
+                }
+                .frame(maxWidth: .infinity)
+                .background(.bar, ignoresSafeAreaEdges: .bottom)
             }
         }
         .sheet(isPresented: $showingPrivacy) {
@@ -195,6 +201,17 @@ struct AppSettingsSheet: View {
             Button(L10n.t("取消"), role: .cancel) { renamingHostId = nil }
         }
         .task { await model.backfillMachineNames() }
+        .navigationDestination(item: $inspectedHostId) { hostId in
+            HostDetailSettingsView(
+                model: model,
+                hostId: hostId,
+                connectionKindLabel: connectionKindLabel,
+                connectionStatusColor: connectionStatusColor,
+                stability: stability,
+                onSwitchToHost: { host in switchTo(host) },
+                onDisconnected: { dismissAfterDisconnect() }
+            )
+        }
         .navigationDestination(isPresented: $showingScanner) {
             QRScannerView { value in
                 model.recordDiagnostic("settings: 扫码器回调 len=\(value.count) host=\(URL(string: value)?.host ?? "-")")

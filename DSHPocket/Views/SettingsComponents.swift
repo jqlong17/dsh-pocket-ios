@@ -84,6 +84,72 @@ struct SettingsActionRow: View {
     }
 }
 
+/// Wi-Fi / 蓝牙式极简电脑行：一机一行，左侧与设置页统一 29×29pt 图标列，右侧仅留单个 ⓘ 详情入口。
+///
+/// 首页不铺原始 URL 与成排操作图标；点击整行快速切换（当前主机则直进详情），点击 ⓘ 进入完整连接与地址管理页。
+struct SettingsHostRow: View {
+    let name: String
+    let subtitle: String
+    let isCurrent: Bool
+    let isConnected: Bool
+    let isSwitching: Bool
+    let statusDotColor: Color?
+    let onSelect: () -> Void
+    let onInspect: () -> Void
+
+    var body: some View {
+        HStack(spacing: PocketSettingsMetrics.rowSpacing) {
+            SettingsIconBadge(
+                systemName: "desktopcomputer",
+                color: (isCurrent && isConnected) ? PocketTheme.brand : Color(uiColor: .systemGray3)
+            )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                if isSwitching {
+                    HStack(spacing: 5) {
+                        ProgressView().controlSize(.mini)
+                        Text(L10n.t("正在切换…"))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    HStack(spacing: 5) {
+                        if let statusDotColor {
+                            Circle()
+                                .fill(statusDotColor)
+                                .frame(width: 7, height: 7)
+                        }
+                        Text(subtitle)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            Button(action: onInspect) {
+                Image(systemName: "info.circle")
+                    .font(.system(size: 19, weight: .regular))
+                    .foregroundStyle(PocketTheme.brandText)
+                    .frame(width: 34, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(L10n.t("连接详情"))
+            .accessibilityIdentifier("host-info-\(name)")
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onSelect)
+    }
+}
+
 /// 纯平设置列表分组头：与会话列表工作区分组头保持同一字号、颜色与 20pt 左右对齐，无吸顶灰条。
 struct SettingsPlainSectionHeader: View {
     let title: String
@@ -104,27 +170,6 @@ struct SettingsPlainSectionHeader: View {
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
             .accessibilityAddTraits(.isHeader)
-    }
-}
-
-/// 纯平设置列表分组脚注：紧跟组尾，轻灰小字，不占独立卡片空隙。
-struct SettingsPlainFooterText: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .listRowInsets(EdgeInsets(
-                top: 6,
-                leading: PocketTabChromeMetrics.horizontalPadding,
-                bottom: 4,
-                trailing: PocketTabChromeMetrics.horizontalPadding
-            ))
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.clear)
     }
 }
 

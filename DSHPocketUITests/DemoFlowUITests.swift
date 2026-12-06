@@ -33,11 +33,14 @@ final class DemoFlowUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["DSH 1 Mac"].exists, "删主机 B 连累了主机 A —— 这就是那个 bug")
     }
 
-    /// 删除**一条地址**不能连累同一台机器的其它地址。
+    /// 删除**一条地址**不能连累同一台机器的其它地址（地址管理收拢在主机的 ⓘ 详情页内）。
     func testDeleteOneAddressKeepsOtherAddresses() {
         let app = launchDemoHosts(settings: true)
+        let infoButton = app.buttons["host-info-DSH 1 Mac"].firstMatch
+        XCTAssertTrue(infoButton.waitForExistence(timeout: 15), "主机 A 缺少 ⓘ 详情入口")
+        infoButton.tap()
         let del = app.buttons["endpoint-delete-https://demo-a.ts.net"].firstMatch
-        XCTAssertTrue(del.waitForExistence(timeout: 15), "地址行没有独立的删除按钮")
+        XCTAssertTrue(del.waitForExistence(timeout: 10), "主机详情页里地址行没有独立的删除按钮")
         del.tap()
         let confirm = app.alerts.buttons["删除"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "删除地址没有确认")
@@ -48,7 +51,7 @@ final class DemoFlowUITests: XCTestCase {
                       "删一条地址连累了同主机的其它地址")
     }
 
-    /// 设置 Tab 必须与会话 Tab 统一：紧凑 inline 顶部导航栏，且列表可见行不得与底部 TabBar 重叠。
+    /// 设置 Tab 必须与会话 Tab 统一：紧凑 inline 顶部导航栏、一机一行无原始 URL 噪音，且列表底边与悬浮 TabBar 保留 >= 10pt 呼吸间距。
     func testSettingsTabHasNoTabBarOverlapAndMatchesInlineChrome() {
         let app = launchDemoHosts(settings: true)
         let navBar = app.navigationBars.firstMatch
@@ -63,7 +66,11 @@ final class DemoFlowUITests: XCTestCase {
             "设置 Tab 导航栏高度 \(navBar.frame.height) 超过 inline 上限，说明仍在使用 .large 大标题"
         )
 
-        // 底部 TabBar 存在，且设置列表容器必须严格终止在 TabBar 之上（不得向下延伸到悬浮底栏背后造成文字重叠）
+        // Wi-Fi 式一机一行：首页不得直接摊开原始 URL，应提供 ⓘ 详情入口
+        XCTAssertTrue(app.buttons["host-info-DSH 1 Mac"].firstMatch.waitForExistence(timeout: 5), "主机 A 应显示 ⓘ 详情入口")
+        XCTAssertFalse(app.staticTexts["http://192.168.1.10:3093"].exists, "设置首页不应直接铺开原始 URL")
+
+        // 底部 TabBar 存在，且设置列表容器底边必须与 TabBar 顶边保持 >= 10pt 呼吸间距（消除擦边局促与重叠）
         let tabBar = app.tabBars.firstMatch
         XCTAssertTrue(tabBar.waitForExistence(timeout: 5), "底部 TabBar 未出现")
         let settingsList = app.collectionViews["settings-root-list"].firstMatch.exists
@@ -72,11 +79,11 @@ final class DemoFlowUITests: XCTestCase {
         XCTAssertTrue(settingsList.waitForExistence(timeout: 5), "设置根列表容器未出现")
         XCTAssertLessThanOrEqual(
             settingsList.frame.maxY,
-            tabBar.frame.minY + 1,
-            "设置根列表底边 \(settingsList.frame.maxY) 延伸进了底部 TabBar(\(tabBar.frame.minY)) 区域"
+            tabBar.frame.minY - 10,
+            "设置根列表底边 \(settingsList.frame.maxY) 距离底部 TabBar(\(tabBar.frame.minY)) 不足 10pt 缓冲"
         )
-        // 可见文字标签（如「调整工作区顺序」「外观与阅读」）不得与 TabBar 相交
-        for label in ["外观与阅读", "提醒与发送", "调整工作区顺序"] {
+        // 可见文字标签不得与 TabBar 相交
+        for label in ["外观与阅读", "提醒与发送", "语言"] {
             let text = app.staticTexts[label].firstMatch
             XCTAssertTrue(text.waitForExistence(timeout: 3), "设置项「\(label)」未显示")
             XCTAssertFalse(
