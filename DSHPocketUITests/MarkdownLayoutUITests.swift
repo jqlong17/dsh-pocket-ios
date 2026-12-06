@@ -137,11 +137,12 @@ final class MarkdownLayoutUITests: XCTestCase {
         XCTAssertLessThan(lastRowDim.frame.maxY, codeCopy.frame.minY,
                           "表格末行越界压近代码块：lastRow=\(lastRowDim.frame), codeCopy=\(codeCopy.frame)")
 
-        // 4. 长 URL 行正常折行不越界
+        // 4. 长 URL 行正常折行不越界，且页面无「图片加载失败」
         let longURL = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "长链接折行验证")).firstMatch
         XCTAssertTrue(longURL.waitForExistence(timeout: 5))
         XCTAssertLessThanOrEqual(longURL.frame.maxX, screenWidth,
                                  "长 URL 撑破屏幕宽度：maxX=\(longURL.frame.maxX)")
+        XCTAssertFalse(app.staticTexts["图片加载失败"].exists, "消息体图片不应出现加载失败")
 
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "md-audit-light-bottom"

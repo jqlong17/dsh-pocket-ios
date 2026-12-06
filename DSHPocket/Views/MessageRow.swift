@@ -252,7 +252,8 @@ struct MessageRow: View {
         guard let close = line.range(of: "](") else { return nil }
         let altStart = line.index(line.startIndex, offsetBy: 2)
         let alt = String(line[altStart..<close.lowerBound])
-        let dest = String(line[close.upperBound..<line.index(before: line.endIndex)])
+        let rawDest = String(line[close.upperBound..<line.index(before: line.endIndex)])
+        let dest = MarkdownImageDestination.unwrap(rawDest)
         guard !dest.isEmpty else { return nil }
         return (dest, alt)
     }

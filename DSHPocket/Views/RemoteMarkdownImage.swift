@@ -24,6 +24,7 @@ struct RemoteMarkdownImage: View {
     var allImageURLs: [URL] = []
     @State private var image: UIImage?
     @State private var failed = false
+    @State private var retryTick = 0
     @State private var showsPreview = false
     /// 视图消失后的延迟清理任务（5 秒内回来就取消）。
     @State private var clearTask: Task<Void, Never>?
@@ -50,7 +51,14 @@ struct RemoteMarkdownImage: View {
         .frame(maxWidth: 240)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .contentShape(Rectangle())
-        .onTapGesture { if image != nil { showsPreview = true } }
+        .onTapGesture {
+            if image != nil {
+                showsPreview = true
+            } else if failed {
+                failed = false
+                retryTick &+= 1
+            }
+        }
         .fullScreenCover(isPresented: $showsPreview) {
             // 有点开上下文就带上整组图，支持左右翻页；否则退化成单张。
             let urls = allImageURLs.isEmpty ? [url] : allImageURLs
@@ -75,8 +83,9 @@ struct RemoteMarkdownImage: View {
                     .padding(6)
             }
         }
-        .task {
+        .task(id: "\(url.absoluteString)#\(retryTick)") {
             guard image == nil else { return }
+            failed = false
             // 与附件图走同一条管线：缓存、降采样、并发去重都由 ImagePipeline 负责，
             // 这里只提供「怎么拿字节」。以前这条线自己缩到 640，导致全屏时是放大的缩略图。
             let source = RemoteURLByteSource(url: url)

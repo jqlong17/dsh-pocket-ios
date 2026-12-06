@@ -22,6 +22,7 @@ struct AttachmentThumbnail: View {
     var size: CGFloat = 140
     @State private var image: UIImage?
     @State private var failed = false
+    @State private var retryTick = 0
     /// 点开全屏的上下文。用 item 而不是「布尔 + 数据」两个状态：
     /// 后者在 SwiftUI 里存在时序竞争——弹窗读到的可能还是空的旧数组，表现为黑屏。
     @State private var previewContext: PreviewContext?
@@ -48,15 +49,23 @@ struct AttachmentThumbnail: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .contentShape(Rectangle())
-        .onTapGesture { openPreview() }
+        .onTapGesture {
+            if image != nil {
+                openPreview()
+            } else if failed {
+                failed = false
+                retryTick &+= 1
+            }
+        }
         .accessibilityElement()
         .accessibilityLabel(AccessibilityLabels.attachment(index: nil, total: nil))
         .accessibilityAddTraits(.isButton)
         .fullScreenCover(item: $previewContext) { context in
             FullscreenImageViewer(entries: context.entries, startIndex: context.startIndex)
         }
-        .task {
+        .task(id: "\(ref.attachmentId)#\(retryTick)") {
             if image == nil {
+                failed = false
                 image = await model.loadImage(ref)
                 if image == nil { failed = true }
             }

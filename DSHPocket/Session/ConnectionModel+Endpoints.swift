@@ -216,26 +216,12 @@ extension ConnectionModel {
     }
 
     func markdownImageURL(for destination: String) -> URL? {
-        if let url = URL(string: destination),
-           let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) {
-            return url
-        }
-        guard let base = try? Self.serverURL(from: connection.serverAddress) else { return nil }
-        var raw = destination.removingPercentEncoding ?? destination
-        if raw.hasPrefix("file://") { raw = String(raw.dropFirst("file://".count)) }
-        else if raw.hasPrefix("file:") { raw = String(raw.dropFirst("file:".count)) }
-        guard !raw.isEmpty else { return nil }
-        let absolute: String
-        if raw.hasPrefix("/") {
-            absolute = raw
-        } else if let cwd = sessionStore.selected?.cwd, cwd.hasPrefix("/") {
-            absolute = URL(fileURLWithPath: cwd).appendingPathComponent(raw).standardized.path
-        } else {
-            return nil
-        }
-        var components = URLComponents(url: base.appending(path: "api/file"), resolvingAgainstBaseURL: false)
-        components?.queryItems = [URLQueryItem(name: "path", value: absolute)]
-        return components?.url
+        let base = try? Self.serverURL(from: connection.serverAddress)
+        return MarkdownImageDestination.resolveURL(
+            destination: destination,
+            serverURL: base,
+            cwd: sessionStore.selected?.cwd
+        )
     }
 
     /// 会话列表的 updatedAt 可能是毫秒或秒，统一成 Date。

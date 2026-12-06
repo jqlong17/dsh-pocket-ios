@@ -74,9 +74,16 @@ enum DebugLaunch {
         return arguments[index + 1]
     }
 
-    /// Markdown 排版 L2 几何压测消息夹具（对应 AGENTS.md §1.7 六项视觉几何不变量）。
+    /// Markdown 排版 L2 几何压测消息夹具（对应 AGENTS.md §1.7 七项视觉几何不变量）。
     static var markdownAuditMessages: [PocketMessage] {
-        [
+        let sampleImage: UIImage = {
+            let renderer = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 140))
+            return renderer.image { ctx in
+                UIColor(red: 0.08, green: 0.48, blue: 0.37, alpha: 1).setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 240, height: 140))
+            }
+        }()
+        return [
             PocketMessage(demoText: "好的", isUser: true, sequence: 1),
             PocketMessage(demoText: "收到。", isUser: false, sequence: 2),
             PocketMessage(
@@ -110,7 +117,8 @@ enum DebugLaunch {
                 长链接折行验证：https://example.com/very/long/unbroken/path/segment-alpha/segment-beta/index.html
                 """,
                 isUser: false,
-                sequence: 3
+                sequence: 3,
+                localImages: [sampleImage]
             ),
         ]
     }

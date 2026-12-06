@@ -39,10 +39,7 @@ public enum MarkdownSegments {
                let captionRange = Range(match.range(at: 1), in: trimmed),
                let destinationRange = Range(match.range(at: 2), in: trimmed) {
                 let caption = String(trimmed[captionRange])
-                var destination = String(trimmed[destinationRange])
-                if destination.hasPrefix("<"), destination.hasSuffix(">") {
-                    destination = String(destination.dropFirst().dropLast())
-                }
+                let destination = MarkdownImageDestination.unwrap(String(trimmed[destinationRange]))
                 if let url = resolve(destination) {
                     flushText()
                     segments.append(.image(url, caption: caption.isEmpty ? nil : caption))

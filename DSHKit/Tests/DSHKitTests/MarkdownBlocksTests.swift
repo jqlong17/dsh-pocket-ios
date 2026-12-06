@@ -60,4 +60,9 @@ final class MarkdownBlocksTests: XCTestCase {
         XCTAssertEqual(first, second)
         XCTAssertEqual(first, [.heading(level: 1, text: "Title"), .code("print(42)", language: "python")])
     }
+
+    func testStandaloneImageUnwrapsAngleBrackets() {
+        let blocks = MarkdownBlockParser.blocks(from: "![全景图](</tmp/pano_final191.png>)")
+        XCTAssertEqual(blocks, [.image(destination: "/tmp/pano_final191.png", alt: "全景图")])
+    }
 }

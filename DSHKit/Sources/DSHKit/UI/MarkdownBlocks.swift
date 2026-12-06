@@ -208,7 +208,8 @@ public enum MarkdownBlockParser {
     private static func standaloneImage(_ line: String) -> (destination: String, alt: String)? {
         guard line.hasPrefix("!["), let closing = line.range(of: "]("), line.hasSuffix(")") else { return nil }
         let alt = String(line[line.index(line.startIndex, offsetBy: 2)..<closing.lowerBound])
-        let destination = String(line[closing.upperBound..<line.index(before: line.endIndex)])
+        let raw = String(line[closing.upperBound..<line.index(before: line.endIndex)])
+        let destination = MarkdownImageDestination.unwrap(raw)
         guard !destination.isEmpty else { return nil }
         return (destination, alt)
     }

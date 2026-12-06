@@ -55,12 +55,23 @@ final class ImagePipeline {
         }
         let task = Task<UIImage?, Never> { [weak self] in
             defer { self?.clearInFlight(key) }
-            guard let data = try? await source.data(maxPixel: Int(maxPixel)) else { return nil }
+            let data: Data
+            do {
+                data = try await source.data(maxPixel: Int(maxPixel))
+            } catch {
+                imageLog.error("image fetch failed key=\(source.cacheKey, privacy: .public) err=\(String(describing: error), privacy: .public)")
+                DiagFileLog.log("image-fetch-fail key=\(source.cacheKey.prefix(120)) err=\(error)")
+                return nil
+            }
             // 解码放到后台，避免大图首次显示卡主线程。
             let decodeStart = Date()
             guard let image = await Task.detached(priority: .utility, operation: {
                 ImageMemory.thumbnail(data: data, maxPixel: maxPixel)
-            }).value else { return nil }
+            }).value else {
+                imageLog.error("image decode failed key=\(source.cacheKey, privacy: .public) bytes=\(data.count)")
+                DiagFileLog.log("image-decode-fail key=\(source.cacheKey.prefix(120)) bytes=\(data.count)")
+                return nil
+            }
             let decodeMs = Int(Date().timeIntervalSince(decodeStart) * 1000)
             self?.store(image, key: source.cacheKey, tier: tier, maxPixel: maxPixel)
             imageLog.info("decode key=\(source.cacheKey, privacy: .public) tier=\(tier.rawValue, privacy: .public) ms=\(decodeMs) px=\(Int(maxPixel))")
