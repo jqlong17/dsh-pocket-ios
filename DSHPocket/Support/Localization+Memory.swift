@@ -89,5 +89,12 @@ extension L10n {
         "发送方式与电脑端共用同一份设置。空闲时总是新开一轮，此设置只在生成中生效。": "The send mode is shared with the desktop app. When idle a new turn always starts, so this only applies while generating.",
         "这次配对没成功。二维码可能已过期（10 分钟有效），也可能是网络没通——回电脑重新生成一张再扫；反复失败可以改用访问密码登录。": "Pairing did not succeed. The code may have expired (10 minutes) or the network did not reach your computer. Generate a fresh code and scan again; if it keeps failing, sign in with the access PIN instead.",
         "可以从相册选一张二维码图片，或手动输入地址。": "Pick a QR image from Photos, or type the address manually.",
+        "手动添加": "Add manually",
+        "https://... 或 http://192.168.1.10:3091": "https://... or http://192.168.1.10:3091",
+        "访问密码（配对链接可留空）": "Access password (optional for pairing link)",
+        "支持输入电脑地址与访问密码，或直接粘贴带 ?pair= 的配对链接；失败时保持原连接不变。": "Enter a computer address and password, or paste a ?pair= link directly. Your current connection stays intact if it fails.",
+        "请输入电脑地址": "Please enter a computer address",
+        "配对链接连接失败，已保持原连接不变。请确认链接未过期且电脑服务正在运行。": "Pairing link failed; your current connection was kept. Check that the link hasn't expired and the service is running.",
+        "连接失败，请检查地址与访问密码。": "Connection failed. Check the address and access password.",
     ]
 }

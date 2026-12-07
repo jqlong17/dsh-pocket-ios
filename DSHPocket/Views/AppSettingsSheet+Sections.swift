@@ -30,8 +30,20 @@ extension AppSettingsSheet {
             model.recordDiagnostic("settings: 点击扫码，即将弹出扫码器 showScanner=true")
             showingScanner = true
         }
+        .settingsRowSeparatorInset()
+        .settingsPlainRowInsets()
+
+        SettingsActionRow(
+            title: L10n.t("手动添加"),
+            icon: "keyboard",
+            iconColor: PocketTheme.brand
+        ) {
+            model.recordDiagnostic("settings: 点击手动添加，即将弹出手动连接表单")
+            showingManualConnect = true
+        }
         .settingsPlainRowInsets()
         .listRowSeparator(.hidden, edges: .bottom)
+        .accessibilityIdentifier("settings-manual-add-row")
     }
 
     // MARK: - 组 2：偏好

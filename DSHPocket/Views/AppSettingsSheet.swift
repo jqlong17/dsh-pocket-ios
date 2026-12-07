@@ -53,6 +53,8 @@ struct AppSettingsSheet: View {
     @State var pendingEndpointDelete: SavedEndpoint?
     /// 扫码切换用。
     @State var showingScanner = false
+    /// 手动添加机器或连接方式用。
+    @State var showingManualConnect = false
     /// 记忆总开关（host 端状态，进设置时读一次）。
     @State var memoryEnabled = false
     /// 记忆 tab 是否显示：纯本地展示开关，和 host 的「是否开启」独立。
@@ -119,6 +121,12 @@ struct AppSettingsSheet: View {
         .sheet(isPresented: $showingPrivacy) {
             PrivacyConsentSheet(onAccept: { PrivacyConsent.hasAccepted = true },
                                 onDecline: { PrivacyConsent.hasAccepted = false })
+        }
+        .sheet(isPresented: $showingManualConnect) {
+            ManualAddHostSheet(model: model) {
+                showingManualConnect = false
+                if showsDoneButton { dismiss() }
+            }
         }
         .onAppear {
             // 探测已由 RootView 按前后台常驻，这里只补一次立即探测，

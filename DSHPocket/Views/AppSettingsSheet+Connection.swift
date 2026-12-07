@@ -91,3 +91,137 @@ extension AppSettingsSheet {
         }
     }
 }
+
+/// 设置页「手动添加」弹窗：支持「地址 + 访问密码」或直接粘贴带 `?pair=` 的配对链接，失败保持原连接不变。
+struct ManualAddHostSheet: View {
+    @Bindable var model: ConnectionModel
+    var onConnected: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var addressText = ""
+    @State private var pinText = ""
+    @State private var showingPin = false
+    @State private var isSubmitting = false
+    @State private var errorMessage: String?
+
+    private var canSubmit: Bool {
+        !addressText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSubmitting
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: 8) {
+                        TextField(L10n.t("https://... 或 http://192.168.1.10:3091"), text: $addressText)
+                            .accessibilityIdentifier("manual-add-address")
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .textContentType(.URL)
+                        Button {
+                            if let pasted = UIPasteboard.general.string {
+                                addressText = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+                                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                            }
+                        } label: {
+                            Image(systemName: "doc.on.clipboard")
+                                .foregroundStyle(PocketTheme.brand)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L10n.t("粘贴"))
+                    }
+
+                    HStack(spacing: 8) {
+                        Group {
+                            if showingPin {
+                                TextField(L10n.t("访问密码（配对链接可留空）"), text: $pinText)
+                                    .accessibilityIdentifier("manual-add-pin")
+                            } else {
+                                SecureField(L10n.t("访问密码（配对链接可留空）"), text: $pinText)
+                                    .accessibilityIdentifier("manual-add-pin")
+                            }
+                        }
+                        .textContentType(.password)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+
+                        Button {
+                            if let pasted = UIPasteboard.general.string {
+                                pinText = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+                                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                            }
+                        } label: {
+                            Image(systemName: "doc.on.clipboard")
+                                .foregroundStyle(PocketTheme.brand)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L10n.t("粘贴"))
+
+                        Button { showingPin.toggle() } label: {
+                            Image(systemName: showingPin ? "eye.slash" : "eye")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(showingPin ? L10n.t("隐藏") : L10n.t("显示"))
+                    }
+                } footer: {
+                    Text(L10n.t("支持输入电脑地址与访问密码，或直接粘贴带 ?pair= 的配对链接；失败时保持原连接不变。"))
+                }
+
+                if let errorMessage {
+                    Section {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .foregroundStyle(.red)
+                            Text(errorMessage)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                        }
+                    }
+                }
+
+                Section {
+                    Button {
+                        submit()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Spacer()
+                            if isSubmitting {
+                                ProgressView()
+                            }
+                            Text(isSubmitting ? L10n.t("正在连接") : L10n.t("连接"))
+                                .fontWeight(.semibold)
+                            Spacer()
+                        }
+                    }
+                    .disabled(!canSubmit)
+                    .accessibilityIdentifier("manual-add-submit")
+                }
+            }
+            .navigationTitle(L10n.t("手动添加"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(L10n.t("取消")) { dismiss() }
+                        .disabled(isSubmitting)
+                        .accessibilityIdentifier("manual-add-cancel")
+                }
+            }
+        }
+    }
+
+    private func submit() {
+        errorMessage = nil
+        isSubmitting = true
+        Task {
+            let result = await model.switchConnection(manualAddress: addressText, pin: pinText)
+            isSubmitting = false
+            if result.ok {
+                onConnected()
+            } else {
+                errorMessage = result.error ?? L10n.t("连接失败，请检查地址与访问密码。")
+            }
+        }
+    }
+}

@@ -91,6 +91,17 @@ final class DemoFlowUITests: XCTestCase {
                 "设置项「\(label)」(\(text.frame)) 与底部 TabBar(\(tabBar.frame)) 重叠"
             )
         }
+
+        // 扫码添加下方应有「手动添加」入口，点击可弹出地址/密码表单并正常取消关闭
+        let manualAdd = app.buttons["settings-manual-add-row"].firstMatch.exists
+            ? app.buttons["settings-manual-add-row"].firstMatch
+            : app.staticTexts["手动添加"].firstMatch
+        XCTAssertTrue(manualAdd.waitForExistence(timeout: 3), "设置页应显示「手动添加」入口")
+        manualAdd.tap()
+        XCTAssertTrue(app.textFields["manual-add-address"].waitForExistence(timeout: 5), "手动添加弹窗的地址输入框未出现")
+        XCTAssertTrue(app.buttons["manual-add-submit"].waitForExistence(timeout: 3), "手动添加弹窗的连接按钮未出现")
+        app.buttons["manual-add-cancel"].tap()
+        XCTAssertTrue(firstHeader.waitForExistence(timeout: 5), "关闭手动添加弹窗后应回到设置页")
     }
 
     private func launchDemo(session: String = "demo-1", failedMessage: Bool = false) -> XCUIApplication {

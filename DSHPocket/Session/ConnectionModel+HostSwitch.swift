@@ -132,4 +132,66 @@ extension ConnectionModel {
             if connection.isConnected { recordDiagnostic("切换连接失败，已回滚：\(error.localizedDescription)") }
         }
     }
+
+    /// 手动添加并切换主机（支持「地址 + 访问密码」或直接粘贴带 `?pair=` / `?token=` 的链接）。
+    /// 失败时完整回滚到原主机，绝不让用户卡在未连接状态。
+    @MainActor
+    func switchConnection(manualAddress rawAddress: String, pin rawPin: String) async -> (ok: Bool, error: String?) {
+        let trimmedAddress = rawAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPin = rawPin.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedAddress.isEmpty else {
+            return (false, L10n.t("请输入电脑地址"))
+        }
+
+        // 若粘贴的是带 ?pair= 或 ?token= 的配对链接，走与扫码一致的安全切换路径。
+        if let components = URLComponents(string: trimmedAddress),
+           let items = components.queryItems,
+           items.contains(where: { ($0.name == "pair" || $0.name == "token") && !($0.value ?? "").isEmpty }) {
+            let ok = await switchConnection(scannedValue: trimmedAddress)
+            if ok {
+                isDemoMode = false
+                return (true, nil)
+            }
+            return (false, L10n.t("配对链接连接失败，已保持原连接不变。请确认链接未过期且电脑服务正在运行。"))
+        }
+
+        do {
+            _ = try Self.serverURL(from: trimmedAddress)
+        } catch {
+            return (false, ConnectFailureMessage(error: error, context: .address).text)
+        }
+
+        let previousAddress = connection.serverAddress
+        let wasConnected = connection.isConnected
+        let wasDemo = isDemoMode
+
+        pendingPairToken = nil
+        pendingLoginToken = nil
+        connection.serverAddress = trimmedAddress
+        connection.pin = trimmedPin
+        connection.errorMessage = nil
+        connection.isConnected = false
+        recordDiagnostic("手动添加主机：\(DSHURL.redactedAddress(trimmedAddress))")
+
+        await connect()
+
+        if connection.isConnected && connection.errorMessage == nil {
+            isDemoMode = false
+            invalidateModelCatalog()
+            return (true, nil)
+        }
+
+        let failureText = connection.errorMessage ?? L10n.t("连接失败，请检查地址与访问密码。")
+        recordDiagnostic("手动添加失败，回滚到 \(DSHURL.redactedAddress(previousAddress))")
+        pendingPairToken = nil
+        pendingLoginToken = nil
+        connection.pin = ""
+        connection.serverAddress = previousAddress
+        connection.errorMessage = nil
+        connection.isConnected = wasConnected
+        if wasConnected && !wasDemo && !previousAddress.isEmpty {
+            _ = await restoreSavedSession(for: previousAddress)
+        }
+        return (false, failureText)
+    }
 }
