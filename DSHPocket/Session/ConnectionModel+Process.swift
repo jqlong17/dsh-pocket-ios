@@ -88,8 +88,9 @@ extension ConnectionModel {
         messageRenderedHeight = hit.value.height
         // 先算好原文偏移再切换：否则视图先按「无偏移」渲染一次，就再也不会更新了。
         messageSelectionRawOffset = rawOffset(forMessage: hit.key, windowPoint: windowPoint)
-        // 不直接进入选择：长按先弹菜单，用户点「选择文本」再切换。
+        // A 方案：长按直接进入选择态，不再弹菜单等用户点「选择文本」。
         pendingPressMessageId = hit.key
+        beginMessageSelection(hit.key)
         let offsetText = messageSelectionRawOffset.map { "\($0)" } ?? "nil"
         let total = messages.first(where: { $0.id == hit.key })?.text.count ?? 0
         let runs = messageRunFrames[hit.key]?.count ?? -1

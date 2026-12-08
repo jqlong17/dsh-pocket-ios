@@ -96,16 +96,9 @@ struct SelectableMessageText: UIViewRepresentable {
             || view.attributedText.length != attributed.length {
             view.attributedText = attributed
         }
-        guard !context.coordinator.didLocate else { return }
-        if let offset = initialSelectionOffset {
-            context.coordinator.didLocate = true
-            DispatchQueue.main.async { Self.selectWord(at: offset, in: view) }
-        } else if let point = initialSelectionPoint {
-            context.coordinator.didLocate = true
-            DispatchQueue.main.async {
-                Self.locate(point: point, in: view, renderedHeight: renderedHeight)
-            }
-        }
+        // 2026-12-09 用户反馈：进入选择态时**不要**自动选中一个词（那层高亮多余）。
+        // 现在只切到可选中状态，用户想选哪里再长按/拖动，交给 UITextView 自己处理。
+        // 之前的自动定位（按触点选词）保留在 selectWord/locate 里，仅作为未来需要时的入口。
     }
 
     /// 按原文偏移选中该处的词（逐行映射的入口，优先于比例映射）。
@@ -197,32 +190,22 @@ struct SelectableMessageText: UIViewRepresentable {
                       link: PocketTheme.uiBrandText)
     }
 
-    /// 选择模式的内容：**原始 Markdown 原样显示**（`**`、`#`、反引号都保留），
-    /// 只有表格仍按表格渲染（边框 + 表头底色 + 列对齐），因为原始 `| --- |` 不可读。
-    /// 不做任何行内高亮（用户明确不要）。
+    /// 选择模式的内容：按 Markdown 渲染成**富文本**（不是原始源码）。
+    ///
+    /// 2026-12-09 调整：以前这里刻意原样显示 `**`、`#`、反引号，理由是「选中什么就该看到什么」。
+    /// 但用户反馈那样看着乱，要求在渲染结果上选。所以现在做真正的行内解析：
+    /// 粗体/斜体/行内代码/删除线/链接都吃进去，代码块整块等宽，表格仍走 NSTextTable。
     private func attributed(_ markdown: String, isUser: Bool) -> NSAttributedString {
         let palette = Self.palette(isUser: isUser)
-        var result = NSMutableAttributedString()
-
-        let bodyFont = font(.body)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 3
-        let base: [NSAttributedString.Key: Any] = [
-            .font: bodyFont,
-            .foregroundColor: palette.text,
-            .paragraphStyle: paragraph
-        ]
-
-        func appendRaw(_ line: String) {
-            result.append(NSAttributedString(string: line + "\n", attributes: base))
-        }
-
+        let result = NSMutableAttributedString()
         let lines = markdown.components(separatedBy: "\n")
         var index = 0
+
         while index < lines.count {
             let line = lines[index]
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            // 表格块：连续的 | 行。第一行表头，第二行分隔线（跳过），其余为数据行。
+
+            // 1) 表格块：连续的 | 行，走 NSTextTable。
             if trimmed.hasPrefix("|"), trimmed.contains("|") {
                 var tableLines: [String] = []
                 while index < lines.count {
@@ -234,7 +217,6 @@ struct SelectableMessageText: UIViewRepresentable {
                 let parsed = tableLines.map { Self.splitRow($0) }
                 guard let header = parsed.first else { continue }
                 let rows = Array(parsed.dropFirst()).filter { row in
-                    // 跳过 | --- | --- | 这种分隔行
                     !row.allSatisfy { cell in
                         let c = cell.trimmingCharacters(in: .whitespaces)
                         return c.isEmpty || c.allSatisfy { $0 == "-" || $0 == ":" }
@@ -243,10 +225,202 @@ struct SelectableMessageText: UIViewRepresentable {
                 Self.appendTable(header: header, rows: rows, palette: palette, into: result)
                 continue
             }
-            appendRaw(line)
+
+            // 2) 围栏代码块：整块等宽 + 底色，去掉 ``` 标记。
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                let fence = String(trimmed.prefix(3))
+                index += 1
+                var code: [String] = []
+                while index < lines.count {
+                    let candidate = lines[index].trimmingCharacters(in: .whitespaces)
+                    if candidate.hasPrefix(fence) { index += 1; break }
+                    code.append(lines[index])
+                    index += 1
+                }
+                Self.appendCodeBlock(code.joined(separator: "\n"), palette: palette, into: result)
+                continue
+            }
+
+            // 3) 标题：# / ## / ...
+            if let heading = Self.heading(trimmed) {
+                let style: UIFont.TextStyle = heading.level <= 2 ? .title2 : (heading.level == 3 ? .title3 : .headline)
+                let font = self.font(style, weight: .semibold)
+                result.append(Self.inlineAttributed(heading.text,
+                                                    font: font,
+                                                    color: palette.text,
+                                                    palette: palette,
+                                                    bold: true))
+                result.append(NSAttributedString(string: "\n\n"))
+                index += 1
+                continue
+            }
+
+            // 4) 引用行：去掉 `>`，次级色 + 首行缩进。
+            if trimmed.hasPrefix(">") {
+                let content = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.lineSpacing = 3
+                paragraph.firstLineHeadIndent = 12
+                paragraph.headIndent = 12
+                let attr = Self.inlineAttributed(content,
+                                                 font: font(.body),
+                                                 color: palette.secondary,
+                                                 palette: palette,
+                                                 bold: false)
+                let full = NSMutableAttributedString(attributedString: attr)
+                full.append(NSAttributedString(string: "\n", attributes: [.paragraphStyle: paragraph]))
+                full.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: full.length))
+                result.append(full)
+                index += 1
+                continue
+            }
+
+            // 5) 列表项：`- a` / `* a` / `1. a`
+            if let item = Self.listItem(trimmed) {
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.lineSpacing = 3
+                paragraph.firstLineHeadIndent = 4
+                paragraph.headIndent = 20
+                let marker = item.ordered ? "\(item.number). " : "• "
+                let attr = NSMutableAttributedString(
+                    string: marker,
+                    attributes: [.font: font(.body), .foregroundColor: palette.secondary, .paragraphStyle: paragraph]
+                )
+                let body = Self.inlineAttributed(item.text, font: font(.body), color: palette.text,
+                                                 palette: palette, bold: false)
+                let bodyCopy = NSMutableAttributedString(attributedString: body)
+                if bodyCopy.length > 0 {
+                    bodyCopy.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: bodyCopy.length))
+                }
+                attr.append(bodyCopy)
+                attr.append(NSAttributedString(string: "\n", attributes: [.paragraphStyle: paragraph]))
+                result.append(attr)
+                index += 1
+                continue
+            }
+
+            // 6) 普通段落
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineSpacing = 3
+            let attr = NSMutableAttributedString(
+                attributedString: Self.inlineAttributed(line, font: font(.body), color: palette.text,
+                                                        palette: palette, bold: false)
+            )
+            attr.append(NSAttributedString(string: "\n", attributes: [.paragraphStyle: paragraph]))
+            if attr.length > 0 {
+                attr.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: attr.length))
+            }
+            result.append(attr)
             index += 1
         }
+
         return result
+    }
+
+    /// 行内解析：**粗体** / *斜体* / `代码` / ~~删除线~~ / [文字](链接)
+    /// 不追求完整 CommonMark，只覆盖消息里真会出现的写法。标记本身不进正文。
+    private static func inlineAttributed(_ text: String,
+                                         font: UIFont,
+                                         color: UIColor,
+                                         palette: Palette,
+                                         bold: Bool) -> NSAttributedString {
+        let baseFont = bold ? UIFont.systemFont(ofSize: font.pointSize, weight: .semibold) : font
+        let output = NSMutableAttributedString()
+        let pattern = #"\*\*(.+?)\*\*|__(.+?)__|`([^`]+)`|\*([^*\n]+)\*|_([^_\n]+)_|~~(.+?)~~|\[([^\]]*)\]\(([^)]*)\)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+            return NSAttributedString(string: text, attributes: [.font: baseFont, .foregroundColor: color])
+        }
+
+        let ns = text as NSString
+        let plain = { (s: String) -> NSAttributedString in
+            NSAttributedString(string: s, attributes: [.font: baseFont, .foregroundColor: color])
+        }
+
+        var cursor = 0
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        for match in matches {
+            if match.range.location > cursor {
+                output.append(plain(ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))))
+            }
+            let full = match.range
+            func group(_ i: Int) -> String? {
+                guard i < match.numberOfRanges, match.range(at: i).location != NSNotFound else { return nil }
+                return ns.substring(with: match.range(at: i))
+            }
+            if let boldText = group(1) ?? group(2) {
+                output.append(NSAttributedString(string: boldText, attributes: [
+                    .font: UIFont.systemFont(ofSize: baseFont.pointSize, weight: .bold),
+                    .foregroundColor: color
+                ]))
+            } else if let code = group(3) {
+                let mono = UIFont.monospacedSystemFont(ofSize: baseFont.pointSize * 0.94, weight: .regular)
+                // 用户反馈：选择态里代码不要底色，只保留等宽。
+                output.append(NSAttributedString(string: code, attributes: [
+                    .font: mono,
+                    .foregroundColor: color
+                ]))
+            } else if let italic = group(4) ?? group(5) {
+                let italicFont = baseFont.withTraits(.traitItalic) ?? baseFont
+                output.append(NSAttributedString(string: italic, attributes: [
+                    .font: italicFont,
+                    .foregroundColor: color
+                ]))
+            } else if let strike = group(6) {
+                output.append(NSAttributedString(string: strike, attributes: [
+                    .font: baseFont,
+                    .foregroundColor: color,
+                    .strikethroughStyle: NSUnderlineStyle.single.rawValue
+                ]))
+            } else if let label = group(7) {
+                output.append(NSAttributedString(string: label, attributes: [
+                    .font: baseFont,
+                    .foregroundColor: palette.link,
+                    .underlineStyle: NSUnderlineStyle.single.rawValue
+                ]))
+            }
+            cursor = full.location + full.length
+        }
+        if cursor < ns.length {
+            output.append(plain(ns.substring(from: cursor)))
+        }
+        return output
+    }
+
+    private static func appendCodeBlock(_ code: String, palette: Palette, into result: NSMutableAttributedString) {
+        guard !code.isEmpty else { return }
+        let mono = UIFont.monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .body).pointSize * 0.94,
+                                               weight: .regular)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 2
+        paragraph.firstLineHeadIndent = 8
+        paragraph.headIndent = 8
+        // 用户反馈：选择态里代码块不要整块灰底。
+        result.append(NSAttributedString(string: code + "\n", attributes: [
+            .font: mono,
+            .foregroundColor: palette.text,
+            .paragraphStyle: paragraph
+        ]))
+    }
+
+    private static func heading(_ line: String) -> (level: Int, text: String)? {
+        guard line.hasPrefix("#") else { return nil }
+        var level = 0
+        for ch in line { if ch == "#" { level += 1 } else { break } }
+        guard level >= 1, level <= 6 else { return nil }
+        let rest = line.dropFirst(level)
+        guard rest.hasPrefix(" ") else { return nil }
+        return (level, String(rest.dropFirst()).trimmingCharacters(in: .whitespaces))
+    }
+
+    private static func listItem(_ line: String) -> (ordered: Bool, number: Int, text: String)? {
+        if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("+ ") {
+            return (false, 0, String(line.dropFirst(2)))
+        }
+        let parts = line.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        if parts.count == 2, let n = Int(parts[0]), n > 0, parts[1].hasPrefix(" ") {
+            return (true, n, String(parts[1].dropFirst()))
+        }
+        return nil
     }
 
     /// 把 `| a | b |` 拆成 ["a", "b"]（去掉首尾空段）。
@@ -346,5 +520,15 @@ private extension UIView {
             current = view.superview
         }
         return nil
+    }
+}
+
+private extension UIFont {
+    /// 生成斜体等变体；系统字体没有斜体字面时返回 nil，调用方回退原字体。
+    func withTraits(_ traits: UIFontDescriptor.SymbolicTraits) -> UIFont? {
+        guard let descriptor = fontDescriptor.withSymbolicTraits(fontDescriptor.symbolicTraits.union(traits)) else {
+            return nil
+        }
+        return UIFont(descriptor: descriptor, size: pointSize)
     }
 }

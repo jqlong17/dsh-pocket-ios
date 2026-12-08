@@ -65,10 +65,13 @@ struct MessageRow: View {
     }
 
     /// 气泡内的 Markdown（含原位置插图）。
+    ///
+    /// 选择模式（B 方案）：长按直接进选择态，整条换成**富文本** UITextView
+    /// （样式由 SelectableMessageText 渲染，不再是原始 Markdown 源码），
+    /// 并按长按触点自动选中那里的词——用户松手就能拖。
     @ViewBuilder
     private var markdownContent: some View {
         if isSelecting {
-            // 选择模式：整条换成可选中文本（长按进入；「完成」退出）。
             SelectableMessageText(markdown: message.text,
                                   isUser: message.isUser,
                                   initialSelectionPoint: model.messagePressPoint,
@@ -468,42 +471,27 @@ struct MessageRow: View {
                 if !message.isUser { Spacer(minLength: BubbleWidthPolicy.assistantBubbleTrailingGap) }
             }
             if isSelecting {
-                Button(L10n.t("完成")) { model.selectingMessageId = nil }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 2)
+                // 只保留「复制整条」和「完成」；「引用」「生成记忆」按用户要求移除。
+                HStack(spacing: 16) {
+                    selectionAction(L10n.t("复制整条"), systemImage: "doc.on.doc") {
+                        UIPasteboard.general.string = message.text
+                        copyHapticTick &+= 1
+                        AccessibilityAnnouncer.announce(L10n.t("已复制整条消息"))
+                    }
+                    selectionAction(L10n.t("完成"), systemImage: "checkmark") {
+                        model.selectingMessageId = nil
+                    }
+                }
+                .padding(.top, 2)
+                .accessibilityIdentifier("message-selection-actions")
             }
             if message.isPending, let state = model.pendingSendState(for: message) {
                 PendingSendStatusView(message: message, model: model, state: state)
             }
         }
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
-        // 长按弹菜单：动作可扩展（选择文本 / 生成记忆 / …）。
-        // 「选择文本」用的是长按时记录的触点，所以能精确定位到按下的那一行。
-        //
-        // 选择模式下必须**摘掉** contextMenu：它和 UITextView 的长按选词抢手势，
-        // 表现是「点了选择文本，但一长按又弹回菜单，选不中」（2026-12-02 反馈）。
-        .modifier(ConditionalContextMenu(isEnabled: !isSelecting) {
-            Button {
-                UIPasteboard.general.string = message.text
-                copyHapticTick &+= 1
-                AccessibilityAnnouncer.announce(L10n.t("已复制整条消息"))
-            } label: {
-                Label(L10n.t("复制"), systemImage: "doc.on.doc")
-            }
-            Button { model.beginMessageSelection(message.id) } label: {
-                Label(L10n.t("选择文本"), systemImage: "text.cursor")
-            }
-            Button { model.beginQuote(message) } label: {
-                Label(L10n.t("引用"), systemImage: "quote.bubble")
-            }
-            if FeatureFlags.memory && !message.text.isEmpty {
-                Button { savingMemoryMessage = message } label: {
-                    Label(L10n.t("生成记忆"), systemImage: "brain")
-                }
-            }
-        })
+        // 长按不再弹菜单：ConversationView 识别到长按后直接进入选择态（A 方案）。
+        // 原来的「复制 / 引用 / 生成记忆」已挪到选择态底部的操作条。
         .sheet(item: $savingMemoryMessage) { target in
             SaveMemorySheet(text: target.text, sessionId: model.sessionStore.selected?.sessionId,
                             model: model)
@@ -511,6 +499,19 @@ struct MessageRow: View {
         .fullScreenCover(item: $previewItem) { item in
             FullscreenImageViewer(image: item.image)
         }
+    }
+
+    /// 选择态底部的一个小动作按钮（复制 / 引用 / 记忆 / 完成）。
+    @ViewBuilder
+    private func selectionAction(_ title: String, systemImage: String,
+                                 action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.caption.weight(.semibold))
+                .labelStyle(.titleAndIcon)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
     }
 }
 
@@ -578,19 +579,5 @@ private struct CompactCode: View {
         }
         .background(Color.primary.opacity(0.05),
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-    }
-}
-
-/// 只在需要时长按弹菜单：选择模式下摘掉，让 UITextView 自己的长按选词生效。
-private struct ConditionalContextMenu<MenuContent: View>: ViewModifier {
-    let isEnabled: Bool
-    @ViewBuilder var menu: () -> MenuContent
-
-    func body(content: Content) -> some View {
-        if isEnabled {
-            content.contextMenu(menuItems: menu)
-        } else {
-            content
-        }
     }
 }
