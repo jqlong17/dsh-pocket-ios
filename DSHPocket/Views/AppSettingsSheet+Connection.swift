@@ -103,6 +103,9 @@ struct ManualAddHostSheet: View {
     @State private var showingPin = false
     @State private var isSubmitting = false
     @State private var errorMessage: String?
+    @State private var copiedAcpCommand = false
+
+    private static let acpCommand = "npx dsh-pocket-ios acp"
 
     private var canSubmit: Bool {
         !addressText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSubmitting
@@ -197,6 +200,45 @@ struct ManualAddHostSheet: View {
                     }
                     .disabled(!canSubmit)
                     .accessibilityIdentifier("manual-add-submit")
+                }
+
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L10n.t("在电脑终端运行下方命令，会自动打印二维码与 8 位访问密码；可直接扫码或填到上方连接。"))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            Text(Self.acpCommand)
+                                .font(.system(.footnote, design: .monospaced))
+                                .foregroundStyle(.primary)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button {
+                                UIPasteboard.general.string = Self.acpCommand
+                                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                                copiedAcpCommand = true
+                                Task {
+                                    try? await Task.sleep(for: .seconds(1.5))
+                                    copiedAcpCommand = false
+                                }
+                            } label: {
+                                Label(
+                                    copiedAcpCommand ? L10n.t("已复制") : L10n.t("复制"),
+                                    systemImage: copiedAcpCommand ? "checkmark" : "doc.on.doc"
+                                )
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(copiedAcpCommand ? .green : PocketTheme.brand)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .accessibilityIdentifier("manual-add-copy-acp-cmd")
+                        }
+                    }
+                    .padding(.vertical, 2)
+                } header: {
+                    Text(L10n.t("连接 Antigravity（及其他 ACP 助手）"))
+                } footer: {
+                    Text(L10n.t("外出使用可运行 npx dsh-pocket-ios acp --tailscale 自动通过 Tailscale HTTPS 暴露。"))
                 }
             }
             .navigationTitle(L10n.t("手动添加"))

@@ -100,6 +100,7 @@ final class DemoFlowUITests: XCTestCase {
         manualAdd.tap()
         XCTAssertTrue(app.textFields["manual-add-address"].waitForExistence(timeout: 5), "手动添加弹窗的地址输入框未出现")
         XCTAssertTrue(app.buttons["manual-add-submit"].waitForExistence(timeout: 3), "手动添加弹窗的连接按钮未出现")
+        XCTAssertTrue(app.buttons["manual-add-copy-acp-cmd"].waitForExistence(timeout: 3), "手动添加弹窗的反重力一键命令复制按钮未出现")
         app.buttons["manual-add-cancel"].tap()
         XCTAssertTrue(firstHeader.waitForExistence(timeout: 5), "关闭手动添加弹窗后应回到设置页")
     }

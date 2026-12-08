@@ -22,7 +22,7 @@ const DEFAULT_PORT = Number(process.env.DSH_POCKET_IOS_PROXY_PORT ?? 3091)
 const CHANNEL = '/dsh-pocket-ios'
 
 /** 解析命令行参数。 */
-const COMMANDS = ['pair', 'status', 'mode', 'doctor']
+const COMMANDS = ['pair', 'status', 'mode', 'doctor', 'acp']
 
 function parseArgs(argv) {
   const opts = { port: DEFAULT_PORT, host: '127.0.0.1', format: 'terminal', command: 'pair' }
@@ -182,14 +182,21 @@ async function runDoctor(opts) {
 }
 
 async function main() {
-  const opts = parseArgs(process.argv.slice(2))
+  const rawArgv = process.argv.slice(2)
+  if (rawArgv[0] === 'acp') {
+    const { runAcpCommand } = await import('../lib/acp/cli.js')
+    await runAcpCommand(rawArgv.slice(1))
+    return
+  }
+  const opts = parseArgs(rawArgv)
   if (opts.help) {
     console.log(`用法: npx dsh-pocket-ios <命令> [选项]
 
-服务器上（没有图形界面）用这些命令管理连接。
+服务器上（没有图形界面）用这些命令管理连接，或一键桥接 Antigravity / ACP Agent。
 
 命令:
   pair                    生成一次性配对二维码（默认）
+  acp                     启动 Antigravity / ACP 桥接并在终端出二维码（支持 --tailscale）
   status                  查看当前连接方式、地址、是否就绪
   mode <名称>             切换连接方式：lan | cloudflare | tailscale | easytier
   doctor                  诊断：端口可达性、依赖是否装好
@@ -204,6 +211,8 @@ async function main() {
 
 示例:
   npx dsh-pocket-ios pair                    # 终端里出二维码
+  npx dsh-pocket-ios acp                     # 连接 Google Antigravity（同 Wi-Fi 扫码即连）
+  npx dsh-pocket-ios acp --tailscale         # 连接 Antigravity 并用 Tailscale HTTPS 暴露
   npx dsh-pocket-ios pair --png ~/q.png      # 存成图片
   npx dsh-pocket-ios status                  # 现在连的是哪条路
   npx dsh-pocket-ios mode tailscale          # 切到 Tailscale

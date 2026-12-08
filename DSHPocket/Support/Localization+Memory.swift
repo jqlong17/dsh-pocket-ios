@@ -96,5 +96,8 @@ extension L10n {
         "请输入电脑地址": "Please enter a computer address",
         "配对链接连接失败，已保持原连接不变。请确认链接未过期且电脑服务正在运行。": "Pairing link failed; your current connection was kept. Check that the link hasn't expired and the service is running.",
         "连接失败，请检查地址与访问密码。": "Connection failed. Check the address and access password.",
+        "连接 Antigravity（及其他 ACP 助手）": "Connect Antigravity (& other ACP agents)",
+        "在电脑终端运行下方命令，会自动打印二维码与 8 位访问密码；可直接扫码或填到上方连接。": "Run this command in your computer's terminal to print a QR code and 8-digit PIN, then scan or enter them above.",
+        "外出使用可运行 npx dsh-pocket-ios acp --tailscale 自动通过 Tailscale HTTPS 暴露。": "For remote access outside Wi-Fi, run npx dsh-pocket-ios acp --tailscale to expose over Tailscale HTTPS.",
     ]
 }

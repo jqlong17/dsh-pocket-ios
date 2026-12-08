@@ -84,6 +84,22 @@ App：<https://apps.apple.com/app/id6832288744>（DSH Pocket iOS）。
 
 > 卸载服务：面板就绪态会给出 `uninstallCommand`（`launchctl bootout` + 删 plist）。
 
+## 连接 Google Antigravity（及其他 ACP Agent）
+
+无需安装 DSH 桌面端，电脑装有 Google Antigravity CLI（`agy`）后，直接运行一行命令即可在手机上的 **DSH Pocket iOS** 中随时查看对话进度与发消息：
+
+```bash
+# 同 Wi-Fi 局域网直连（终端自动打印二维码与 8 位访问密码）
+npx dsh-pocket-ios acp
+
+# 外出使用：自动通过 Tailscale Serve 暴露 HTTPS（默认端口 8444）
+npx dsh-pocket-ios acp --tailscale
+```
+
+- 启动后直接在手机 App 中 **「设置 → 扫码添加机器或连接方式」** 扫终端二维码，或点 **「手动添加」** 填入地址与 8 位访问密码即可接入。
+- 支持实时工具调用进度、动态拉取与切换 Antigravity 模型列表（Gemini / Claude）、多轮双向对话；在 Antigravity 环境内启动时还会自动同步桌面端会话真实标题、运行状态、新建桌面任务与改名/置顶/归档。
+- 也可通过 `--cmd <命令>` 接入其他兼容标准 ACP 协议的 AI 助手。
+
 ## CLI（服务器场景）
 
 DSH 装在**没有图形界面的服务器**上时，没有「手机访问（iOS）」页面可以看二维码。用 CLI 在终端里操作：
