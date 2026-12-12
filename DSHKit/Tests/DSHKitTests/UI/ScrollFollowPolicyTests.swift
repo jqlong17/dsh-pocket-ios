@@ -106,4 +106,39 @@ final class ScrollFollowPolicyTests: XCTestCase {
         XCTAssertTrue(ScrollFollowPolicy.canAutoScroll(isDragging: false, followsLatest: false, force: true))
         XCTAssertFalse(ScrollFollowPolicy.canAutoScroll(isDragging: false, followsLatest: false, force: false))
     }
+
+    func testLoadOlderNeverTriggersOnInitialEntryBeforeUserSwipesUp() {
+        XCTAssertFalse(ScrollFollowPolicy.shouldTriggerLoadOlder(
+            topOffset: 0, hasMoreOlder: true, isLoadingOlder: false,
+            hasMessages: true, hasSwipedUp: false, followsLatest: true, inCooldown: false
+        ))
+        XCTAssertFalse(ScrollFollowPolicy.shouldTriggerLoadOlder(
+            topOffset: 10, hasMoreOlder: true, isLoadingOlder: false,
+            hasMessages: true, hasSwipedUp: false, followsLatest: false, inCooldown: false
+        ))
+        XCTAssertTrue(ScrollFollowPolicy.shouldTriggerLoadOlder(
+            topOffset: 40, hasMoreOlder: true, isLoadingOlder: false,
+            hasMessages: true, hasSwipedUp: true, followsLatest: false, inCooldown: false
+        ))
+        XCTAssertFalse(ScrollFollowPolicy.shouldTriggerLoadOlder(
+            topOffset: 40, hasMoreOlder: true, isLoadingOlder: false,
+            hasMessages: true, hasSwipedUp: true, followsLatest: false, inCooldown: true
+        ))
+        XCTAssertFalse(ScrollFollowPolicy.shouldTriggerLoadOlder(
+            topOffset: 120, hasMoreOlder: true, isLoadingOlder: false,
+            hasMessages: true, hasSwipedUp: true, followsLatest: false, inCooldown: false
+        ))
+    }
+
+    func testAnchorAfterOlderLoadRequiresAddedMessagesAndBrowsingHistory() {
+        XCTAssertFalse(ScrollFollowPolicy.shouldAnchorAfterOlderLoad(
+            addedCount: 0, hasSwipedUp: true, followsLatest: false
+        ))
+        XCTAssertFalse(ScrollFollowPolicy.shouldAnchorAfterOlderLoad(
+            addedCount: 10, hasSwipedUp: false, followsLatest: true
+        ))
+        XCTAssertTrue(ScrollFollowPolicy.shouldAnchorAfterOlderLoad(
+            addedCount: 10, hasSwipedUp: true, followsLatest: false
+        ))
+    }
 }

@@ -10,6 +10,7 @@ public struct DSHSession: Identifiable, Hashable, Sendable {
     public let cwd: String?
     public let origin: String?
     public let parentSessionId: String?
+    public let logPath: String?
 
     public var id: String { sessionId }
 
@@ -29,7 +30,8 @@ public struct DSHSession: Identifiable, Hashable, Sendable {
 
     public init(sessionId: String, updatedAt: Double, running: Bool, blank: Bool,
                 title: String? = nil, cwd: String? = nil,
-                origin: String? = nil, parentSessionId: String? = nil) {
+                origin: String? = nil, parentSessionId: String? = nil,
+                logPath: String? = nil) {
         self.sessionId = sessionId
         self.updatedAt = updatedAt
         self.running = running
@@ -38,6 +40,7 @@ public struct DSHSession: Identifiable, Hashable, Sendable {
         self.cwd = cwd
         self.origin = origin
         self.parentSessionId = parentSessionId
+        self.logPath = logPath
     }
 }
 

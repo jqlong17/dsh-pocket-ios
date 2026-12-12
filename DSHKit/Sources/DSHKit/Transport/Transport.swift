@@ -73,8 +73,13 @@ public struct DSHURLSessionWebSocketTransport: DSHWebSocketTransport {
         self.session = session
     }
 
+    /// 抬高单帧上限（Apple 默认仅 1 MiB）：长会话或附带大量工具调用的快照帧极易超限，
+    /// 一旦超限 URLSessionWebSocketTask 会直接抛 EMSGSIZE 并触发无限重连。
+    public static let defaultMaximumMessageSize = 16 * 1024 * 1024
+
     public func connect(url: URL) async throws -> DSHWebSocketConnection {
         let task = session.webSocketTask(with: url)
+        task.maximumMessageSize = Self.defaultMaximumMessageSize
         task.resume()
         return Connection(task: task)
     }

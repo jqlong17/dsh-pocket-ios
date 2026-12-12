@@ -22,6 +22,27 @@ final class LiveFrameRouterTests: XCTestCase {
     func testProcessEvent() {
         let value: [String: Any] = ["event": ["type": "tool/call", "data": ["name": "bash"]]]
         XCTAssertEqual(LiveFrameRouter.kind(of: value), .event)
+        let toolResultWithMessage: [String: Any] = [
+            "event": [
+                "type": "tool/result",
+                "seq": 9,
+                "data": ["callId": "c1", "message": ["content": [["type": "text", "text": "ok"]]]]
+            ]
+        ]
+        XCTAssertEqual(LiveFrameRouter.kind(of: toolResultWithMessage), .event)
+    }
+
+    func testSessionDecodingIncludesOptionalLogPath() {
+        let s = DSHDecoding.session(fromJSON: [
+            "sessionId": "desktop:abc",
+            "updatedAt": 1700000000,
+            "running": false,
+            "blank": false,
+            "cwd": "/Users/demo/.gemini/antigravity/brain",
+            "logPath": "/Users/demo/.gemini/antigravity/brain/abc/.system_generated/logs/transcript.jsonl",
+            "projections": ["values": ["title": "Demo"]]
+        ])
+        XCTAssertEqual(s?.logPath, "/Users/demo/.gemini/antigravity/brain/abc/.system_generated/logs/transcript.jsonl")
     }
 
     func testUnknown() {

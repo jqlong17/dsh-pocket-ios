@@ -16,7 +16,8 @@ public enum DSHDecoding {
             title: title,
             cwd: json["cwd"] as? String,
             origin: json["origin"] as? String,
-            parentSessionId: json["parentSessionId"] as? String
+            parentSessionId: json["parentSessionId"] as? String,
+            logPath: json["logPath"] as? String
         )
     }
 

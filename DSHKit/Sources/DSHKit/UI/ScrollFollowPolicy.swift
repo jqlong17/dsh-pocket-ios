@@ -60,4 +60,34 @@ public enum ScrollFollowPolicy {
         if isDragging { return false }
         return force || followsLatest
     }
+
+    /// 是否允许因滚到顶部附近自动加载更早历史。
+    /// 必须同时满足用户已主动上滑（`hasSwipedUp`）且离开贴底跟随（`!followsLatest`），
+    /// 彻底杜绝刚进会话 `topOffset == 0` 尚未完成贴底布局时的竞态误触发。
+    public static func shouldTriggerLoadOlder(topOffset: CGFloat,
+                                              hasMoreOlder: Bool,
+                                              isLoadingOlder: Bool,
+                                              hasMessages: Bool,
+                                              hasSwipedUp: Bool,
+                                              followsLatest: Bool,
+                                              inCooldown: Bool) -> Bool {
+        guard topOffset < 80,
+              hasMoreOlder,
+              !isLoadingOlder,
+              hasMessages,
+              hasSwipedUp,
+              !followsLatest,
+              !inCooldown else {
+            return false
+        }
+        return true
+    }
+
+    /// 翻旧历史完成后是否需要把视口锚定到加载前的最早消息。
+    /// 仅在真正拉回更早消息且用户仍处于上滑读历史状态时锚定，避免 0 条增量或已回底时把视口拽回顶部。
+    public static func shouldAnchorAfterOlderLoad(addedCount: Int,
+                                                  hasSwipedUp: Bool,
+                                                  followsLatest: Bool) -> Bool {
+        addedCount > 0 && hasSwipedUp && !followsLatest
+    }
 }

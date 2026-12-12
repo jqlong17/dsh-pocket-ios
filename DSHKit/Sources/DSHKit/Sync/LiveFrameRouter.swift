@@ -22,7 +22,12 @@ public enum LiveFrameRouter {
     public static func kind(of value: [String: Any]) -> LiveFrameKind {
         if value["type"] as? String == "snapshot" { return .snapshot }
         guard let event = value["event"] as? [String: Any] else { return .unknown }
-        if event["type"] as? String == "agent/inbox/spliced" { return .steerInbox }
+        let eventType = event["type"] as? String
+        if eventType == "agent/inbox/spliced" { return .steerInbox }
+        if eventType == "tool/result" || eventType == "tool/call"
+            || eventType == "turn/start" || eventType == "turn/end" {
+            return .event
+        }
         // 有 message 形态的 data 才算消息；否则按过程事件处理（由调用方再解析）。
         if let data = event["data"] as? [String: Any], data["message"] != nil || data["kind"] != nil {
             return .message
