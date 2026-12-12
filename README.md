@@ -114,9 +114,39 @@ dsh plugin add dsh-pocket-ios
 
 电脑选「局域网」，手机连同一个 Wi-Fi 扫二维码即可。
 
-### Cloudflare（手机零安装）
+### Cloudflare（手机零安装，支持临时地址与固定域名）
 
-电脑选「Cloudflare」，首次自动下载 `cloudflared` 并开隧道，之后扫码即连。
+- **临时地址（零配置）**：电脑选「Cloudflare」，首次自动下载 `cloudflared` 并开隧道，扫码即连（重启地址会变）。
+- **固定域名（推荐长期使用）**：在面板切换到「固定域名」，填入 Cloudflare 域名与 Zero Trust Tunnel Token（将域名指向 `http://127.0.0.1:3091`），重启地址不变、无 429 限流。
+
+## 连接 Google Antigravity（ACP 桥接）
+
+除 DSH 外，也支持直连电脑上的 **Google Antigravity（`agy acp`）** 及其他兼容 ACP 协议的 AI 助手（默认端口 `3098`，与 DSH 完全独立）：
+
+```bash
+# 局域网（同 Wi-Fi，后台常驻 + macOS 开机自启，扫码后可关终端）
+npx dsh-pocket-ios@latest acp --daemon
+
+# Tailscale HTTPS（推荐外出使用）
+npx dsh-pocket-ios@latest acp --tailscale --daemon
+
+# Cloudflare 临时隧道 / 固定域名隧道
+npx dsh-pocket-ios@latest acp --cloudflare --daemon
+npx dsh-pocket-ios@latest acp --cloudflare-token <TOKEN> --url https://<域名> --daemon
+
+# EasyTier
+npx dsh-pocket-ios@latest acp --url http://<EasyTier虚拟IP>:3098 --daemon
+
+# 后台管理：重新出码 / 看状态 / 停止并取消自启
+npx dsh-pocket-ios@latest acp qr | status | stop
+```
+
+## 免费与 DSH Pocket Pro
+
+- **核心免费（永久有效、无广告）**：1 台 DSH 电脑的全部远程聊天、4 种连接方式、扫码免密、审批/提问卡片与后台提醒。
+- **DSH Pocket Pro（一次性买断，无订阅）**：解锁无限多主机管理秒切（第 2 台及以上电脑/云服务器）以及 Antigravity / ACP 多 Agent 桥接。
+
+> 完整中文/英文使用说明：<https://dsh-pocket.pobbot.com/docs>
 
 > 地址会在 DSH 重启后变化；流量经公网中继，敏感场景建议用局域网或 Tailscale。
 

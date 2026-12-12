@@ -42,11 +42,10 @@ App：<https://apps.apple.com/app/id6832288744>（DSH Pocket iOS）。
 
 > 换到别的网络（比如用流量）就连不上，那时改用 Cloudflare。
 
-### Cloudflare（人在外面，手机零安装）
+### Cloudflare（人在外面，手机零安装，支持临时与固定域名）
 
-电脑选「Cloudflare」，首次会自动下载约 20MB 的 `cloudflared`（多源 + 分块 + 测速，1~2 秒完成），随后启动 quick tunnel 并给出二维码。
-
-> 地址会在 DSH 重启后变化，需要重新扫码；流量经过公网中继，敏感场景建议用局域网或 Tailscale。
+- **临时地址（零配置）**：电脑选「Cloudflare」，首次会自动下载约 20MB 的 `cloudflared`（多源 + 分块 + 测速），随后启动 quick tunnel 并给出二维码（重启后地址会变）。
+- **固定域名（推荐长期使用）**：在面板切换到「固定域名（重启不变）」，填入托管在 Cloudflare 的域名与 Zero Trust Tunnel Token（路由指向 `http://127.0.0.1:3091`），重启地址不变且不触发 429 限流；也支持勾选「外部自管」或展开高级填写本地凭证。
 
 ### Tailscale（地址固定，长期稳定）
 
@@ -86,18 +85,32 @@ App：<https://apps.apple.com/app/id6832288744>（DSH Pocket iOS）。
 
 ## 连接 Google Antigravity（及其他 ACP Agent）
 
-无需安装 DSH 桌面端，电脑装有 Google Antigravity CLI（`agy`）后，直接运行一行命令即可在手机上的 **DSH Pocket iOS** 中随时查看对话进度与发消息：
+无需安装 DSH 桌面端，电脑装有 Google Antigravity CLI（`agy`）后，直接运行一行命令即可在手机上的 **DSH Pocket iOS** 中随时查看对话进度与发消息（默认监听 `3098` 端口，避开 DSH 常用的 `3091–3095`）。
+
+加上 `--daemon` 会自动在 macOS 注册用户级 LaunchAgent（**无需 sudo**、开机自动启动），终端打印二维码后即可直接关闭窗口不断连：
 
 ```bash
-# 同 Wi-Fi 局域网直连（终端自动打印二维码与 8 位访问密码）
-npx dsh-pocket-ios acp
+# 1) 局域网直连（同 Wi-Fi，最快）
+npx dsh-pocket-ios@latest acp --daemon
 
-# 外出使用：自动通过 Tailscale Serve 暴露 HTTPS（默认端口 8444）
-npx dsh-pocket-ios acp --tailscale
+# 2) Tailscale HTTPS（外出推荐，自动配置 Tailscale Serve）
+npx dsh-pocket-ios@latest acp --tailscale --daemon
+
+# 3) Cloudflare 临时隧道 / 固定域名隧道
+npx dsh-pocket-ios@latest acp --cloudflare --daemon
+npx dsh-pocket-ios@latest acp --cloudflare-token <TOKEN> --url https://<域名> --daemon
+
+# 4) EasyTier
+npx dsh-pocket-ios@latest acp --url http://<EasyTier虚拟IP>:3098 --daemon
+
+# 后台服务管理
+npx dsh-pocket-ios@latest acp qr      # 重新打印配对二维码
+npx dsh-pocket-ios@latest acp status  # 查看运行状态、地址与日志路径
+npx dsh-pocket-ios@latest acp stop    # 停止服务并取消开机自启
 ```
 
-- 启动后直接在手机 App 中 **「设置 → 扫码添加机器或连接方式」** 扫终端二维码，或点 **「手动添加」** 填入地址与 8 位访问密码即可接入。
-- 支持实时工具调用进度、动态拉取与切换 Antigravity 模型列表（Gemini / Claude）、多轮双向对话；在 Antigravity 环境内启动时还会自动同步桌面端会话真实标题、运行状态、新建桌面任务与改名/置顶/归档。
+- 启动后在手机 App 中进入 **「设置 → Antigravity（ACP）→ 连接 Antigravity（ACP）」** 扫码或手动输入地址与 8 位密码即可接入。
+- 自动读取本地 Antigravity 桌面端真实会话标题（`annotations/*.pbtxt` 与 `conversation_summaries.db`），支持实时工具调用进度、动态拉取与切换模型列表、多轮双向对话与历史上下文接续。
 - 也可通过 `--cmd <命令>` 接入其他兼容标准 ACP 协议的 AI 助手。
 
 ## CLI（服务器场景）
