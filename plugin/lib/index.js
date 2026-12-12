@@ -14,6 +14,12 @@ import { encodeJson } from './json-encode.js'
 import { needsRepoint, parseServeStatus } from './serve-status.js'
 import { probe } from './reachability.js'
 import { resolvePairBase } from './pair-base.js'
+import {
+  resolveAuthenticatedUrl,
+  checkConnectionAuthRejection,
+  isAnonymousChannelPath,
+  tailscaleChildEnv,
+} from './dsh-auth.js'
 import { listPeerSessions, sayToPeer } from './peer-client.js'
 import { registerRemoteTools } from './remote-tools.js'
 import { MemoryStore, MEMORY_FACT_PATH, MEMORY_JOURNEY_PATH, installMemoryPrompt, registerMemoryTool, MemoryError } from './memory.js'
@@ -505,6 +511,9 @@ export function registerPluginAggregator(ctx) {
   return webServer.register({
     kind: 'prefix',
     path: PLUGIN_CHANNEL,
+    // DSH 0.2.3+ 默认要求 auth: 'required'；本通道供 iOS WebView 通过自带短期 token (?mt=) 访问，
+    // 端点内部自行做限流与 token 校验。
+    auth: 'anonymous',
     handler: async (req, res) => {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1')
       const sendJson = (status, payload) => {
@@ -840,7 +849,12 @@ async function logLine(line) {
 
 async function tailscale(args) {
   try {
-    const { stdout } = await execFileP(TAILSCALE_BIN, args, { timeout: 8000, maxBuffer: 1 << 20 })
+    // macOS launchd 启动 DSH 时环境缺 SHLVL，Tailscale.app CLI 会报 error 3，需补默认 SHLVL=1。
+    const { stdout } = await execFileP(TAILSCALE_BIN, args, {
+      timeout: 8000,
+      maxBuffer: 1 << 20,
+      env: tailscaleChildEnv(),
+    })
     return stdout
   } catch (error) {
     await logLine(`exec ${args.join(' ')} failed: ${error?.code ?? ''} ${error?.message ?? error}`)
@@ -2203,49 +2217,15 @@ export function apply(ctx) {
   const route = {
     kind: 'prefix',
     path: CHANNEL,
+    // DSH 0.2.3+ webServer.register 默认 auth='required'；
+    // 自带凭证校验的移动端/配对/CLI 端点显式声明 anonymous，其余面板管理 RPC 保持 required。
+    auth: (authReq) => isAnonymousChannelPath(authReq?.url?.pathname, CHANNEL) ? 'anonymous' : 'required',
     handler: async (req, res) => {
       try {
         const rawPath = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
-        // 免浏览器会话的白名单：这三个端点自带凭证校验
-        //   login  = PIN
-        //   pair   = 一次性配对 token
-        //   refresh= 长期设备凭证（DSH 重启后 cookie 失效时用它换新票）
-        const isLogin = rawPath === `${CHANNEL}/login`
-          || rawPath === `${CHANNEL}/pair`
-          || rawPath === `${CHANNEL}/refresh`
-          // dir.list 用设备令牌（与 refresh 同一套），不依赖浏览器 cookie。
-          || rawPath === `${CHANNEL}/dir.list`
-          // identity 也自带设备令牌校验。漏了它 → DSH 层直接 401，
-          // App 的实例核对永远失败，局域网地址也就永远不更新（2026-11-30 实测）。
-          || rawPath === `${CHANNEL}/identity`
-          // easytier.conf 免认证：代理客户端下载它时没有 DSH cookie。
-          // 内容只有局域网 IP + SOCKS5 端口 + 网段，不含任何凭证。
-          || rawPath === `${CHANNEL}/easytier.conf`
-          // telemetry 免 cookie：App 的 URLSession 在 refresh 之后没稳定带上新的
-          // dsh-auth（实测每 10 秒 403），而它只写「状态计数」到本机日志，
-          // 不含消息正文或凭证，放开认证的代价可控。
-          || rawPath === `${CHANNEL}/telemetry`
-          // push.* 免 cookie：和 telemetry 同理——App 的 URLSession 在 refresh 后
-          // 没稳定带上新的 dsh-auth（实测 403）。这些端点只处理「设备 token 与可见状态」，
-          // 不含消息内容或凭证，放开认证的代价可控。
-          || rawPath === `${CHANNEL}/push.register`
-          || rawPath === `${CHANNEL}/push.unregister`
-          || rawPath === `${CHANNEL}/push.visible`
-          // cli.* 免 cookie，但**只允许本机回环**（CLI 在服务器终端里跑，
-          // 没法走浏览器登录那套）。IP 校验在每个端点内部做。
-          // peer/pair 免 cookie：它就是来换凭据的第一步，调用方当然还没有 cookie。
-          // 身份由 tailnet whois 校验（同账号 + 100.64.0.0/10），见端点内部。
-          || rawPath === `${CHANNEL}/peer/pair`
-          || rawPath === `${CHANNEL}/cli.pair`
-          || rawPath === `${CHANNEL}/cli.status`
-          || rawPath === `${CHANNEL}/cli.mode`
-          // 记忆：App 用设备令牌（和 identity 同一套）。App 的 URLSession 在 refresh
-          // 之后不稳定带 dsh-auth cookie（实测 403），走 cookie 会一直失败。
-          // 校验在 handleMemory 内部做，不能只靠外层豁免。
-          || rawPath === `${CHANNEL}/memory`
-          || rawPath.startsWith(`${CHANNEL}/memory/`)
-        if (!isLogin && typeof connection?.requestRejection === 'function') {
-          const rejection = connection.requestRejection(req)
+        const isLogin = isAnonymousChannelPath(rawPath, CHANNEL)
+        if (!isLogin) {
+          const rejection = checkConnectionAuthRejection(connection, req)
           if (rejection !== undefined) {
             // 只对遥测打日志：它本该每 10 秒来一次，被 401 拦掉时日志里必须有痕迹，
             // 否则「App 没发」和「发了被拒」两种情况长得一模一样，没法排查。
@@ -2448,6 +2428,22 @@ export function apply(ctx) {
           send(res, 404, { ok: false })
           return
         }
+        // 服务身份握手（免认证）：只回身份，不回任何凭证或会话数据。
+        // 客户端据此把设备凭证按 instanceId 归档，避免同一 host 上多套服务
+        // （DSH 443 / ACP 桥 8444）互相覆盖 Keychain 槽位。
+        if (endpoint === 'whoami') {
+          try {
+            const status = await modeStatus()
+            send(res, 200, {
+              ok: true,
+              value: { instanceId: status.instanceId, kind: 'dsh', protocol: 1 },
+            })
+          } catch (error) {
+            await logLine(`whoami failed: ${error?.message ?? error}`)
+            send(res, 500, { ok: false })
+          }
+          return
+        }
 /**
  * 推断原始请求该用 http 还是 https。
  *
@@ -2493,10 +2489,16 @@ function guessProto(req, host) {
           // 不在这里删 token：同一张码可能被点开两次（浏览器预取、用户刷新、
           // 或在两台设备上先后打开）。过期由 expiresAt 控制，不必靠「用掉即删」。
           // 删掉的后果是「第二次打开就说过期」，用户完全无法理解。
-          const host = String(req.headers.host ?? '')
-          if (!host || typeof connection?.authenticatedUrl !== 'function') { send(res, 503, { ok: false }); return }
+          const host = String(req.headers['x-dsh-original-host'] ?? req.headers.host ?? '')
           const proto = guessProto(req, host)
-          const target = connection.authenticatedUrl(`${proto}://${host}/`)
+          const target = host
+            ? resolveAuthenticatedUrl({ ctx, webServer, connection, baseUrl: `${proto}://${host}/` })
+            : null
+          if (!target) {
+            await logLine(`pair 503: authenticated entry url unavailable (host=${host || 'empty'})`)
+            send(res, 503, { ok: false })
+            return
+          }
           // 顺带签发长期设备凭证：cookie 是 session 级的，DSH 重启后失效，
           // App 靠这份凭证换新 cookie，不必重新扫码。
           let deviceCookie = []
@@ -2552,13 +2554,16 @@ function guessProto(req, host) {
           loginLimiter.clear(loginIp)
           // 重定向必须回到“客户端正在使用的地址”（localhost / 局域网 / Tailscale 都可），
           // 不能固定用配置里的 Tailscale 地址，否则局域网登录会被带到不可达的域名。
-          const host = String(req.headers.host ?? '')
-          if (!host || typeof connection?.authenticatedUrl !== 'function') {
+          const host = String(req.headers['x-dsh-original-host'] ?? req.headers.host ?? '')
+          const proto = guessProto(req, host)
+          const target = host
+            ? resolveAuthenticatedUrl({ ctx, webServer, connection, baseUrl: `${proto}://${host}/` })
+            : null
+          if (!target) {
+            await logLine(`login 503: authenticated entry url unavailable (host=${host || 'empty'})`)
             send(res, 503, { ok: false })
             return
           }
-          const proto = guessProto(req, host)
-          const target = connection.authenticatedUrl(`${proto}://${host}/`)
           // 顺带把机器名带回给客户端：同一台机器常有局域网 + Tailscale 两条地址，
           // 客户端没有机器名就没法把「这两条是同一台」归到一组。客户端本来就要走这个
           // 端点换票，带上它不额外增加一次往返。
@@ -2673,10 +2678,16 @@ function guessProto(req, host) {
             send(res, 401, { ok: false })
             return
           }
-          const host = String(req.headers.host ?? '')
-          if (!host || typeof connection?.authenticatedUrl !== 'function') { send(res, 503, { ok: false }); return }
+          const host = String(req.headers['x-dsh-original-host'] ?? req.headers.host ?? '')
           const proto = guessProto(req, host)
-          const target = connection.authenticatedUrl(`${proto}://${host}/`)
+          const target = host
+            ? resolveAuthenticatedUrl({ ctx, webServer, connection, baseUrl: `${proto}://${host}/` })
+            : null
+          if (!target) {
+            await logLine(`refresh 503: authenticated entry url unavailable (host=${host || 'empty'})`)
+            send(res, 503, { ok: false })
+            return
+          }
           record.lastUsedAt = Date.now()
           await saveDevices(devices)
           await logLine('refresh ok')
