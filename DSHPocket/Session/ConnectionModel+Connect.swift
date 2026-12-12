@@ -154,6 +154,11 @@ extension ConnectionModel {
             return
         }
         recordDiagnostic("开始连接：\(DSHURL.redacted(url))")
+        // 服务身份优先：先握手拿 instanceId，再决定设备凭证落到哪个 Keychain 槽位。
+        // 这一步在认证之前，且对老插件静默失败（404 → nil）。
+        if let instanceId = await fetchServiceInstanceId(at: url) {
+            ConnectionVault.recordInstanceId(instanceId, for: connection.serverAddress)
+        }
         // 一次性配对：扫码即登录，不需要密码。
         var pairToken = pendingPairToken
         if pairToken == nil,

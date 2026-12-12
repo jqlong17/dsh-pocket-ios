@@ -189,18 +189,59 @@ enum ConnectionVault {
         "\(deviceServiceBase).\(vaultKey(address))"
     }
 
+    // MARK: 服务身份（instanceId）作用域
+
+    /// host → instanceId 的映射（UserDefaults）。
+    ///
+    /// 为什么需要它：凭证真正属于「某个服务实例」，不属于地址。
+    /// 同一个 host 上可以并存 DSH(443) 和 ACP 桥(8444)，
+    /// 只用 host 做 key 会让两套凭证互相覆盖（2026-12-12 实测）。
+    private static let hostInstanceDefaultsKey = "vault.hostInstanceIds"
+
+    private static func instanceId(for address: String) -> String? {
+        let map = UserDefaults.standard.dictionary(forKey: hostInstanceDefaultsKey) as? [String: String]
+        return map?[vaultKey(address)]
+    }
+
+    /// 按实例身份算 Keychain 槽位。与 host / 端口 / 网络路径全都无关。
+    private static func deviceService(instanceId: String) -> String {
+        "\(deviceServiceBase).iid.\(instanceId)"
+    }
+
+    /// 记录「这个地址背后是哪个服务实例」，并把 host 槽里的旧凭证迁到实例槽。
+    /// 老插件没有 whoami，调用方拿不到 instanceId 时不会走到这里。
+    static func recordInstanceId(_ id: String, for address: String) {
+        guard !id.isEmpty, !address.isEmpty else { return }
+        var map = (UserDefaults.standard.dictionary(forKey: hostInstanceDefaultsKey) as? [String: String]) ?? [:]
+        let host = vaultKey(address)
+        guard map[host] != id else { return }
+        map[host] = id
+        UserDefaults.standard.set(map, forKey: hostInstanceDefaultsKey)
+        if let legacy = read(service: deviceService(address)) {
+            write(legacy, service: deviceService(instanceId: id))
+        }
+    }
+
     /// 配对后插件会种一个 `dsh-pocket-device` cookie；把它单独存进 Keychain，
     /// 用来在 DSH 重启、session cookie 失效时静默换新票，不必重新扫码。
     static func saveDeviceToken(from url: URL, address: String) {
         let token = HTTPCookieStorage.shared.cookies(for: url)?
-            .first { $0.name == "dsh-pocket-device" }?.value
+            .first { $0.name == "dsh-pocket-device" || $0.name == "dsh-acp-device" }?.value
         guard let token, !token.isEmpty else { return }
-        write(token, service: deviceService(address))
+        if let iid = instanceId(for: address) {
+            write(token, service: deviceService(instanceId: iid))
+        } else {
+            write(token, service: deviceService(address))
+        }
     }
 
     /// 取某个地址的设备凭证。地址为 nil 时返回 nil（没有地址就无从查起）。
     static func loadDeviceToken(for address: String?) -> String? {
         guard let address, !address.isEmpty else { return nil }
+        // 优先：实例槽（地址/端口怎么变都命中）
+        if let iid = instanceId(for: address),
+           let token = read(service: deviceService(instanceId: iid)) { return token }
+        // 其次：host 槽（还没拿到 instanceId 时）
         if let token = read(service: deviceService(address)) { return token }
         // 兼容旧 key（host-port）：读到就迁移到新 key，避免每次都要兼容查找
         let legacyService = "\(deviceServiceBase).\(legacyVaultKey(address).replacingOccurrences(of: "/", with: "_"))"

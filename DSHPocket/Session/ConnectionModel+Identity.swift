@@ -109,4 +109,24 @@ extension ConnectionModel {
             persistHosts()
         }
     }
+
+    /// 免认证的服务身份握手：拿 instanceId。
+    ///
+    /// 为什么需要：设备凭证属于「服务实例」，不属于地址。同一个 host 上可能并存
+    /// DSH(443) 与 ACP 桥(8444)，只按 host 存凭证必然互相覆盖（2026-12-12）。
+    /// 老插件没有这个端点（404）→ 返回 nil，调用方回退到 host 作用域。
+    @MainActor
+    func fetchServiceInstanceId(at url: URL) async -> String? {
+        var request = URLRequest(url: url.appending(path: "dsh-pocket-ios/whoami"))
+        request.httpMethod = "GET"
+        request.timeoutInterval = 8
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let value = object["value"] as? [String: Any],
+              let instanceId = value["instanceId"] as? String,
+              !instanceId.isEmpty else { return nil }
+        return instanceId
+    }
 }
