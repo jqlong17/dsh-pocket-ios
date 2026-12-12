@@ -17,12 +17,6 @@ extension ConnectionModel {
     func runLiveStream(sessionId: String) async {
         guard !isDemoMode else { return }
         defer { activeConversation?.isFollowing = false }
-        // 每次进入循环前重新取地址（地址可能在重连期间被改）。
-        guard let base = URL(string: connection.serverAddress),
-              let socketURL = Self.webSocketURL(from: base, path: "api/remote.mux") else {
-            recordDiagnostic("实时连接未启动：地址无效")
-            return
-        }
         activeConversation?.isFollowing = true
         var retryDelay: Duration = LiveStreamPolicy.initialReconnectDelay
         var retryCount = 0
@@ -30,8 +24,16 @@ extension ConnectionModel {
         var usedHistoryFallback = false
 
         while !Task.isCancelled, (activeConversation?.sessionId == sessionId && sessionStore.selected?.sessionId == sessionId) {
+            // 每一次重连都重新解析地址：切换主机后这个循环要跟到新地址，
+            // 而不是一直敲旧主机（2026-12-12 用户反馈：切到阿里云后旧连接仍在重试）。
+            guard let base = URL(string: connection.serverAddress),
+                  let socketURL = Self.webSocketURL(from: base, path: "api/remote.mux") else {
+                recordDiagnostic("实时连接未启动：地址无效")
+                break
+            }
             liveConnection = .connecting
             let socket = URLSession.shared.webSocketTask(with: socketURL)
+            socket.maximumMessageSize = DSHURLSessionWebSocketTransport.defaultMaximumMessageSize
             socket.resume()
             recordDiagnostic("实时连接：发起连接")
             pocketLogger.info("follow connecting session=\(sessionId) url=\(socketURL.absoluteString)")

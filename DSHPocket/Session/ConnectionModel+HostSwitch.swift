@@ -167,6 +167,9 @@ extension ConnectionModel {
 
         pendingPairToken = nil
         pendingLoginToken = nil
+        // 先断开旧连接再换地址：否则旧的实时流任务不会被取消，
+        // 它会继续用旧地址重试，并在新连接上写「正在重连」（2026-12-12 反馈）。
+        disconnect()
         connection.serverAddress = trimmedAddress
         connection.pin = trimmedPin
         connection.errorMessage = nil
