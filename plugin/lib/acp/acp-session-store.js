@@ -4,14 +4,18 @@
  * to the exact `/api/*` RPC and `/api/remote.mux` event contract expected by DSH Pocket iOS.
  */
 import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, resolve as resolvePath } from 'node:path';
+import { basename, dirname, join as joinPath, resolve as resolvePath } from 'node:path';
 import {
   DESKTOP_DRAFT_PREFIX,
   DESKTOP_WORKSPACE_ID,
   DESKTOP_WORKSPACE_TITLE,
   isDesktopDraftId,
-  isDesktopSessionId
+  isDesktopSessionId,
+  normalizeToolCall,
+  parseDesktopTranscript
 } from './desktop-mirror.js';
 
 const newId = (n = 8) => randomBytes(n).toString('base64url');
@@ -45,6 +49,11 @@ export function workspaceIdForPath(cwd) {
   const norm = resolvePath(cwd || homedir());
   const hash = createHash('sha1').update(norm).digest('hex').slice(0, 12);
   return `ws-acp-${hash}`;
+}
+
+export function acpTranscriptPath(acpSessionId, acpBrainDir = joinPath(homedir(), '.gemini', 'antigravity-cli', 'brain')) {
+  if (!acpSessionId || typeof acpSessionId !== 'string') return null;
+  return joinPath(acpBrainDir, acpSessionId, '.system_generated', 'logs', 'transcript.jsonl');
 }
 
 function classifyProvider(modelId) {
@@ -86,6 +95,38 @@ function extractPromptText(content) {
     .join('');
 }
 
+function extractPromptImages(content) {
+  if (!Array.isArray(content)) return [];
+  const out = [];
+  for (const b of content) {
+    if (!b || b.type !== 'image' || typeof b.data !== 'string' || !b.data.trim()) continue;
+    const base64 = b.data.trim();
+    const mediaType = typeof b.mediaType === 'string' && b.mediaType.trim()
+      ? b.mediaType.trim()
+      : (typeof b.mimeType === 'string' && b.mimeType.trim() ? b.mimeType.trim() : 'image/jpeg');
+    const name = typeof b.name === 'string' && b.name.trim() ? b.name.trim() : 'image.jpg';
+    const bytes = Math.floor((base64.length * 3) / 4);
+    out.push({ mediaType, data: base64, name, bytes });
+  }
+  return out;
+}
+
+function buildAcpPromptBlocks(text, storedImages = []) {
+  const blocks = [];
+  const cleanText = String(text ?? '').trim();
+  if (cleanText) {
+    blocks.push({ type: 'text', text: cleanText });
+  } else if (storedImages.length === 0) {
+    blocks.push({ type: 'text', text: '(empty)' });
+  } else {
+    blocks.push({ type: 'text', text: '请查看附图。' });
+  }
+  for (const img of storedImages) {
+    blocks.push({ type: 'image', mimeType: img.mediaType, data: img.data });
+  }
+  return blocks;
+}
+
 function extractToolText(update) {
   if (typeof update?.rawOutput === 'string') return update.rawOutput;
   if (update?.rawOutput && typeof update.rawOutput === 'object') {
@@ -105,6 +146,48 @@ function extractToolText(update) {
   return '';
 }
 
+export function buildDesktopContinuationContext(events = [], { title = '', maxMessages = 16, maxChars = 12000 } = {}) {
+  const turns = [];
+  for (const evt of Array.isArray(events) ? events : []) {
+    if (evt?.type !== 'user/message' && evt?.type !== 'assistant/message') continue;
+    const raw = extractPromptText(evt.data?.message?.content ?? evt.data?.content).trim();
+    if (!raw) continue;
+    const trimmed = raw.length > 2000
+      ? `${raw.slice(0, 1400)}\n...(已截断中间内容)...\n${raw.slice(-400)}`
+      : raw;
+    turns.push({ role: evt.type === 'user/message' ? '用户' : '助手', text: trimmed });
+  }
+  const recent = turns.slice(-Math.max(1, maxMessages));
+  const lines = [
+    '[Antigravity 桌面端会话上下文接续]',
+    title ? `会话标题：${title}` : '',
+    '说明：用户此前在电脑端 Antigravity 进行了以下对话，现从手机端继续同一话题。请直接承接上下文回答，不要重复自我介绍或假装不记得前文。'
+  ].filter(Boolean);
+
+  if (recent.length > 0) {
+    lines.push('', '<近期对话历史>');
+    let budget = Math.max(1000, maxChars - lines.join('\n').length);
+    const chosen = [];
+    for (let i = recent.length - 1; i >= 0; i -= 1) {
+      const entry = `[${recent[i].role}] ${recent[i].text}`;
+      if (entry.length > budget && chosen.length > 0) break;
+      chosen.unshift(entry.slice(0, budget));
+      budget -= entry.length + 2;
+      if (budget <= 0) break;
+    }
+    lines.push(...chosen);
+  }
+  return lines.join('\n');
+}
+
+function mapAcpToolCall(update) {
+  return normalizeToolCall(update?.title || update?.kind || 'tool', update?.rawInput, {
+    kind: update?.kind || '',
+    title: update?.title || '',
+    locations: update?.locations || []
+  });
+}
+
 const WORKSPACE_METHODS = new Set([
   'workspace/initializeDefault',
   'workspace/create',
@@ -122,6 +205,129 @@ export function createAcpSessionStore(opts = {}) {
   const logger = opts.logger ?? null;
   const defaultCwd = resolvePath(opts.defaultCwd ?? process.cwd());
   const defaultMode = opts.defaultMode ?? (opts.env?.ACP_MODE || 'auto');
+  const stateDir = opts.stateDir ? resolvePath(opts.stateDir) : null;
+  const acpBrainDir = opts.acpBrainDir
+    ? resolvePath(opts.acpBrainDir)
+    : joinPath(homedir(), '.gemini', 'antigravity-cli', 'brain');
+  const bindingsFile = stateDir ? joinPath(stateDir, 'desktop-bindings.json') : null;
+  const attachmentsDir = stateDir ? joinPath(stateDir, 'attachments') : null;
+  const attachmentIndexFile = attachmentsDir ? joinPath(attachmentsDir, 'index.json') : null;
+  const attachmentStore = new Map(); // attachmentId -> { attachmentId, mediaType, data, bytes, name }
+  const attachmentIndex = []; // [{ sessionId, acpSessionId, text, createdAt, attachments: [{ attachmentId, mediaType, bytes, name }] }]
+
+  const normMatchText = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+
+  if (attachmentIndexFile && existsSync(attachmentIndexFile)) {
+    try {
+      const parsed = JSON.parse(readFileSync(attachmentIndexFile, 'utf8'));
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item && Array.isArray(item.attachments) && item.attachments.length > 0) {
+            attachmentIndex.push(item);
+          }
+        }
+      }
+    } catch { /* ignore malformed attachment index */ }
+  }
+
+  const saveAttachmentIndex = () => {
+    if (!attachmentIndexFile) return;
+    try {
+      mkdirSync(attachmentsDir, { recursive: true });
+      writeFileSync(attachmentIndexFile, JSON.stringify(attachmentIndex, null, 2), 'utf8');
+    } catch { /* best-effort disk persistence */ }
+  };
+
+  const recordPromptAttachmentIndex = (sessionId, acpSessionId, text, storedImages = []) => {
+    if (!Array.isArray(storedImages) || storedImages.length === 0) return null;
+    const entry = {
+      sessionId,
+      acpSessionId: acpSessionId || null,
+      text: normMatchText(text || '请查看附图。'),
+      createdAt: Date.now(),
+      attachments: storedImages.map((img) => ({
+        attachmentId: img.attachmentId,
+        mediaType: img.mediaType,
+        bytes: img.bytes,
+        name: img.name
+      }))
+    };
+    attachmentIndex.push(entry);
+    saveAttachmentIndex();
+    return entry;
+  };
+
+  const hydrateReplayedUserAttachments = (sessionId, acpSessionId, events = []) => {
+    const candidates = attachmentIndex.filter((e) =>
+      e.sessionId === sessionId || (acpSessionId && e.acpSessionId === acpSessionId)
+    );
+    if (candidates.length === 0) return;
+    const used = new Set();
+    for (const evt of events) {
+      if (evt?.type !== 'user/message') continue;
+      const content = evt.data?.message?.content ?? evt.data?.content;
+      if (!Array.isArray(content)) continue;
+      if (content.some((b) => b?.type === 'image')) continue;
+      const msgText = normMatchText(extractPromptText(content));
+      const idx = candidates.findIndex((c, i) => !used.has(i) && c.text === msgText);
+      if (idx < 0) continue;
+      used.add(idx);
+      const imageBlocks = candidates[idx].attachments.map((att) => ({
+        type: 'image',
+        attachment: {
+          attachmentId: att.attachmentId,
+          mediaType: att.mediaType,
+          bytes: att.bytes,
+          name: att.name
+        }
+      }));
+      const merged = [...content, ...imageBlocks];
+      if (evt.data?.message) evt.data.message.content = merged;
+      evt.data.content = merged;
+    }
+  };
+
+  const storePromptImages = (rawImages = []) => {
+    const stored = [];
+    for (const img of rawImages) {
+      const attachmentId = `att-${newId(10)}`;
+      const rec = {
+        attachmentId,
+        mediaType: img.mediaType,
+        data: img.data,
+        bytes: img.bytes,
+        name: img.name
+      };
+      attachmentStore.set(attachmentId, rec);
+      if (attachmentsDir) {
+        try {
+          mkdirSync(attachmentsDir, { recursive: true });
+          writeFileSync(joinPath(attachmentsDir, `${attachmentId}.json`), JSON.stringify(rec), 'utf8');
+        } catch { /* best-effort disk persistence */ }
+      }
+      stored.push(rec);
+    }
+    return stored;
+  };
+
+  const loadAttachmentRecord = (attachmentId) => {
+    const clean = String(attachmentId || '').trim();
+    if (!clean || !/^[A-Za-z0-9._-]+$/.test(clean)) return null;
+    if (attachmentStore.has(clean)) return attachmentStore.get(clean);
+    if (attachmentsDir) {
+      const file = joinPath(attachmentsDir, `${clean}.json`);
+      if (existsSync(file)) {
+        try {
+          const parsed = JSON.parse(readFileSync(file, 'utf8'));
+          if (parsed && typeof parsed.data === 'string') {
+            attachmentStore.set(clean, parsed);
+            return parsed;
+          }
+        } catch { /* ignore corrupt attachment */ }
+      }
+    }
+    return null;
+  };
 
   const sessions = new Map(); // sessionId -> session metadata
   const timelines = new Map(); // sessionId -> { seq, turn, events: [], loaded, loadingPromise }
@@ -132,8 +338,47 @@ export function createAcpSessionStore(opts = {}) {
   const titleOverrides = new Map();
   const draftToRealDesktop = new Map(); // desktop-draft:<id> -> desktop:<convId>
   const draftMeta = new Map(); // desktop-draft:<id> -> { customTitle, model, streamedCount, turnEnded }
+  const desktopToAcp = new Map(); // desktop:<convId> | desktop-draft:<id> -> backing acpSessionId
+  const desktopContinuationActive = new Set(); // desktop sessionIds currently being continued (before newSession returns)
+  const desktopSeqFloors = new Map(); // desktop sessionId -> persisted maxSeq watermark (prevents seq reset on restart)
+  const loadedAcpSessions = new Set(); // ACP sessionIds already created or loadSession'd in current agy process
+  const acpToUiSession = new Map(); // backing acpSessionId -> desktop:<convId> | desktop-draft:<id>
+  const desktopModelOverrides = new Map(); // desktop sessionId -> modelId selected before continuation
+  const sessionQueues = new Map(); // uiSessionId -> Promise<void> (serial per-session execution)
+  const pendingTurnCounts = new Map(); // uiSessionId -> queued + active turn count
   const timelineListeners = new Set();
   const workspaceListeners = new Set();
+
+  const saveDesktopBindings = () => {
+    if (!bindingsFile) return;
+    try {
+      mkdirSync(dirname(bindingsFile), { recursive: true });
+      const payload = {};
+      for (const [deskId, acpId] of desktopToAcp.entries()) {
+        const tlSeq = timelines.get(deskId)?.seq ?? 0;
+        const floor = Math.max(tlSeq, desktopSeqFloors.get(deskId) ?? 0);
+        desktopSeqFloors.set(deskId, floor);
+        payload[deskId] = { acpSessionId: acpId, maxSeq: floor, updatedAt: Date.now() };
+      }
+      writeFileSync(bindingsFile, JSON.stringify(payload, null, 2), 'utf8');
+    } catch { /* best-effort persistence */ }
+  };
+
+  if (bindingsFile && existsSync(bindingsFile)) {
+    try {
+      const saved = JSON.parse(readFileSync(bindingsFile, 'utf8'));
+      if (saved && typeof saved === 'object') {
+        for (const [deskId, rec] of Object.entries(saved)) {
+          const acpId = typeof rec === 'string' ? rec : rec?.acpSessionId;
+          if (!acpId || typeof acpId !== 'string') continue;
+          desktopToAcp.set(deskId, acpId);
+          acpToUiSession.set(acpId, deskId);
+          const savedMaxSeq = Number(rec?.maxSeq) || 0;
+          if (savedMaxSeq > 0) desktopSeqFloors.set(deskId, savedMaxSeq);
+        }
+      }
+    } catch { /* ignore malformed bindings file */ }
+  }
 
   const resolveDesktopTargetId = (sessionId) => {
     if (draftToRealDesktop.has(sessionId)) return draftToRealDesktop.get(sessionId);
@@ -150,6 +395,31 @@ export function createAcpSessionStore(opts = {}) {
   });
 
   const log = (level, event, detail = '') => logger?.emit?.(level, 'acp.store', event, detail);
+
+  const enqueueSessionTurn = (uiSessionId, taskFn) => {
+    const nextCount = (pendingTurnCounts.get(uiSessionId) ?? 0) + 1;
+    pendingTurnCounts.set(uiSessionId, nextCount);
+    const meta = sessions.get(uiSessionId);
+    if (meta) meta.running = true;
+
+    const prev = sessionQueues.get(uiSessionId) ?? Promise.resolve();
+    const run = prev.then(taskFn, taskFn);
+    const settled = run.finally(() => {
+      const rem = Math.max(0, (pendingTurnCounts.get(uiSessionId) ?? 1) - 1);
+      if (rem === 0) {
+        pendingTurnCounts.delete(uiSessionId);
+        const curMeta = sessions.get(uiSessionId);
+        if (curMeta) curMeta.running = false;
+      } else {
+        pendingTurnCounts.set(uiSessionId, rem);
+      }
+      if (sessionQueues.get(uiSessionId) === settled) {
+        sessionQueues.delete(uiSessionId);
+      }
+    });
+    sessionQueues.set(uiSessionId, settled);
+    return settled;
+  };
 
   const ensureTimeline = (sessionId) => {
     if (!timelines.has(sessionId)) {
@@ -172,9 +442,17 @@ export function createAcpSessionStore(opts = {}) {
 
   const appendEvent = (sessionId, type, data, { broadcast = true } = {}) => {
     const tl = ensureTimeline(sessionId);
+    const floor = desktopSeqFloors.get(sessionId) ?? 0;
+    if (tl.seq < floor) tl.seq = floor;
     tl.seq += 1;
     const event = { type, seq: tl.seq, time: Date.now(), data };
     tl.events.push(event);
+    if (desktopToAcp.has(sessionId) && tl.seq > floor) {
+      desktopSeqFloors.set(sessionId, tl.seq);
+      if (type === 'user/message' || type === 'assistant/message' || type === 'turn/end') {
+        saveDesktopBindings();
+      }
+    }
     const meta = sessions.get(sessionId);
     if (meta) {
       meta.updatedAt = Date.now();
@@ -184,38 +462,59 @@ export function createAcpSessionStore(opts = {}) {
     return event;
   };
 
-  const appendUserMessage = (sessionId, text, rpcId, { broadcast = true } = {}) => {
+  const appendUserMessage = (sessionId, text, rpcId, { broadcast = true, images = [] } = {}) => {
     const tl = ensureTimeline(sessionId);
     tl.turn += 1;
+    const content = [];
+    if (text && String(text).trim()) {
+      content.push({ type: 'text', text: String(text) });
+    }
+    for (const img of images) {
+      content.push({
+        type: 'image',
+        attachment: {
+          attachmentId: img.attachmentId,
+          mediaType: img.mediaType,
+          bytes: img.bytes,
+          name: img.name
+        }
+      });
+    }
+    if (content.length === 0) {
+      content.push({ type: 'text', text: '(empty)' });
+    }
     const msg = {
-      content: [{ type: 'text', text: text || '(empty)' }],
+      content,
       source: { kind: 'user', rpcId: rpcId || `rpc-${newId(6)}` },
       role: 'user'
     };
     return appendEvent(sessionId, 'user/message', { turn: tl.turn, message: msg, ...msg }, { broadcast });
   };
 
-  const appendAssistantMessage = (sessionId, text, { broadcast = true } = {}) => {
+  const appendAssistantMessage = (sessionId, text, { broadcast = true, turn = null } = {}) => {
     const tl = ensureTimeline(sessionId);
     if (tl.turn === 0) tl.turn = 1;
+    const effectiveTurn = Number.isFinite(turn) && turn > 0 ? turn : tl.turn;
     const msg = {
       content: [{ type: 'text', text }],
       role: 'assistant'
     };
-    return appendEvent(sessionId, 'assistant/message', { turn: tl.turn, message: msg, ...msg }, { broadcast });
+    return appendEvent(sessionId, 'assistant/message', { turn: effectiveTurn, message: msg, ...msg }, { broadcast });
   };
 
   // Subscribe to ACP session/update notifications (covers both session/load replay and live prompts)
-  const unsubscribeAcp = acp?.onSessionUpdate?.((sessionId, update) => {
+  const unsubscribeAcp = acp?.onSessionUpdate?.((rawSessionId, update) => {
     const kind = update?.sessionUpdate;
     if (!kind) return;
-    const buf = activeBuffers.get(sessionId);
+    const uiSessionId = acpToUiSession.get(rawSessionId) || rawSessionId;
+    const buf = activeBuffers.get(rawSessionId) || activeBuffers.get(uiSessionId);
 
     if (kind === 'session_info_update' && typeof update.title === 'string' && update.title.trim()) {
+      if (acpToUiSession.has(rawSessionId)) return; // preserve original desktop conversation title
       const title = update.title.trim();
-      const meta = sessions.get(sessionId);
+      const meta = sessions.get(uiSessionId);
       if (meta) meta.projections = { values: { title } };
-      appendEvent(sessionId, 'session/title', { title }, { broadcast: Boolean(buf?.live) });
+      appendEvent(uiSessionId, 'session/title', { title }, { broadcast: Boolean(buf?.live) });
       emitWorkspaceChanged();
       return;
     }
@@ -226,7 +525,7 @@ export function createAcpSessionStore(opts = {}) {
       const chunk = update.content?.type === 'text' ? String(update.content.text ?? '') : '';
       if (buf.replay) {
         if (buf.assistantText) {
-          appendAssistantMessage(sessionId, buf.assistantText, { broadcast: false });
+          appendAssistantMessage(uiSessionId, buf.assistantText, { broadcast: false });
           buf.assistantText = '';
         }
         buf.userText += chunk;
@@ -237,7 +536,7 @@ export function createAcpSessionStore(opts = {}) {
     if (kind === 'agent_message_chunk') {
       const chunk = update.content?.type === 'text' ? String(update.content.text ?? '') : '';
       if (buf.replay && buf.userText) {
-        appendUserMessage(sessionId, buf.userText, `replay-${newId(4)}`, { broadcast: false });
+        appendUserMessage(uiSessionId, buf.userText, `replay-${newId(4)}`, { broadcast: false });
         buf.userText = '';
       }
       buf.assistantText += chunk;
@@ -252,17 +551,19 @@ export function createAcpSessionStore(opts = {}) {
 
     if (kind === 'tool_call') {
       if (buf.replay && buf.userText) {
-        appendUserMessage(sessionId, buf.userText, `replay-${newId(4)}`, { broadcast: false });
+        appendUserMessage(uiSessionId, buf.userText, `replay-${newId(4)}`, { broadcast: false });
         buf.userText = '';
       }
-      const tl = ensureTimeline(sessionId);
+      const tl = ensureTimeline(uiSessionId);
+      const turn = Number.isFinite(buf.turn) && buf.turn > 0 ? buf.turn : (tl.turn || 1);
+      if (buf.assistantText.trim()) {
+        appendAssistantMessage(uiSessionId, buf.assistantText.trim(), { broadcast: Boolean(buf.live), turn });
+        buf.assistantText = '';
+      }
       const callId = String(update.toolCallId || `tc-${newId(6)}`);
-      const name = String(update.title || update.kind || 'tool');
-      const args = update.rawInput !== undefined
-        ? (typeof update.rawInput === 'string' ? update.rawInput : JSON.stringify(update.rawInput))
-        : '';
-      appendEvent(sessionId, 'tool/call', {
-        turn: tl.turn || 1,
+      const { name, args } = mapAcpToolCall(update);
+      appendEvent(uiSessionId, 'tool/call', {
+        turn,
         callId,
         name,
         arguments: args
@@ -273,16 +574,26 @@ export function createAcpSessionStore(opts = {}) {
     if (kind === 'tool_call_update') {
       const status = String(update.status || '');
       if (status === 'completed' || status === 'failed' || status === 'error') {
-        const tl = ensureTimeline(sessionId);
+        const tl = ensureTimeline(uiSessionId);
         const callId = String(update.toolCallId || '');
         const text = extractToolText(update);
-        appendEvent(sessionId, 'tool/result', {
-          turn: tl.turn || 1,
+        const isError = status === 'failed' || status === 'error';
+        const turn = Number.isFinite(buf.turn) && buf.turn > 0 ? buf.turn : (tl.turn || 1);
+        // Store full message body for session/page step expansion, but broadcast WITHOUT `data.message`
+        // so DSHKit's LiveFrameRouter classifies the live WS frame as `.event` (not `.message`) and marks the step finished!
+        const stored = appendEvent(uiSessionId, 'tool/result', {
+          turn,
           callId,
           toolCallId: callId,
-          isError: status === 'failed' || status === 'error',
+          isError,
           message: { content: [{ type: 'text', text: text || status }] }
-        }, { broadcast: Boolean(buf.live) });
+        }, { broadcast: false });
+        if (buf.live) {
+          emitTimelineEvent(uiSessionId, {
+            ...stored,
+            data: { turn, callId, toolCallId: callId, isError }
+          });
+        }
       }
     }
   });
@@ -293,7 +604,7 @@ export function createAcpSessionStore(opts = {}) {
       const raw = await acp.listSessions();
       const items = [];
       for (const s of raw) {
-        if (!s?.sessionId) continue;
+        if (!s?.sessionId || acpToUiSession.has(s.sessionId)) continue;
         const cwd = resolvePath(s.cwd || defaultCwd);
         const wsId = workspaceIdForPath(cwd);
         if (!customWorkspaces.has(wsId)) {
@@ -319,7 +630,8 @@ export function createAcpSessionStore(opts = {}) {
           projections: { values: { title } },
           model: prev?.model ?? modelCatalog.default.model,
           provider: prev?.provider ?? modelCatalog.default.provider,
-          origin: 'antigravity-acp'
+          origin: 'antigravity-acp',
+          logPath: acpTranscriptPath(s.sessionId, acpBrainDir)
         };
         sessions.set(s.sessionId, item);
         items.push(item);
@@ -327,7 +639,7 @@ export function createAcpSessionStore(opts = {}) {
       // Keep locally created sessions that might not appear in session/list yet
       const listedIds = new Set(items.map((i) => i.sessionId));
       for (const [id, meta] of sessions) {
-        if (!isDesktopSessionId(id) && !isDesktopDraftId(id) && !listedIds.has(id)) {
+        if (!isDesktopSessionId(id) && !isDesktopDraftId(id) && !acpToUiSession.has(id) && !listedIds.has(id)) {
           items.push(meta);
         }
       }
@@ -344,8 +656,20 @@ export function createAcpSessionStore(opts = {}) {
       desktopMirror ? desktopMirror.listSessions() : Promise.resolve([])
     ]);
     for (const d of desktopItems) {
+      const prev = sessions.get(d.sessionId);
       const title = titleOverrides.get(d.sessionId) || d.projections?.values?.title;
       if (title) d.projections = { values: { title } };
+      if (desktopToAcp.has(d.sessionId)) {
+        const boundAcpId = desktopToAcp.get(d.sessionId);
+        d.readOnly = false;
+        d.logPath = acpTranscriptPath(boundAcpId, acpBrainDir);
+        if (prev) {
+          d.running = Boolean(prev.running);
+          d.updatedAt = Math.max(prev.updatedAt || 0, d.updatedAt || 0);
+          if (prev.model) d.model = prev.model;
+          if (prev.provider) d.provider = prev.provider;
+        }
+      }
       sessions.set(d.sessionId, d);
     }
     // Include unlaunched desktop drafts (hide once materialized to avoid duplicates)
@@ -371,12 +695,38 @@ export function createAcpSessionStore(opts = {}) {
     }
     if (isDesktopSessionId(sessionId)) {
       const tl = ensureTimeline(sessionId);
-      const entry = await desktopMirror?.readTimeline(sessionId);
-      if (entry) {
-        tl.events = entry.events;
-        tl.seq = entry.events.length;
-        tl.loaded = true;
+      if (tl.loaded && (desktopToAcp.has(sessionId) || desktopContinuationActive.has(sessionId))) {
+        return tl;
       }
+      const entry = await desktopMirror?.readTimeline(sessionId);
+      const events = entry ? [...entry.events] : [];
+      let nextSeq = events.length;
+      let maxTurn = events.reduce((max, e) => Math.max(max, Number(e?.data?.turn) || 0), 0);
+
+      const boundAcpId = desktopToAcp.get(sessionId);
+      if (boundAcpId) {
+        const acpFile = acpTranscriptPath(boundAcpId, acpBrainDir);
+        const rawAcp = acpFile ? await readFile(acpFile, 'utf8').catch(() => '') : '';
+        if (rawAcp) {
+          const parsedAcp = parseDesktopTranscript(rawAcp);
+          hydrateReplayedUserAttachments(sessionId, boundAcpId, parsedAcp.events);
+          for (const evt of parsedAcp.events) {
+            nextSeq += 1;
+            const shiftedTurn = maxTurn + (Number(evt.data?.turn) || 1);
+            events.push({
+              ...evt,
+              seq: nextSeq,
+              data: { ...(evt.data ?? {}), turn: shiftedTurn }
+            });
+          }
+          maxTurn = events.reduce((max, e) => Math.max(max, Number(e?.data?.turn) || 0), maxTurn);
+        }
+      }
+
+      tl.events = events;
+      tl.seq = Math.max(nextSeq, desktopSeqFloors.get(sessionId) ?? 0);
+      tl.turn = maxTurn;
+      tl.loaded = true;
       return tl;
     }
 
@@ -403,6 +753,7 @@ export function createAcpSessionStore(opts = {}) {
         }
         if (buf.userText) appendUserMessage(sessionId, buf.userText, `replay-${newId(4)}`, { broadcast: false });
         if (buf.assistantText) appendAssistantMessage(sessionId, buf.assistantText, { broadcast: false });
+        hydrateReplayedUserAttachments(sessionId, sessionId, tl.events);
         tl.loaded = true;
       } catch (err) {
         log('WARN', 'acp_load_failed', `session=${sessionId.slice(0, 8)} err=${String(err?.message ?? err)}`);
@@ -423,8 +774,25 @@ export function createAcpSessionStore(opts = {}) {
       filtered = all.filter((e) => e.seq < beforeSeq);
     }
     const limit = Math.max(1, Number(maxMessages) || 100);
-    const hasMore = filtered.length > limit;
-    const slice = hasMore ? filtered.slice(filtered.length - limit) : filtered;
+    const maxRawEvents = 2000;
+    let msgCount = 0;
+    let startIdx = 0;
+    for (let i = filtered.length - 1; i >= 0; i -= 1) {
+      const t = filtered[i]?.type;
+      if (t === 'user/message' || t === 'assistant/message') {
+        msgCount += 1;
+        if (msgCount >= limit) {
+          startIdx = i;
+          break;
+        }
+      }
+      if (filtered.length - i >= maxRawEvents) {
+        startIdx = i;
+        break;
+      }
+    }
+    const hasMore = startIdx > 0;
+    const slice = hasMore ? filtered.slice(startIdx) : filtered;
     const records = slice.map((event) => ({ event }));
     return {
       records,
@@ -579,7 +947,7 @@ export function createAcpSessionStore(opts = {}) {
       return () => workspaceListeners.delete(listener);
     },
     async pollDesktopSession(sessionId) {
-      if (!desktopMirror) return;
+      if (!desktopMirror || desktopToAcp.has(sessionId) || desktopContinuationActive.has(sessionId)) return;
       if (isDesktopDraftId(sessionId)) {
         const realId = draftToRealDesktop.get(sessionId);
         const draft = draftMeta.get(sessionId);
@@ -685,8 +1053,10 @@ export function createAcpSessionStore(opts = {}) {
           projections: { values: { title } },
           model: currentModel,
           provider: classifyProvider(currentModel).id,
-          origin: 'antigravity-acp'
+          origin: 'antigravity-acp',
+          logPath: acpTranscriptPath(sessionId, acpBrainDir)
         });
+        loadedAcpSessions.add(sessionId);
         const tl = ensureTimeline(sessionId);
         tl.loaded = true;
         emitWorkspaceChanged();
@@ -723,8 +1093,18 @@ export function createAcpSessionStore(opts = {}) {
           draftMeta.get(sessionId).model = modelId;
           return { ok: true, sessionId, provider: classifyProvider(modelId).id, model: modelId };
         }
-        if (isDesktopSessionId(sessionId)) {
-          return { ok: false, error: 'desktop_session_readonly' };
+        if (isDesktopSessionId(sessionId) || draftToRealDesktop.has(sessionId)) {
+          desktopModelOverrides.set(sessionId, modelId);
+          const boundAcpId = desktopToAcp.get(sessionId);
+          if (boundAcpId && acp) {
+            await acp.setModel({ sessionId: boundAcpId, modelId }).catch(() => {});
+          }
+          const meta = sessions.get(sessionId);
+          if (meta) {
+            meta.model = modelId;
+            meta.provider = classifyProvider(modelId).id;
+          }
+          return { ok: true, sessionId, provider: classifyProvider(modelId).id, model: modelId };
         }
         await ensureSessionLoaded(sessionId);
         await acp.setModel({ sessionId, modelId });
@@ -746,10 +1126,18 @@ export function createAcpSessionStore(opts = {}) {
         });
       }
 
+      if (method === 'session/attachment') {
+        const attId = request.attachment?.attachmentId ?? request.attachmentId ?? '';
+        const rec = loadAttachmentRecord(attId);
+        if (!rec) return { ok: false, error: 'attachment_not_found' };
+        return { data: rec.data, mediaType: rec.mediaType, bytes: rec.bytes, name: rec.name };
+      }
+
       if (method === 'session/prompt') {
         const sessionId = String(request.sessionId || '');
         const requestId = String(request.requestId || newId(8));
         const text = extractPromptText(request.content).trim();
+        const storedImages = storePromptImages(extractPromptImages(request.content));
         if (!sessionId) return { ok: false, error: 'session_not_found' };
 
         // First prompt on a Desktop draft launches a REAL Antigravity Desktop conversation!
@@ -786,53 +1174,172 @@ export function createAcpSessionStore(opts = {}) {
         }
 
         if (isDesktopSessionId(sessionId) || draftToRealDesktop.has(sessionId)) {
-          appendUserMessage(sessionId, text || '(empty)', requestId);
-          appendAssistantMessage(
-            sessionId,
-            'ℹ️ 该会话已在电脑端 Antigravity 侧边栏同步运行（官方 API 暂未开放向已有桌面会话追加第 2 轮消息）。\n\n如需多轮手机双向对话，请在任意项目目录工作区下新建 ACP 会话；或直接回到电脑端继续本对话。'
-          );
+          if (!acp) {
+            appendUserMessage(sessionId, text, requestId, { images: storedImages });
+            appendAssistantMessage(sessionId, '⚠️ 当前未连接 Antigravity ACP 引擎，无法接续该桌面会话。');
+            return { ok: true, requestId, sessionId };
+          }
+
+          const tl = await ensureSessionLoaded(sessionId);
+          desktopContinuationActive.add(sessionId);
+          const priorEvents = [...tl.events];
+          const attachmentIndexEntry = recordPromptAttachmentIndex(sessionId, desktopToAcp.get(sessionId), text, storedImages);
+          const isBusy = (pendingTurnCounts.get(sessionId) ?? 0) > 0;
+          let immediateTurn = null;
+          if (isBusy) {
+            // A turn is already running: acknowledge receipt via `agent/inbox/spliced` so iOS marks
+            // the message delivered, and defer appending `user/message` until the running turn ends
+            // so user/assistant pairs stay in strict chronological order with clean turn numbers.
+            appendEvent(sessionId, 'agent/inbox/spliced', {
+              turn: tl.turn || 1,
+              inserted: [{ source: { kind: 'user', rpcId: requestId } }]
+            });
+          } else {
+            appendUserMessage(sessionId, text, requestId, { images: storedImages });
+            immediateTurn = tl.turn;
+          }
+          const meta = sessions.get(sessionId);
+          if (meta) meta.readOnly = false;
+
+          void enqueueSessionTurn(sessionId, async () => {
+            let currentTurn = immediateTurn;
+            if (currentTurn == null) {
+              appendUserMessage(sessionId, text, requestId, { images: storedImages });
+              currentTurn = tl.turn;
+            }
+            appendEvent(sessionId, 'turn/start', { turn: currentTurn });
+            let turnError = null;
+            let acpSessionId = desktopToAcp.get(sessionId);
+            let promptText = text;
+            const buf = { replay: false, live: true, turn: currentTurn, userText: '', assistantText: '', thoughtText: '' };
+
+            try {
+              if (!acpSessionId) {
+                await acp.ensureReady?.();
+                const title = titleOverrides.get(sessionId) || meta?.projections?.values?.title || '';
+                const continuationCtx = buildDesktopContinuationContext(priorEvents, { title });
+                const supportsAppend = Boolean(acp.supportsSystemPromptAppend);
+                const created = await acp.newSession({
+                  cwd: defaultCwd,
+                  mcpServers: [],
+                  systemPromptAppend: supportsAppend ? continuationCtx : ''
+                });
+                acpSessionId = created.sessionId;
+                desktopToAcp.set(sessionId, acpSessionId);
+                acpToUiSession.set(acpSessionId, sessionId);
+                loadedAcpSessions.add(acpSessionId);
+                saveDesktopBindings();
+                if (attachmentIndexEntry) {
+                  attachmentIndexEntry.acpSessionId = acpSessionId;
+                  saveAttachmentIndex();
+                }
+                if (meta) meta.logPath = acpTranscriptPath(acpSessionId, acpBrainDir);
+                emitWorkspaceChanged();
+                if (created.models) modelCatalog = buildModelCatalogFromAcp(created.models);
+                if (defaultMode && created.modes?.currentModeId !== defaultMode) {
+                  await acp.setMode?.({ sessionId: acpSessionId, modeId: defaultMode }).catch(() => {});
+                }
+                const overrideModel = desktopModelOverrides.get(sessionId) || draftMeta.get(sessionId)?.model;
+                if (overrideModel) {
+                  await acp.setModel?.({ sessionId: acpSessionId, modelId: overrideModel }).catch(() => {});
+                }
+                if (!supportsAppend && continuationCtx) {
+                  promptText = `${continuationCtx}\n\n[用户最新消息]\n${promptText || '请查看附图。'}`;
+                }
+                log('INFO', 'desktop_continued_to_acp', `desktop=${sessionId.slice(0, 16)} acp=${acpSessionId.slice(0, 8)} append=${supportsAppend}`);
+              } else if (!loadedAcpSessions.has(acpSessionId)) {
+                await acp.ensureReady?.();
+                await acp.loadSession?.({ sessionId: acpSessionId, cwd: defaultCwd, mcpServers: [] }).catch(() => {});
+                loadedAcpSessions.add(acpSessionId);
+                if (defaultMode) {
+                  await acp.setMode?.({ sessionId: acpSessionId, modeId: defaultMode }).catch(() => {});
+                }
+                const overrideModel = desktopModelOverrides.get(sessionId);
+                if (overrideModel) {
+                  await acp.setModel?.({ sessionId: acpSessionId, modelId: overrideModel }).catch(() => {});
+                }
+              }
+
+              activeBuffers.set(acpSessionId, buf);
+              await acp.prompt({
+                sessionId: acpSessionId,
+                prompt: buildAcpPromptBlocks(promptText, storedImages)
+              });
+            } catch (err) {
+              turnError = String(err?.message ?? err);
+              log('WARN', 'desktop_continue_failed', `session=${sessionId.slice(0, 16)} err=${turnError.slice(0, 80)}`);
+            } finally {
+              if (acpSessionId && activeBuffers.get(acpSessionId) === buf) {
+                activeBuffers.delete(acpSessionId);
+              }
+            }
+
+            if (buf.assistantText.trim()) {
+              appendAssistantMessage(sessionId, buf.assistantText.trim(), { turn: currentTurn });
+            } else if (turnError) {
+              appendAssistantMessage(sessionId, `⚠️ Antigravity ACP 接续失败：${turnError}`, { turn: currentTurn });
+            }
+
+            const endData = turnError
+              ? { turn: currentTurn, reason: { kind: 'error', error: { message: turnError, code: 'ACP_ERROR' } } }
+              : { turn: currentTurn };
+            appendEvent(sessionId, 'turn/end', endData);
+          });
+
           return { ok: true, requestId, sessionId };
         }
 
         await ensureSessionLoaded(sessionId);
         const tl = ensureTimeline(sessionId);
-        appendUserMessage(sessionId, text || '(empty)', requestId);
-        const currentTurn = tl.turn;
-        const meta = sessions.get(sessionId);
-        if (meta) meta.running = true;
+        recordPromptAttachmentIndex(sessionId, sessionId, text, storedImages);
+        const isBusy = (pendingTurnCounts.get(sessionId) ?? 0) > 0;
+        let immediateTurn = null;
+        if (isBusy) {
+          appendEvent(sessionId, 'agent/inbox/spliced', {
+            turn: tl.turn || 1,
+            inserted: [{ source: { kind: 'user', rpcId: requestId } }]
+          });
+        } else {
+          appendUserMessage(sessionId, text, requestId, { images: storedImages });
+          immediateTurn = tl.turn;
+        }
 
-        appendEvent(sessionId, 'turn/start', { turn: currentTurn });
-
-        const buf = { replay: false, live: true, userText: '', assistantText: '', thoughtText: '' };
-        activeBuffers.set(sessionId, buf);
-
-        // Run ACP prompt asynchronously so HTTP POST acks immediately (matches DSH Pocket iOS contract)
-        void (async () => {
+        // Run ACP prompts serially per session so mid-turn follow-ups never interleave or drop replies
+        void enqueueSessionTurn(sessionId, async () => {
+          let currentTurn = immediateTurn;
+          if (currentTurn == null) {
+            appendUserMessage(sessionId, text, requestId, { images: storedImages });
+            currentTurn = tl.turn;
+          }
+          appendEvent(sessionId, 'turn/start', { turn: currentTurn });
+          const buf = { replay: false, live: true, turn: currentTurn, userText: '', assistantText: '', thoughtText: '' };
+          activeBuffers.set(sessionId, buf);
           let turnError = null;
           try {
             await acp.prompt({
               sessionId,
-              prompt: [{ type: 'text', text: text || '(empty)' }]
+              prompt: buildAcpPromptBlocks(text, storedImages)
             });
           } catch (err) {
             turnError = String(err?.message ?? err);
             log('WARN', 'prompt_failed', `session=${sessionId.slice(0, 8)} err=${turnError.slice(0, 80)}`);
           } finally {
-            activeBuffers.delete(sessionId);
-            if (meta) meta.running = false;
+            if (activeBuffers.get(sessionId) === buf) {
+              activeBuffers.delete(sessionId);
+            }
           }
 
           if (buf.assistantText.trim()) {
-            appendAssistantMessage(sessionId, buf.assistantText);
+            appendAssistantMessage(sessionId, buf.assistantText.trim(), { turn: currentTurn });
           } else if (turnError) {
-            appendAssistantMessage(sessionId, `⚠️ Antigravity ACP 返回错误：${turnError}`);
+            appendAssistantMessage(sessionId, `⚠️ Antigravity ACP 返回错误：${turnError}`, { turn: currentTurn });
           }
 
           const endData = turnError
             ? { turn: currentTurn, reason: { kind: 'error', error: { message: turnError, code: 'ACP_ERROR' } } }
             : { turn: currentTurn };
           appendEvent(sessionId, 'turn/end', endData);
-        })();
+        });
 
         return { ok: true, requestId, sessionId };
       }
@@ -841,8 +1348,9 @@ export function createAcpSessionStore(opts = {}) {
         const sessionId = String(request.sessionId || '');
         const meta = sessions.get(sessionId);
         if (meta) meta.running = false;
-        if (sessionId && !isDesktopSessionId(sessionId)) {
-          await acp?.cancel?.({ sessionId }).catch(() => {});
+        const targetAcpId = desktopToAcp.get(sessionId) || (!isDesktopSessionId(sessionId) ? sessionId : null);
+        if (targetAcpId) {
+          await acp?.cancel?.({ sessionId: targetAcpId }).catch(() => {});
         }
         return { ok: true, sessionId };
       }

@@ -4,8 +4,9 @@
  * Never writes to brain files; parses incrementally on demand.
  */
 import { readdir, readFile, stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 export const DESKTOP_PREFIX = 'desktop:';
 export const DESKTOP_DRAFT_PREFIX = 'desktop-draft:';
@@ -48,6 +49,123 @@ function parseTimestamp(iso, fallback = Date.now()) {
   if (typeof iso !== 'string') return fallback;
   const t = Date.parse(iso);
   return Number.isFinite(t) ? t : fallback;
+}
+
+function unwrapArgValue(v) {
+  if (typeof v !== 'string') return v;
+  const trimmed = v.trim();
+  if ((trimmed.startsWith('"') && trimmed.endsWith('"'))
+    || (trimmed.startsWith('[') && trimmed.endsWith(']'))
+    || (trimmed.startsWith('{') && trimmed.endsWith('}'))) {
+    try { return JSON.parse(trimmed); } catch { /* keep raw string */ }
+  }
+  return v;
+}
+
+function summarizeSteps(steps) {
+  const list = Array.isArray(steps) ? steps : unwrapArgValue(steps);
+  if (!Array.isArray(list) || list.length === 0) return '';
+  const active = list.find((s) => s?.status === 'in_progress' && typeof s.title === 'string' && s.title.trim());
+  if (active) return active.title.trim();
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (list[i]?.status === 'done' && typeof list[i].title === 'string' && list[i].title.trim()) {
+      return `✓ ${list[i].title.trim()}`;
+    }
+  }
+  const first = list.find((s) => typeof s?.title === 'string' && s.title.trim());
+  return first ? first.title.trim() : '';
+}
+
+/**
+ * Normalize Antigravity / ACP tool calls into DSH Pocket `tool/call` `{ name, args }`
+ * so `DSHDecoding.argumentDetail` extracts real commands, file paths, queries, and step summaries.
+ */
+export function normalizeToolCall(rawName, rawInput, { kind = '', title = '', locations = [] } = {}) {
+  const cleanKind = String(kind || '').toLowerCase();
+  const cleanTitle = String(title || '').trim();
+  const rawBase = String(rawName || '').trim().replace(/^Run\s+/i, '');
+  const lowerBase = rawBase.toLowerCase();
+
+  const kindToName = {
+    execute: 'bash',
+    read: 'read_file',
+    edit: 'edit_file',
+    delete: 'edit_file',
+    move: 'edit_file',
+    search: 'grep_files',
+    fetch: 'web_fetch'
+  };
+  const aliasToName = {
+    run_command: 'bash',
+    bash: 'bash',
+    read_file: 'read_file',
+    view_file: 'read_file',
+    edit_file: 'edit_file',
+    write_file: 'edit_file',
+    replace_file_content: 'edit_file',
+    multi_replace_file_content: 'edit_file',
+    grep_search: 'grep_files',
+    find_by_name: 'grep_files',
+    read_url_content: 'web_fetch',
+    search_web: 'web_search',
+    update_steps: 'update_steps',
+    update_focus: 'update_focus'
+  };
+
+  const name = kindToName[cleanKind] || aliasToName[lowerBase] || rawBase || cleanTitle || cleanKind || 'tool';
+
+  let parsed = null;
+  if (rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput)) {
+    parsed = rawInput;
+  } else if (typeof rawInput === 'string' && rawInput.trim()) {
+    try {
+      const obj = JSON.parse(rawInput);
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) parsed = obj;
+    } catch { /* plain text input */ }
+  }
+
+  const locPath = Array.isArray(locations) ? String(locations[0]?.path || '').trim() : '';
+
+  if (parsed) {
+    const out = { ...parsed };
+    const command = unwrapArgValue(parsed.command ?? parsed.cmd ?? parsed.CommandLine ?? parsed.commandLine ?? '');
+    const path = unwrapArgValue(parsed.path ?? parsed.file_path ?? parsed.filePath ?? parsed.Path ?? parsed.TargetFile ?? parsed.AbsolutePath ?? parsed.SearchPath ?? parsed.DirectoryPath ?? locPath ?? '');
+    const query = unwrapArgValue(parsed.query ?? parsed.Query ?? parsed.SearchQuery ?? parsed.Pattern ?? '');
+    const url = unwrapArgValue(parsed.url ?? parsed.Url ?? parsed.URL ?? '');
+    let description = unwrapArgValue(parsed.description ?? parsed.Description ?? parsed.toolSummary ?? parsed.focus ?? '');
+    if (!description && parsed.steps !== undefined) {
+      description = summarizeSteps(parsed.steps);
+    }
+    if (!description && cleanTitle && cleanTitle !== name && cleanTitle !== rawName) {
+      description = cleanTitle;
+    }
+
+    if (name === 'bash') {
+      const effectiveCmd = String(command || description || cleanTitle || '').trim();
+      if (effectiveCmd) out.command = effectiveCmd;
+    } else {
+      if (path) out.path = String(path);
+      if (query) out.query = String(query);
+      if (url) out.url = String(url);
+      if (description) out.description = String(description);
+    }
+    if (Object.keys(out).length > 0) {
+      return { name, args: JSON.stringify(out) };
+    }
+  } else if (typeof rawInput === 'string' && rawInput.trim()) {
+    return { name, args: rawInput };
+  }
+
+  if (name === 'bash' && cleanTitle) {
+    return { name, args: JSON.stringify({ command: cleanTitle }) };
+  }
+  if (locPath) {
+    return { name, args: JSON.stringify({ path: locPath, ...(cleanTitle && cleanTitle !== name ? { description: cleanTitle } : {}) }) };
+  }
+  if (cleanTitle && cleanTitle !== name) {
+    return { name, args: JSON.stringify({ description: cleanTitle }) };
+  }
+  return { name, args: '' };
 }
 
 /**
@@ -94,22 +212,6 @@ export function parseDesktopTranscript(rawText, { fallbackTime = Date.now() } = 
 
     if (step.type === 'PLANNER_RESPONSE') {
       if (turn === 0) turn = 1;
-      if (Array.isArray(step.tool_calls)) {
-        for (let i = 0; i < step.tool_calls.length; i += 1) {
-          const tc = step.tool_calls[i];
-          if (!tc?.name) continue;
-          const callId = `desktop-tc-${step.step_index ?? seq}-${i}`;
-          const argsStr = typeof tc.args === 'string'
-            ? tc.args
-            : JSON.stringify(tc.args ?? {});
-          pushEvent('tool/call', time, {
-            turn,
-            callId,
-            name: String(tc.name),
-            arguments: argsStr
-          });
-        }
-      }
       const content = typeof step.content === 'string' ? step.content.trim() : '';
       if (content) {
         const msgPayload = {
@@ -118,6 +220,27 @@ export function parseDesktopTranscript(rawText, { fallbackTime = Date.now() } = 
         };
         pushEvent('assistant/message', time, { turn, message: msgPayload, ...msgPayload });
         lastRole = 'assistant';
+      }
+      if (Array.isArray(step.tool_calls)) {
+        for (let i = 0; i < step.tool_calls.length; i += 1) {
+          const tc = step.tool_calls[i];
+          if (!tc?.name) continue;
+          const callId = `desktop-tc-${step.step_index ?? seq}-${i}`;
+          const { name, args } = normalizeToolCall(tc.name, tc.args);
+          pushEvent('tool/call', time, {
+            turn,
+            callId,
+            name,
+            arguments: args
+          });
+          pushEvent('tool/result', time, {
+            turn,
+            callId,
+            toolCallId: callId,
+            isError: false,
+            message: { content: [{ type: 'text', text: 'completed' }] }
+          });
+        }
       }
     }
   }
@@ -170,8 +293,98 @@ export async function fetchDesktopConversations({ lsAddress, csrfToken, pageSize
   return Array.isArray(data?.conversations) ? data.conversations : null;
 }
 
+function decodePbtxtString(escaped) {
+  const bytes = [];
+  for (let i = 0; i < escaped.length; i += 1) {
+    const ch = escaped[i];
+    if (ch !== '\\' || i + 1 >= escaped.length) {
+      bytes.push(...Buffer.from(ch, 'utf8'));
+      continue;
+    }
+    const next = escaped[i + 1];
+    if (/[0-7]/.test(next)) {
+      const oct = escaped.slice(i + 1, i + 4).match(/^[0-7]{1,3}/)[0];
+      bytes.push(parseInt(oct, 8) & 0xff);
+      i += oct.length;
+    } else if (next === 'n') { bytes.push(0x0a); i += 1; }
+    else if (next === 'r') { bytes.push(0x0d); i += 1; }
+    else if (next === 't') { bytes.push(0x09); i += 1; }
+    else { bytes.push(...Buffer.from(next, 'utf8')); i += 1; }
+  }
+  return Buffer.from(bytes).toString('utf8').trim();
+}
+
+export function parseAnnotationPbtxt(raw) {
+  const text = String(raw ?? '');
+  const titleMatch = text.match(/(?:^|\s)title\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  const title = titleMatch ? decodePbtxtString(titleMatch[1]) : '';
+  const archived = /(?:^|\s)archived\s*:\s*true(?:\s|$)/.test(text);
+  const pinned = /(?:^|\s)pinned\s*:\s*true(?:\s|$)/.test(text);
+  return { title, archived, pinned };
+}
+
+async function loadLocalAnnotations(annotationsDir) {
+  const map = new Map();
+  let entries;
+  try {
+    entries = await readdir(annotationsDir, { withFileTypes: true });
+  } catch {
+    return map;
+  }
+  await Promise.all(entries.map(async (entry) => {
+    if (!entry.isFile() || !entry.name.endsWith('.pbtxt')) return;
+    const convId = entry.name.slice(0, -'.pbtxt'.length);
+    if (!convId) return;
+    const raw = await readFile(join(annotationsDir, entry.name), 'utf8').catch(() => '');
+    if (!raw) return;
+    map.set(convId, parseAnnotationPbtxt(raw));
+  }));
+  return map;
+}
+
+async function loadLocalSummaries(dbPath) {
+  const map = new Map();
+  if (!existsSync(dbPath)) return map;
+  let db = null;
+  try {
+    const { DatabaseSync } = await import('node:sqlite');
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const rows = db.prepare(
+      'SELECT conversation_id, title, parent_conversation_id, last_modified_time FROM conversation_summaries'
+    ).all();
+    for (const row of rows) {
+      const id = String(row.conversation_id ?? '').trim();
+      if (!id) continue;
+      map.set(id, {
+        title: String(row.title ?? '').trim(),
+        parentId: String(row.parent_conversation_id ?? '').trim(),
+        updatedAt: parseTimestamp(String(row.last_modified_time ?? '').replace(' ', 'T'), 0)
+      });
+    }
+    try {
+      const parentRows = db.prepare('SELECT conversation_id, parent_id FROM conversation_parents').all();
+      for (const p of parentRows) {
+        const id = String(p.conversation_id ?? '').trim();
+        const pid = String(p.parent_id ?? '').trim();
+        if (!id || !pid) continue;
+        const existing = map.get(id) ?? { title: '', parentId: '', updatedAt: 0 };
+        if (!existing.parentId) existing.parentId = pid;
+        map.set(id, existing);
+      }
+    } catch { /* table optional */ }
+  } catch {
+    return map;
+  } finally {
+    try { db?.close(); } catch { /* ignore */ }
+  }
+  return map;
+}
+
 export function createDesktopMirror(opts = {}) {
   const brainDir = opts.brainDir ?? join(homedir(), '.gemini', 'antigravity', 'brain');
+  const rootDir = dirname(brainDir);
+  const annotationsDir = opts.annotationsDir ?? join(rootDir, 'annotations');
+  const summariesDbPath = opts.summariesDbPath ?? join(rootDir, 'conversation_summaries.db');
   const maxConversations = opts.maxConversations ?? 20;
   const env = opts.env ?? process.env;
   const lsAddress = opts.lsAddress !== undefined ? opts.lsAddress : (env.ANTIGRAVITY_LS_ADDRESS || '');
@@ -245,43 +458,58 @@ export function createDesktopMirror(opts = {}) {
             cwd: brainDir,
             projections: { values: { title } },
             origin: 'antigravity-desktop',
-            readOnly: true
+            readOnly: true,
+            logPath: transcriptPath(convId)
           });
         }
         return items;
       }
 
-      // 2. Fallback: scan local brain directory when ConversationService env is unavailable
+      // 2. Fallback: scan local brain directory + read-only annotations/*.pbtxt & conversation_summaries.db
+      //    so real desktop titles, pinned flags, and archived/child filters survive bridge restarts without CSRF env.
       let dirs;
       try {
         dirs = await readdir(brainDir, { withFileTypes: true });
       } catch {
         return [];
       }
+      const [annotations, summaries] = await Promise.all([
+        loadLocalAnnotations(annotationsDir),
+        loadLocalSummaries(summariesDbPath)
+      ]);
+      pinnedIds.clear();
       const candidates = [];
       for (const d of dirs) {
         if (!d.isDirectory() || d.name.startsWith('.')) continue;
+        const ann = annotations.get(d.name);
+        const sum = summaries.get(d.name);
+        if (ann?.archived) continue;
+        if (sum?.parentId) continue;
         const st = await stat(transcriptPath(d.name)).catch(() => null);
         if (st && st.isFile() && st.size > 0) {
-          candidates.push({ convId: d.name, st });
+          const sortMs = Math.max(st.mtimeMs, sum?.updatedAt || 0);
+          candidates.push({ convId: d.name, st, ann, sum, sortMs });
         }
       }
-      candidates.sort((a, b) => b.st.mtimeMs - a.st.mtimeMs);
+      candidates.sort((a, b) => b.sortMs - a.sortMs);
       const selected = candidates.slice(0, maxConversations);
       const items = [];
       for (const c of selected) {
         const entry = await readConv(c.convId, c.st);
         if (!entry || entry.events.length === 0) continue;
+        if (c.ann?.pinned) pinnedIds.add(entry.sessionId);
+        const resolvedTitle = (c.ann?.title || c.sum?.title || entry.title || `Desktop ${c.convId.slice(0, 8)}`).trim();
         items.push({
           sessionId: entry.sessionId,
-          updatedAt: entry.updatedAt,
+          updatedAt: Math.max(entry.updatedAt, c.sum?.updatedAt || 0),
           running: entry.running,
           blank: false,
           workspaceId: DESKTOP_WORKSPACE_ID,
           cwd: brainDir,
-          projections: { values: { title: entry.title } },
+          projections: { values: { title: resolvedTitle } },
           origin: 'antigravity-desktop',
-          readOnly: true
+          readOnly: true,
+          logPath: transcriptPath(c.convId)
         });
       }
       return items;

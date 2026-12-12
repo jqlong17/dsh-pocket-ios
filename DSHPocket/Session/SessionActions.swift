@@ -37,7 +37,8 @@ extension ConnectionModel {
             sessionId: session.sessionId, updatedAt: session.updatedAt,
             running: session.running, blank: session.blank,
             title: title, cwd: session.cwd,
-            origin: session.origin, parentSessionId: session.parentSessionId
+            origin: session.origin, parentSessionId: session.parentSessionId,
+            logPath: session.logPath
         )
         if let index = sessionStore.sessions.firstIndex(where: { $0.sessionId == session.sessionId }) {
             sessionStore.sessions[index] = updated

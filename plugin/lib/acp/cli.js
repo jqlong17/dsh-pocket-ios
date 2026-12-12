@@ -3,9 +3,11 @@
  * 接入 DSH Pocket iOS：自动探测局域网 / Tailscale 地址并在终端打印配对二维码与 8 位密码。
  */
 import { execFile } from 'node:child_process'
+import { tailscaleChildEnv } from '../dsh-auth.js'
 import { existsSync } from 'node:fs'
 import { promisify } from 'node:util'
-import { hostname as osHostname } from 'node:os'
+import { homedir as osHomedir, hostname as osHostname } from 'node:os'
+import { join as joinPath } from 'node:path'
 import { selectLanIPv4 } from '../lan.js'
 import { AcpClient, resolveDefaultAgyBinary } from './acp-client.js'
 import { createDesktopMirror } from './desktop-mirror.js'
@@ -56,7 +58,7 @@ export function resolveTailscaleBinary() {
 async function detectTailscaleServeUrl(localPort) {
   const bin = resolveTailscaleBinary()
   try {
-    const { stdout } = await execFileP(bin, ['serve', 'status'], { timeout: 4000 })
+    const { stdout } = await execFileP(bin, ['serve', 'status'], { timeout: 4000, env: tailscaleChildEnv() })
     const lines = String(stdout ?? '').split('\n')
     let currentHttps = null
     for (const line of lines) {
@@ -72,10 +74,13 @@ async function detectTailscaleServeUrl(localPort) {
 
 async function setupTailscaleServe(localPort, httpsPort = 8444) {
   const bin = resolveTailscaleBinary()
-  await execFileP(bin, ['serve', '--bg', `--https=${httpsPort}`, `http://127.0.0.1:${localPort}`], { timeout: 8000 })
+  await execFileP(bin, ['serve', '--bg', `--https=${httpsPort}`, `http://127.0.0.1:${localPort}`], {
+    timeout: 8000,
+    env: tailscaleChildEnv(),
+  })
   const mapped = await detectTailscaleServeUrl(localPort)
   if (mapped) return mapped
-  const { stdout } = await execFileP(bin, ['status', '--json'], { timeout: 4000 })
+  const { stdout } = await execFileP(bin, ['status', '--json'], { timeout: 4000, env: tailscaleChildEnv() })
   const dns = JSON.parse(stdout)?.Self?.DNSName?.replace(/\.$/, '')
   return dns ? `https://${dns}:${httpsPort}` : null
 }
@@ -122,10 +127,11 @@ export async function runAcpCommand(argv = []) {
     }
   }
 
+  const stateDir = joinPath(osHomedir(), '.pocket-acp-bridge')
   const acpCmd = opts.command || resolveDefaultAgyBinary()
   const acpClient = new AcpClient({ command: acpCmd, args: opts.commandArgs ?? ['acp'], cwd: opts.cwd, logger })
   const desktopMirror = createDesktopMirror()
-  const sessions = createAcpSessionStore({ acpClient, desktopMirror, defaultCwd: opts.cwd, logger })
+  const sessions = createAcpSessionStore({ acpClient, desktopMirror, defaultCwd: opts.cwd, stateDir, logger })
 
   // 先尝试连接 agy acp，给出清晰的初始化状态
   let agentLabel = acpCmd

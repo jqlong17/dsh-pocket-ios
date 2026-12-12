@@ -4,9 +4,9 @@
  */
 import { createServer } from 'node:http';
 import { randomBytes, randomInt } from 'node:crypto';
-import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir, hostname as osHostname } from 'node:os';
-import { dirname, join, resolve as resolvePath } from 'node:path';
+import { basename, dirname, extname, join, resolve as resolvePath } from 'node:path';
 import { attachRemoteMux } from './remote-mux.js';
 
 export const CHANNEL = '/dsh-pocket-ios';
@@ -14,7 +14,9 @@ const PAIR_TTL_MS = 10 * 60 * 1000;
 
 const newToken = (n = 24) => randomBytes(n).toString('base64url');
 const authCookie = (v) => `dsh-auth=${encodeURIComponent(v)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`;
-const deviceCookie = (v) => `dsh-pocket-device=${encodeURIComponent(v)}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax`;
+// 用自己的 cookie 名：HTTP cookie 不区分端口，同一 host 上的 DSH 插件与本桥
+// 若共用 dsh-pocket-device，会互相覆盖对方的设备凭证（2026-12-12 实测）。
+const deviceCookie = (v) => `dsh-acp-device=${encodeURIComponent(v)}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax`;
 const isLoopback = (addr = '') => /^(127\.|::1$|::ffff:127\.)/.test(String(addr ?? ''));
 
 const cookieValue = (req, name) => {
@@ -25,8 +27,11 @@ const cookieValue = (req, name) => {
 function deviceTokenFrom(req, body = {}) {
   const bearer = String(req.headers.authorization ?? '').match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
   if (bearer) return bearer;
-  const h = String(req.headers['x-device-token'] ?? req.headers['x-dsh-pocket-device'] ?? '').trim();
-  return h || cookieValue(req, 'dsh-pocket-device') || (typeof body.deviceToken === 'string' ? body.deviceToken : '');
+  const h = String(req.headers['x-device-token'] ?? req.headers['x-dsh-pocket-device'] ?? req.headers['x-dsh-acp-device'] ?? '').trim();
+  return h
+    || cookieValue(req, 'dsh-acp-device')
+    || cookieValue(req, 'dsh-pocket-device')
+    || (typeof body.deviceToken === 'string' ? body.deviceToken : '');
 }
 
 const isAuthed = (req, devices) => {
@@ -85,6 +90,76 @@ async function saveDevices(devicesFile, devices) {
   await mkdir(dirname(devicesFile), { recursive: true });
   await writeFile(devicesFile, JSON.stringify(Object.fromEntries(devices.entries()), null, 2), { mode: 0o600 });
   try { await chmod(devicesFile, 0o600); } catch { /* ignore */ }
+}
+
+const MAX_SERVED_FILE_BYTES = 32 * 1024 * 1024;
+const MIME_BY_EXT = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.avif': 'image/avif',
+  '.heic': 'image/heic',
+  '.bmp': 'image/bmp',
+  '.ico': 'image/x-icon',
+  '.pdf': 'application/pdf'
+};
+
+function isBlockedFilePath(resolvedPath, stateDir) {
+  const norm = resolvedPath.replace(/\\/g, '/');
+  const normState = resolvePath(stateDir).replace(/\\/g, '/');
+  if (norm === normState || norm.startsWith(`${normState}/`)) return true;
+  if (/\/(\.ssh|\.aws|\.gnupg|\.kube|\.netrc)(\/|$)/i.test(norm)) return true;
+  const base = basename(norm).toLowerCase();
+  if (base === '.env' || base.startsWith('.env.') || base === 'devices.json' || base === 'pin') return true;
+  if (base.includes('secret') || base.includes('credential') || base.endsWith('.pem') || base.endsWith('.key')) return true;
+  return false;
+}
+
+async function handleApiFile(req, res, url, stateDir, log) {
+  const rawPath = String(url.searchParams.get('path') ?? '').trim();
+  if (!rawPath) {
+    sendJson(res, 400, { ok: false, error: 'missing path' });
+    return;
+  }
+  const expanded = rawPath.replace(/^~(?=\/|$)/, homedir());
+  const resolved = resolvePath(expanded);
+  if (isBlockedFilePath(resolved, stateDir)) {
+    log('WARN', 'api_file_blocked', `ext=${extname(resolved) || 'none'}`);
+    sendJson(res, 403, { ok: false, error: 'forbidden path' });
+    return;
+  }
+  const ext = extname(resolved).toLowerCase();
+  const contentType = MIME_BY_EXT[ext];
+  if (!contentType) {
+    sendJson(res, 403, { ok: false, error: 'unsupported file type' });
+    return;
+  }
+  let st;
+  try {
+    st = await stat(resolved);
+  } catch {
+    sendJson(res, 404, { ok: false, error: 'not found' });
+    return;
+  }
+  if (!st.isFile()) {
+    sendJson(res, 404, { ok: false, error: 'not a file' });
+    return;
+  }
+  if (st.size > MAX_SERVED_FILE_BYTES) {
+    sendJson(res, 413, { ok: false, error: 'file too large' });
+    return;
+  }
+  const data = req.method === 'HEAD' ? Buffer.alloc(0) : await readFile(resolved);
+  res.writeHead(200, {
+    'content-type': contentType,
+    'content-length': String(st.size),
+    'cache-control': 'private, max-age=300',
+    'x-content-type-options': 'nosniff'
+  });
+  res.end(data);
 }
 
 async function handleDirList(url, body) {
@@ -153,8 +228,25 @@ export async function createPocketBridgeServer(opts = {}) {
       const raw = ['POST', 'PUT', 'PATCH'].includes(req.method ?? '') ? await readBody(req) : '';
       const body = parseBody(req, raw);
 
+      // 服务身份握手（免认证）：App 用它把设备凭证按 instanceId 归档。
+      if (url.pathname === `${CHANNEL}/whoami`) {
+        sendJson(res, 200, { ok: true, value: { instanceId, kind: 'acp', protocol: 1 } });
+        return;
+      }
+
       if (url.pathname === '/health') {
         sendJson(res, 200, { ok: true, bridge: 'pocket-acp-bridge', hostname: machineLabel });
+        return;
+      }
+
+      if (url.pathname === '/api/file') {
+        if (req.method !== 'GET' && req.method !== 'HEAD') { sendJson(res, 405, { ok: false }); return; }
+        if (!isAuthed(req, devices)) {
+          log('WARN', 'api_rejected', 'path=/api/file');
+          sendJson(res, 401, { ok: false });
+          return;
+        }
+        await handleApiFile(req, res, url, stateDir, log);
         return;
       }
 
@@ -249,7 +341,14 @@ export async function createPocketBridgeServer(opts = {}) {
     }
   });
 
-  const mux = attachRemoteMux(httpServer, { isAuthed, devices, sessions, log });
+  const mux = attachRemoteMux(httpServer, {
+    isAuthed,
+    devices,
+    sessions,
+    log,
+    keepaliveIntervalMs: opts.keepaliveIntervalMs,
+    maxSnapshotBytes: opts.maxSnapshotBytes
+  });
 
   await new Promise((resolve, reject) => {
     httpServer.once('error', reject);

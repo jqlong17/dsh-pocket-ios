@@ -24,9 +24,10 @@ struct PocketSession: Identifiable, Hashable {
     let cwd: String?
     let origin: String?
     let parentSessionId: String?
+    let logPath: String?
     var id: String { sessionId }
 
-    init(sessionId: String, updatedAt: TimeInterval, running: Bool, blank: Bool, title: String? = nil, cwd: String? = nil, origin: String? = nil, parentSessionId: String? = nil) {
+    init(sessionId: String, updatedAt: TimeInterval, running: Bool, blank: Bool, title: String? = nil, cwd: String? = nil, origin: String? = nil, parentSessionId: String? = nil, logPath: String? = nil) {
         self.sessionId = sessionId
         self.updatedAt = updatedAt
         self.running = running
@@ -35,6 +36,7 @@ struct PocketSession: Identifiable, Hashable {
         self.cwd = cwd
         self.origin = origin
         self.parentSessionId = parentSessionId
+        self.logPath = logPath
     }
 
     init?(json: [String: Any]) {
@@ -45,12 +47,13 @@ struct PocketSession: Identifiable, Hashable {
         self.init(sessionId: id, updatedAt: json["updatedAt"] as? TimeInterval ?? 0,
                   running: json["running"] as? Bool ?? false, blank: json["blank"] as? Bool ?? false,
                   title: title, cwd: json["cwd"] as? String,
-                  origin: json["origin"] as? String, parentSessionId: json["parentSessionId"] as? String)
+                  origin: json["origin"] as? String, parentSessionId: json["parentSessionId"] as? String,
+                  logPath: json["logPath"] as? String)
     }
 
     func withTitle(_ title: String) -> PocketSession {
         PocketSession(sessionId: sessionId, updatedAt: updatedAt, running: running, blank: blank,
-                      title: title, cwd: cwd, origin: origin, parentSessionId: parentSessionId)
+                      title: title, cwd: cwd, origin: origin, parentSessionId: parentSessionId, logPath: logPath)
     }
 
     /// DSH 桌面端侧边栏不显示 subagent 子会话和空会话，iOS 保持同样的可见性规则。

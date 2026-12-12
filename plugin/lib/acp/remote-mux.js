@@ -65,11 +65,58 @@ function sendJson(socket, obj) {
   if (!socket.destroyed) socket.write(encodeTextFrame(JSON.stringify(obj)));
 }
 
+const WS_PING_FRAME = Buffer.from([0x89, 0x00]);
+export const MAX_WS_SNAPSHOT_BYTES = 384 * 1024;
+
+/**
+ * Cap WebSocket `session/follow` snapshot payload below Apple URLSessionWebSocketTask's
+ * 1 MiB default `maximumMessageSize` (and public tunnel frame limits). Full history is
+ * loaded over HTTP `session/page`, so keeping the newest tail inside the byte budget
+ * prevents infinite EMSGSIZE reconnect loops on long conversations.
+ */
+export function trimRecordsForWsSnapshot(records = [], maxBytes = MAX_WS_SNAPSHOT_BYTES) {
+  if (!Array.isArray(records) || records.length === 0) {
+    return { records: [], trimmed: false };
+  }
+  const budget = Math.max(4096, Number(maxBytes) || MAX_WS_SNAPSHOT_BYTES);
+  const kept = [];
+  let used = 256; // envelope overhead
+  for (let i = records.length - 1; i >= 0; i -= 1) {
+    const rec = records[i];
+    const size = Buffer.byteLength(JSON.stringify(rec), 'utf8') + 1;
+    if (kept.length > 0 && used + size > budget) {
+      return { records: kept.reverse(), trimmed: true };
+    }
+    if (kept.length === 0 && used + size > budget) {
+      // Single newest record exceeds budget: drop bulky text/arguments to stay deliverable.
+      const ev = rec?.event ? { ...rec.event } : null;
+      if (ev?.data && typeof ev.data === 'object') {
+        const data = { ...ev.data };
+        for (const k of ['output', 'result', 'arguments', 'text']) {
+          if (typeof data[k] === 'string' && data[k].length > 4096) {
+            data[k] = `${data[k].slice(0, 4096)}…(truncated)`;
+          }
+        }
+        if (typeof data.message?.content === 'string' && data.message.content.length > 16384) {
+          data.message = { ...data.message, content: `${data.message.content.slice(0, 16384)}…(truncated)` };
+        }
+        ev.data = data;
+      }
+      kept.push(ev ? { ...rec, event: ev } : rec);
+      return { records: kept, trimmed: i > 0 };
+    }
+    kept.push(rec);
+    used += size;
+  }
+  return { records: kept.reverse(), trimmed: false };
+}
+
 export function attachRemoteMux(httpServer, ctx) {
   const log = ctx.log ?? (() => {});
   const liveSockets = new Set();
   const sessionFollowers = new Map(); // socket -> Map<streamId, sessionId>
   const workspaceFollowers = new Map(); // socket -> Set<streamId>
+  const eventFollowers = new Map(); // socket -> Set<streamId>
 
   const unsubscribeTimeline = ctx.sessions?.onTimelineEvent?.((sessionId, event) => {
     for (const [sock, streams] of sessionFollowers.entries()) {
@@ -107,12 +154,53 @@ export function attachRemoteMux(httpServer, ctx) {
   }, 1500);
   desktopPollTimer.unref?.();
 
+  // Keepalive heartbeats:
+  // - Every 15s on session/follow so iOS's 25s active-turn watchdog never disconnects mid-thinking
+  // - Every 30s RFC6455 WS ping so Tailscale Serve / NAT tunnels stay warm
+  // - Every 60s harmless `emit` on `$events` so iOS's 180s idle timeout never disconnects
+  let keepaliveTick = 0;
+  const keepaliveMs = Number(ctx.keepaliveIntervalMs) > 0 ? Number(ctx.keepaliveIntervalMs) : 15_000;
+  const keepaliveTimer = setInterval(() => {
+    keepaliveTick += 1;
+    const now = Date.now();
+    for (const [sock, streams] of sessionFollowers.entries()) {
+      if (sock.destroyed) continue;
+      for (const streamId of streams.keys()) {
+        try { sendJson(sock, { type: 'item', streamId, value: { type: 'heartbeat', time: now } }); } catch { /* ignore */ }
+      }
+    }
+    if (keepaliveTick % 2 === 0) {
+      for (const sock of liveSockets) {
+        if (!sock.destroyed) {
+          try { sock.write(WS_PING_FRAME); } catch { /* ignore */ }
+        }
+      }
+    }
+    if (keepaliveTick % 4 === 0) {
+      for (const [sock, streamIds] of eventFollowers.entries()) {
+        if (sock.destroyed) continue;
+        for (const streamId of streamIds) {
+          try {
+            sendJson(sock, {
+              type: 'item',
+              streamId,
+              value: { type: 'emit', event: 'bridge/keepalive', args: [now] }
+            });
+          } catch { /* ignore */ }
+        }
+      }
+    }
+  }, keepaliveMs);
+  keepaliveTimer.unref?.();
+
   const destroyAll = () => {
     clearInterval(desktopPollTimer);
+    clearInterval(keepaliveTimer);
     unsubscribeTimeline?.();
     unsubscribeWorkspace?.();
     sessionFollowers.clear();
     workspaceFollowers.clear();
+    eventFollowers.clear();
     for (const s of liveSockets) {
       try { s.destroy(); } catch { /* ignore */ }
     }
@@ -143,6 +231,9 @@ export function attachRemoteMux(httpServer, ctx) {
         + 'Connection: Upgrade\r\n'
         + `Sec-WebSocket-Accept: ${wsAcceptKey(key)}\r\n\r\n`
       );
+      socket.setTimeout?.(0);
+      socket.setNoDelay?.(true);
+      socket.setKeepAlive?.(true, 30_000);
       liveSockets.add(socket);
 
       let buf = Buffer.from(head ?? []);
@@ -169,6 +260,7 @@ export function attachRemoteMux(httpServer, ctx) {
             if (typeof msg.streamId === 'string') {
               sessionFollowers.get(socket)?.delete(msg.streamId);
               workspaceFollowers.get(socket)?.delete(msg.streamId);
+              eventFollowers.get(socket)?.delete(msg.streamId);
             }
             continue;
           }
@@ -178,6 +270,8 @@ export function attachRemoteMux(httpServer, ctx) {
           const endpoint = String(msg.endpoint ?? '');
 
           if (endpoint === '$events') {
+            if (!eventFollowers.has(socket)) eventFollowers.set(socket, new Set());
+            eventFollowers.get(socket).add(streamId);
             sendJson(socket, {
               type: 'item',
               streamId,
@@ -210,7 +304,8 @@ export function attachRemoteMux(httpServer, ctx) {
             }))
               .then((page) => {
                 if (socket.destroyed) return;
-                const records = Array.isArray(page?.records) ? page.records : [];
+                const rawRecords = Array.isArray(page?.records) ? page.records : [];
+                const { records, trimmed } = trimRecordsForWsSnapshot(rawRecords, ctx.maxSnapshotBytes);
                 sendJson(socket, {
                   type: 'item',
                   streamId,
@@ -218,8 +313,7 @@ export function attachRemoteMux(httpServer, ctx) {
                     type: 'snapshot',
                     sessionId,
                     records,
-                    events: records,
-                    hasMore: Boolean(page?.hasMore)
+                    hasMore: Boolean(page?.hasMore) || trimmed
                   }
                 });
               })
@@ -232,6 +326,7 @@ export function attachRemoteMux(httpServer, ctx) {
         liveSockets.delete(socket);
         sessionFollowers.delete(socket);
         workspaceFollowers.delete(socket);
+        eventFollowers.delete(socket);
       };
       socket.on('close', cleanup);
       socket.on('error', cleanup);

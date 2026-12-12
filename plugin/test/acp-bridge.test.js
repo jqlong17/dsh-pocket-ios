@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { connect as netConnect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AcpClient, pickPermissionOption } from '../lib/acp/acp-client.js'
@@ -8,11 +10,30 @@ import {
   cleanUserRequestText,
   createDesktopMirror,
   DESKTOP_WORKSPACE_ID,
+  normalizeToolCall,
   parseDesktopTranscript
 } from '../lib/acp/desktop-mirror.js'
-import { createAcpSessionStore } from '../lib/acp/acp-session-store.js'
+import { createAcpSessionStore, buildDesktopContinuationContext } from '../lib/acp/acp-session-store.js'
 import { createPocketBridgeServer } from '../lib/acp/pocket-server.js'
+import { tryDecodeClientFrame, trimRecordsForWsSnapshot, MAX_WS_SNAPSHOT_BYTES } from '../lib/acp/remote-mux.js'
 import { parseAcpArgs } from '../lib/acp/cli.js'
+
+function encodeMaskedClientText(text) {
+  const payload = Buffer.from(String(text), 'utf8')
+  const mask = randomBytes(4)
+  const masked = Buffer.from(payload)
+  for (let i = 0; i < masked.length; i += 1) masked[i] ^= mask[i % 4]
+  let header
+  if (payload.length < 126) {
+    header = Buffer.from([0x81, 0x80 | payload.length])
+  } else {
+    header = Buffer.alloc(4)
+    header[0] = 0x81
+    header[1] = 0x80 | 126
+    header.writeUInt16BE(payload.length, 2)
+  }
+  return Buffer.concat([header, mask, masked])
+}
 
 test('parseAcpArgs parses port, tailscale, url, name, and no-qr options', () => {
   const opts = parseAcpArgs(['acp', '--port', '4010', '--tailscale', '--tailscale-port', '9444', '--name', 'My Mac', '--no-qr'])
@@ -76,6 +97,14 @@ test('Desktop mirror parses transcript, launches CreateConversation, and syncs U
   const brainDir = await mkdtemp(join(tmpdir(), 'dsh-brain-test-'))
   const calls = []
   assert.equal(cleanUserRequestText('<USER_REQUEST>\nhi\n</USER_REQUEST>'), 'hi')
+
+  const encodedSteps = normalizeToolCall('update_steps', {
+    steps: JSON.stringify([{ status: 'done', title: 'Build P10 slide' }])
+  })
+  assert.equal(JSON.parse(encodedSteps.args).description, '✓ Build P10 slide')
+
+  const quotedPath = normalizeToolCall('read_file', { Path: '"/Users/ruska/slide.jpg"' })
+  assert.equal(JSON.parse(quotedPath.args).path, '/Users/ruska/slide.jpg')
 
   const parsed = parseDesktopTranscript([
     JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-08T01:00:00Z', content: '<USER_REQUEST>\n测试\n</USER_REQUEST>' }),
@@ -157,5 +186,824 @@ test('Pocket bridge HTTP pairing, 8-digit PIN login, and WebSocket remote.mux fl
     store.close()
     await server.close()
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('AcpClient.newSession passes _meta.antigravity.systemPrompt.append when advertised', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-acp-meta-'))
+  const mockScript = join(dir, 'mock-acp-meta.mjs')
+  await writeFile(mockScript, `
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
+let receivedMeta = null;
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({
+      jsonrpc: '2.0', id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: 'MockAppend', version: '1.0' },
+        agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } }
+      }
+    });
+  } else if (msg.method === 'session/new') {
+    receivedMeta = msg.params?._meta ?? null;
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-meta-1', receivedMeta } });
+  }
+});
+`)
+
+  const client = new AcpClient({ command: process.execPath, args: [mockScript] })
+  try {
+    await client.ensureReady()
+    assert.equal(client.supportsSystemPromptAppend, true)
+    const created = await client.newSession({ cwd: dir, systemPromptAppend: 'prior desktop context' })
+    assert.equal(created.sessionId, 'sess-meta-1')
+    assert.equal(created.receivedMeta?.antigravity?.systemPrompt?.append, 'prior desktop context')
+  } finally {
+    await client.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Continuing a desktop mirrored session injects context into a new ACP session and supports multi-turn replies', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-desktop-continue-'))
+  const brainDir = join(dir, 'brain')
+  const convLogDir = join(brainDir, 'conv-desk-1', '.system_generated', 'logs')
+  await mkdir(convLogDir, { recursive: true })
+  await writeFile(join(convLogDir, 'transcript.jsonl'), [
+    JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-09T01:00:00Z', content: '<USER_REQUEST>\n我们刚才讨论了 Notta 架构\n</USER_REQUEST>' }),
+    JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: '2026-12-09T01:00:02Z', content: '是的，我们确定了方案 A。' })
+  ].join('\n'))
+
+  const listeners = new Set()
+  const newSessionCalls = []
+  const promptCalls = []
+  const setModelCalls = []
+  const cancelCalls = []
+  const mockAcp = {
+    supportsSystemPromptAppend: true,
+    ensureReady: async () => ({ name: 'MockACP' }),
+    onSessionUpdate: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
+    listSessions: async () => [{ sessionId: 'acp-cont-1', cwd: dir, title: 'Backing ACP', updatedAt: '2026-12-09T01:05:00Z' }],
+    newSession: async (params) => {
+      newSessionCalls.push(params)
+      return { sessionId: 'acp-cont-1', models: { currentModelId: 'gemini-4-neon-high', availableModels: [{ modelId: 'gemini-4-neon-high', name: 'Gemini 4 Neon' }] } }
+    },
+    setMode: async () => ({}),
+    setModel: async (params) => { setModelCalls.push(params); return {} },
+    cancel: async (params) => { cancelCalls.push(params); return { ok: true } },
+    prompt: async (params) => {
+      promptCalls.push(params)
+      const text = params.prompt?.[0]?.text ?? ''
+      for (const fn of listeners) {
+        fn(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `已承接：${text}` } })
+      }
+      return { stopReason: 'end_turn' }
+    }
+  }
+
+  const mirror = createDesktopMirror({ brainDir, env: {}, lsAddress: '', csrfToken: '' })
+  const store = createAcpSessionStore({ acpClient: mockAcp, desktopMirror: mirror, defaultCwd: dir })
+  const timelineEvents = []
+  store.onTimelineEvent((sid, evt) => timelineEvents.push({ sid, evt }))
+
+  try {
+    const ctx = buildDesktopContinuationContext([
+      { type: 'user/message', data: { content: [{ type: 'text', text: '问题1' }] } },
+      { type: 'assistant/message', data: { content: [{ type: 'text', text: '回答1' }] } }
+    ], { title: '测试会话' })
+    assert.ok(ctx.includes('测试会话'))
+    assert.ok(ctx.includes('问题1'))
+    assert.ok(ctx.includes('回答1'))
+
+    // Turn 1 on desktop:conv-desk-1
+    await store.handle('session/selectModel', { payload: { args: { request: { sessionId: 'desktop:conv-desk-1', model: 'claude-opus-5-5-high' } } } })
+    await store.handle('session/prompt', { payload: { args: { request: { sessionId: 'desktop:conv-desk-1', requestId: 'r1', content: [{ type: 'text', text: '继续展开方案 A' }] } } } })
+    await new Promise((r) => setTimeout(r, 40))
+
+    assert.equal(newSessionCalls.length, 1)
+    assert.equal(newSessionCalls[0].cwd, dir)
+    assert.ok(newSessionCalls[0].systemPromptAppend.includes('Notta 架构'))
+    assert.ok(newSessionCalls[0].systemPromptAppend.includes('方案 A'))
+    assert.equal(setModelCalls.length, 1)
+    assert.equal(setModelCalls[0].modelId, 'claude-opus-5-5-high')
+    assert.equal(promptCalls.length, 1)
+    assert.equal(promptCalls[0].sessionId, 'acp-cont-1')
+    assert.equal(promptCalls[0].prompt[0].text, '继续展开方案 A')
+    assert.ok(timelineEvents.some((e) => e.sid === 'desktop:conv-desk-1' && e.evt.type === 'assistant/message' && e.evt.data.content[0].text.includes('已承接：继续展开方案 A')))
+
+    // Polling & reopening page must NOT wipe continued mobile turns
+    await store.pollDesktopSession('desktop:conv-desk-1')
+    const page1 = await store.handle('session/page', { payload: { args: { request: { sessionId: 'desktop:conv-desk-1' } } } })
+    assert.ok(page1.records.some((r) => r.event.type === 'assistant/message' && r.event.data.content[0].text.includes('已承接：继续展开方案 A')))
+
+    // Backing ACP session should not duplicate in session/list, and desktop logPath should point to active ACP transcript
+    const listed = await store.handle('session/list', {})
+    assert.ok(!listed.items.some((i) => i.sessionId === 'acp-cont-1'))
+    const continuedItem = listed.items.find((i) => i.sessionId === 'desktop:conv-desk-1')
+    assert.ok(continuedItem?.logPath?.includes('antigravity-cli/brain/acp-cont-1/.system_generated/logs/transcript.jsonl'))
+
+    // Turn 2 reuses the same ACP session (no second newSession)
+    await store.handle('session/prompt', { payload: { args: { request: { sessionId: 'desktop:conv-desk-1', requestId: 'r2', content: [{ type: 'text', text: '再给个代码示例' }] } } } })
+    await new Promise((r) => setTimeout(r, 40))
+    assert.equal(newSessionCalls.length, 1)
+    assert.equal(promptCalls.length, 2)
+    assert.equal(promptCalls[1].sessionId, 'acp-cont-1')
+    assert.equal(promptCalls[1].prompt[0].text, '再给个代码示例')
+
+    // Cancel forwards to bound ACP session
+    await store.handle('session/cancel', { payload: { args: { request: { sessionId: 'desktop:conv-desk-1' } } } })
+    assert.equal(cancelCalls.length, 1)
+    assert.equal(cancelCalls[0].sessionId, 'acp-cont-1')
+  } finally {
+    store.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Serial turn queue prevents mid-turn follow-up from dropping first reply and flushes interim text before tool_call', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-serial-queue-'))
+  const listeners = new Set()
+  const promptEvents = []
+  let activePromptCount = 0
+  let maxConcurrentPrompts = 0
+
+  const mockAcp = {
+    supportsSystemPromptAppend: true,
+    ensureReady: async () => ({ name: 'MockSerialACP' }),
+    onSessionUpdate: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
+    listSessions: async () => [{ sessionId: 'acp-q-1', cwd: dir, title: 'Queue Test', updatedAt: '2026-12-09T02:00:00Z' }],
+    loadSession: async () => ({}),
+    prompt: async (params) => {
+      const text = params.prompt?.[0]?.text ?? ''
+      activePromptCount += 1
+      maxConcurrentPrompts = Math.max(maxConcurrentPrompts, activePromptCount)
+      promptEvents.push(`start:${text}`)
+      try {
+        if (text === '第一轮长任务') {
+          for (const fn of listeners) {
+            fn(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '正在修改第 5 页幻灯片…' } })
+            fn(params.sessionId, { sessionUpdate: 'tool_call', toolCallId: 'tc-slide-5', kind: 'execute', title: 'lark-cli slides' })
+          }
+          await new Promise((r) => setTimeout(r, 80))
+          for (const fn of listeners) {
+            fn(params.sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'tc-slide-5', status: 'completed', rawOutput: 'updated' })
+            fn(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '第一轮全部修改完成！' } })
+          }
+        } else {
+          await new Promise((r) => setTimeout(r, 20))
+          for (const fn of listeners) {
+            fn(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '第二轮回复：都改好了。' } })
+          }
+        }
+        promptEvents.push(`end:${text}`)
+        return { stopReason: 'end_turn' }
+      } finally {
+        activePromptCount -= 1
+      }
+    }
+  }
+
+  const store = createAcpSessionStore({
+    acpClient: mockAcp,
+    desktopMirror: createDesktopMirror({ brainDir: join(dir, 'empty'), env: {}, lsAddress: '', csrfToken: '' }),
+    defaultCwd: dir
+  })
+
+  const liveEvents = []
+  store.onTimelineEvent((sid, evt) => {
+    if (sid === 'acp-q-1') liveEvents.push(evt)
+  })
+
+  try {
+    // Fire turn 1, then interrupt mid-flight (after 20ms) with turn 2
+    await store.handle('session/prompt', { payload: { args: { request: { sessionId: 'acp-q-1', requestId: 'q1', content: [{ type: 'text', text: '第一轮长任务' }] } } } })
+    await new Promise((r) => setTimeout(r, 20))
+    await store.handle('session/prompt', { payload: { args: { request: { sessionId: 'acp-q-1', requestId: 'q2', content: [{ type: 'text', text: '啥进度了？' }] } } } })
+
+    // Wait for both queued turns to complete
+    await new Promise((r) => setTimeout(r, 180))
+
+    assert.equal(maxConcurrentPrompts, 1, 'same session must execute ACP prompts strictly serially')
+    assert.deepEqual(promptEvents, [
+      'start:第一轮长任务',
+      'end:第一轮长任务',
+      'start:啥进度了？',
+      'end:啥进度了？'
+    ])
+
+    const assistantMsgs = liveEvents
+      .filter((e) => e.type === 'assistant/message')
+      .map((e) => e.data.content[0].text)
+    assert.deepEqual(assistantMsgs, [
+      '正在修改第 5 页幻灯片…',
+      '第一轮全部修改完成！',
+      '第二轮回复：都改好了。'
+    ])
+
+    // Interim text must be emitted BEFORE the tool/call event
+    const interimIdx = liveEvents.findIndex((e) => e.type === 'assistant/message' && e.data.content[0].text === '正在修改第 5 页幻灯片…')
+    const toolCallIdx = liveEvents.findIndex((e) => e.type === 'tool/call' && e.data.callId === 'tc-slide-5')
+    const toolResultEvt = liveEvents.find((e) => e.type === 'tool/result' && e.data.callId === 'tc-slide-5')
+    const final1Idx = liveEvents.findIndex((e) => e.type === 'assistant/message' && e.data.content[0].text === '第一轮全部修改完成！')
+    const turn1EndIdx = liveEvents.findIndex((e) => e.type === 'turn/end' && e.data.turn === 1)
+    const user1Idx = liveEvents.findIndex((e) => e.type === 'user/message' && e.data.content[0].text === '第一轮长任务')
+    const user2Idx = liveEvents.findIndex((e) => e.type === 'user/message' && e.data.content[0].text === '啥进度了？')
+    const final2Idx = liveEvents.findIndex((e) => e.type === 'assistant/message' && e.data.content[0].text === '第二轮回复：都改好了。')
+    const splicedIdx = liveEvents.findIndex((e) => e.type === 'agent/inbox/spliced' && e.data.inserted?.[0]?.source?.rpcId === 'q2')
+
+    assert.ok(splicedIdx >= 0 && splicedIdx < final1Idx, 'queued mid-turn prompt must immediately emit agent/inbox/spliced')
+    assert.ok(user1Idx >= 0 && interimIdx > user1Idx && toolCallIdx > interimIdx && final1Idx > toolCallIdx && turn1EndIdx > final1Idx)
+    assert.ok(user2Idx > turn1EndIdx && final2Idx > user2Idx, 'queued user2 must appear strictly AFTER turn1 finishes so user/assistant pairs never interleave')
+    assert.equal(liveEvents[interimIdx].data.turn, 1, 'turn 1 interim assistant must stay stamped turn=1')
+    assert.equal(liveEvents[toolCallIdx].data.turn, 1, 'turn 1 tool/call must stay stamped turn=1')
+    assert.equal(liveEvents[final1Idx].data.turn, 1, 'turn 1 final assistant must stay stamped turn=1')
+    assert.equal(liveEvents[user2Idx].data.turn, 2, 'turn 2 user must be turn=2')
+    assert.equal(liveEvents[final2Idx].data.turn, 2, 'turn 2 assistant must be turn=2')
+    assert.equal(liveEvents[toolCallIdx].data.name, 'bash')
+    assert.ok(liveEvents[toolCallIdx].data.arguments.includes('lark-cli slides'))
+    assert.ok(toolResultEvt && toolResultEvt.data.message === undefined, 'live tool/result must omit data.message so iOS LiveFrameRouter routes it as .event')
+  } finally {
+    store.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('paginateTimeline counts chat messages instead of tool events so sent user messages never disappear', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-page-msgcount-'))
+  const listeners = new Set()
+  const mockAcp = {
+    supportsSystemPromptAppend: true,
+    ensureReady: async () => ({ name: 'MockToolHeavy' }),
+    onSessionUpdate: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
+    listSessions: async () => [{ sessionId: 'acp-heavy-1', cwd: dir, title: 'Heavy', updatedAt: '2026-12-09T02:00:00Z' }],
+    loadSession: async () => ({}),
+    prompt: async (params) => {
+      for (let i = 1; i <= 25; i += 1) {
+        for (const fn of listeners) {
+          fn(params.sessionId, { sessionUpdate: 'tool_call', toolCallId: `tc-${i}`, title: `tool-${i}` })
+          fn(params.sessionId, { sessionUpdate: 'tool_call_update', toolCallId: `tc-${i}`, status: 'completed', rawOutput: 'ok' })
+        }
+      }
+      return { stopReason: 'end_turn' }
+    }
+  }
+  const store = createAcpSessionStore({
+    acpClient: mockAcp,
+    desktopMirror: createDesktopMirror({ brainDir: join(dir, 'empty'), env: {}, lsAddress: '', csrfToken: '' }),
+    defaultCwd: dir
+  })
+
+  try {
+    await store.handle('session/prompt', { payload: { args: { request: { sessionId: 'acp-heavy-1', requestId: 'h1', content: [{ type: 'text', text: '帮我改第2、3、6页配图' }] } } } })
+    await new Promise((r) => setTimeout(r, 40))
+
+    // Even with 50 tool events (25 tool_call + 25 tool_result), maxMessages: 30 MUST still include the user message!
+    const page = await store.handle('session/page', { payload: { args: { request: { sessionId: 'acp-heavy-1', maxMessages: 30 } } } })
+    assert.ok(
+      page.records.some((r) => r.event.type === 'user/message' && r.event.data.content[0].text === '帮我改第2、3、6页配图'),
+      'user/message must remain visible even after 50 tool events within maxMessages=30'
+    )
+    assert.ok(page.records.length >= 51)
+  } finally {
+    store.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Desktop-to-ACP continuation persists across bridge restart, merges ACP transcript, and keeps seq strictly monotonic', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-persist-binding-'))
+  const brainDir = join(dir, 'desktop-brain')
+  const acpBrainDir = join(dir, 'acp-brain')
+  const stateDir = join(dir, 'state')
+  await mkdir(join(brainDir, 'conv-p1', '.system_generated', 'logs'), { recursive: true })
+  await writeFile(join(brainDir, 'conv-p1', '.system_generated', 'logs', 'transcript.jsonl'), [
+    JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-09T01:00:00Z', content: '<USER_REQUEST>\n第一版PPT\n</USER_REQUEST>' }),
+    JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: '2026-12-09T01:00:05Z', content: '已完成11页初稿' })
+  ].join('\n'))
+
+  // Simulate persisted ACP continuation transcript on disk
+  await mkdir(join(acpBrainDir, 'acp-persisted-1', '.system_generated', 'logs'), { recursive: true })
+  await writeFile(join(acpBrainDir, 'acp-persisted-1', '.system_generated', 'logs', 'transcript.jsonl'), [
+    JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-09T02:00:00Z', content: '<USER_REQUEST>\n改成浅色风格\n</USER_REQUEST>' }),
+    JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: '2026-12-09T02:01:00Z', content: '已升级为15页浅色风格' })
+  ].join('\n'))
+
+  // Seed persisted binding as if prior bridge ran up to seq=150
+  await mkdir(stateDir, { recursive: true })
+  await writeFile(join(stateDir, 'desktop-bindings.json'), JSON.stringify({
+    'desktop:conv-p1': { acpSessionId: 'acp-persisted-1', maxSeq: 150, updatedAt: Date.now() }
+  }))
+
+  const listeners = new Set()
+  const loadedIds = []
+  const promptedIds = []
+  let newSessionCount = 0
+  const mockAcp = {
+    supportsSystemPromptAppend: true,
+    ensureReady: async () => ({ name: 'MockRestartACP' }),
+    onSessionUpdate: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
+    listSessions: async () => [{ sessionId: 'acp-persisted-1', cwd: dir, title: 'Persisted', updatedAt: '2026-12-09T02:01:00Z' }],
+    newSession: async () => { newSessionCount += 1; return { sessionId: 'should-not-happen' } },
+    loadSession: async (p) => { loadedIds.push(p.sessionId); return {} },
+    prompt: async (p) => {
+      promptedIds.push(p.sessionId)
+      for (const fn of listeners) {
+        fn(p.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '15页浅色风格已完成！' } })
+      }
+      return { stopReason: 'end_turn' }
+    }
+  }
+
+  const mirror = createDesktopMirror({ brainDir, env: {}, lsAddress: '', csrfToken: '' })
+  const store = createAcpSessionStore({
+    acpClient: mockAcp,
+    desktopMirror: mirror,
+    defaultCwd: dir,
+    stateDir,
+    acpBrainDir
+  })
+
+  try {
+    const pageBefore = await store.handle('session/page', { payload: { args: { request: { sessionId: 'desktop:conv-p1', maxMessages: 30 } } } })
+    const textsBefore = pageBefore.records
+      .filter((r) => r.event.type === 'user/message' || r.event.type === 'assistant/message')
+      .map((r) => r.event.data.content[0].text)
+    assert.deepEqual(textsBefore, ['第一版PPT', '已完成11页初稿', '改成浅色风格', '已升级为15页浅色风格'])
+
+    // Sending a new message after restart must reuse acp-persisted-1 (via loadSession) and assign seq > 150!
+    await store.handle('session/prompt', { payload: { args: { request: { sessionId: 'desktop:conv-p1', requestId: 'r-after-restart', content: [{ type: 'text', text: '现在几页了？' }] } } } })
+    await new Promise((r) => setTimeout(r, 50))
+
+    assert.equal(newSessionCount, 0, 'must resume persisted ACP binding instead of creating a brand-new session')
+    assert.deepEqual(loadedIds, ['acp-persisted-1'])
+    assert.deepEqual(promptedIds, ['acp-persisted-1'])
+
+    const pageAfter = await store.handle('session/page', { payload: { args: { request: { sessionId: 'desktop:conv-p1', maxMessages: 30 } } } })
+    const userEvt = pageAfter.records.find((r) => r.event.type === 'user/message' && r.event.data.content[0].text === '现在几页了？')?.event
+    const replyEvt = pageAfter.records.find((r) => r.event.type === 'assistant/message' && r.event.data.content[0].text === '15页浅色风格已完成！')?.event
+    assert.ok(userEvt && userEvt.seq > 150, `expected new user seq > 150, got ${userEvt?.seq}`)
+    assert.ok(replyEvt && replyEvt.seq > userEvt.seq, `expected reply seq > user seq`)
+  } finally {
+    store.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('User image attachments persist in user/message, serve via session/attachment, and forward to acp.prompt', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-img-attach-'))
+  const stateDir = join(dir, 'state')
+  const listeners = new Set()
+  const promptPayloads = []
+  const fakePngBase64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString('base64')
+
+  const mockAcp = {
+    supportsSystemPromptAppend: true,
+    ensureReady: async () => ({ name: 'MockImgACP' }),
+    onSessionUpdate: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
+    listSessions: async () => [{ sessionId: 'acp-img-1', cwd: dir, title: 'Img Test', updatedAt: '2026-12-09T03:00:00Z' }],
+    loadSession: async () => ({}),
+    prompt: async (p) => {
+      promptPayloads.push(p)
+      for (const fn of listeners) {
+        fn(p.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '看到了你发的图片！' } })
+      }
+      return { stopReason: 'end_turn' }
+    }
+  }
+
+  const store = createAcpSessionStore({
+    acpClient: mockAcp,
+    desktopMirror: createDesktopMirror({ brainDir: join(dir, 'empty'), env: {}, lsAddress: '', csrfToken: '' }),
+    defaultCwd: dir,
+    stateDir
+  })
+
+  try {
+    await store.handle('session/prompt', {
+      payload: {
+        args: {
+          request: {
+            sessionId: 'acp-img-1',
+            requestId: 'req-img-1',
+            content: [
+              { type: 'text', text: '看看这张截图' },
+              { type: 'image', mediaType: 'image/png', data: fakePngBase64, name: 'slide2.png' }
+            ]
+          }
+        }
+      }
+    })
+    await new Promise((r) => setTimeout(r, 40))
+
+    // 1. Forwarded to ACP prompt with official ACP image block (mimeType + data)
+    assert.equal(promptPayloads.length, 1)
+    assert.equal(promptPayloads[0].prompt.length, 2)
+    assert.equal(promptPayloads[0].prompt[0].type, 'text')
+    assert.equal(promptPayloads[0].prompt[1].type, 'image')
+    assert.equal(promptPayloads[0].prompt[1].mimeType, 'image/png')
+    assert.equal(promptPayloads[0].prompt[1].data, fakePngBase64)
+
+    // 2. Echoed in user/message with DSH attachment ref
+    const page = await store.handle('session/page', { payload: { args: { request: { sessionId: 'acp-img-1', maxMessages: 20 } } } })
+    const userEvt = page.records.find((r) => r.event.type === 'user/message')?.event
+    const imgBlock = userEvt?.data?.message?.content?.find((b) => b.type === 'image')
+    assert.ok(imgBlock?.attachment?.attachmentId, 'user/message must include attachment ref')
+    assert.equal(imgBlock.attachment.mediaType, 'image/png')
+    assert.equal(imgBlock.attachment.name, 'slide2.png')
+
+    // 3. Served back via session/attachment RPC (including after cold lookup from stateDir)
+    const fetched = await store.handle('session/attachment', {
+      payload: {
+        args: {
+          request: {
+            sessionId: 'acp-img-1',
+            attachment: { attachmentId: imgBlock.attachment.attachmentId }
+          }
+        }
+      }
+    })
+    assert.equal(fetched.data, fakePngBase64)
+    assert.equal(fetched.mediaType, 'image/png')
+  } finally {
+    store.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('User-sent images survive bridge restart and transcript replay via attachment index', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-img-restart-'))
+  const brainDir = join(dir, 'desktop-brain')
+  const acpBrainDir = join(dir, 'acp-brain')
+  const stateDir = join(dir, 'state')
+  await mkdir(join(brainDir, 'conv-img', '.system_generated', 'logs'), { recursive: true })
+  await writeFile(join(brainDir, 'conv-img', '.system_generated', 'logs', 'transcript.jsonl'), [
+    JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-09T01:00:00Z', content: '<USER_REQUEST>\n原始桌面消息\n</USER_REQUEST>' }),
+    JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: '2026-12-09T01:00:05Z', content: '收到' })
+  ].join('\n'))
+
+  const fakeJpgBase64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]).toString('base64')
+  const listeners1 = new Set()
+  const mockAcp1 = {
+    supportsSystemPromptAppend: true,
+    ensureReady: async () => ({ name: 'MockImg1' }),
+    onSessionUpdate: (fn) => { listeners1.add(fn); return () => listeners1.delete(fn) },
+    listSessions: async () => [],
+    newSession: async () => ({ sessionId: 'acp-img-bound-1', models: { currentModelId: 'gemini-4-neon-high', availableModels: [] } }),
+    prompt: async (p) => {
+      await mkdir(join(acpBrainDir, p.sessionId, '.system_generated', 'logs'), { recursive: true })
+      await writeFile(join(acpBrainDir, p.sessionId, '.system_generated', 'logs', 'transcript.jsonl'), [
+        JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-09T02:00:00Z', content: '<USER_REQUEST>\n分析一下这张 benchmark 架构图\n</USER_REQUEST>' }),
+        JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: '2026-12-09T02:00:10Z', content: '这张图展示了底层评测架构。' })
+      ].join('\n'))
+      for (const fn of listeners1) {
+        fn(p.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '这张图展示了底层评测架构。' } })
+      }
+      return { stopReason: 'end_turn' }
+    }
+  }
+
+  const store1 = createAcpSessionStore({
+    acpClient: mockAcp1,
+    desktopMirror: createDesktopMirror({ brainDir, env: {}, lsAddress: '', csrfToken: '' }),
+    defaultCwd: dir,
+    stateDir,
+    acpBrainDir
+  })
+
+  let originalAttachmentId = ''
+  try {
+    await store1.handle('session/prompt', {
+      payload: {
+        args: {
+          request: {
+            sessionId: 'desktop:conv-img',
+            requestId: 'req-img-restart-1',
+            content: [
+              { type: 'text', text: '分析一下这张 benchmark 架构图' },
+              { type: 'image', mediaType: 'image/jpeg', data: fakeJpgBase64, name: 'bench.jpg' }
+            ]
+          }
+        }
+      }
+    })
+    await new Promise((r) => setTimeout(r, 40))
+    const page1 = await store1.handle('session/page', { payload: { args: { request: { sessionId: 'desktop:conv-img', maxMessages: 30 } } } })
+    const user1 = page1.records.map((r) => r.event).find((e) => e.type === 'user/message' && e.data.content.some((b) => b.text === '分析一下这张 benchmark 架构图'))
+    originalAttachmentId = user1?.data?.content?.find((b) => b.type === 'image')?.attachment?.attachmentId || ''
+    assert.ok(originalAttachmentId, 'initial message must carry attachmentId')
+  } finally {
+    store1.close()
+  }
+
+  const store2 = createAcpSessionStore({
+    acpClient: {
+      supportsSystemPromptAppend: true,
+      ensureReady: async () => ({ name: 'MockImg2' }),
+      onSessionUpdate: () => () => {},
+      listSessions: async () => [],
+      loadSession: async () => ({})
+    },
+    desktopMirror: createDesktopMirror({ brainDir, env: {}, lsAddress: '', csrfToken: '' }),
+    defaultCwd: dir,
+    stateDir,
+    acpBrainDir
+  })
+
+  try {
+    const page2 = await store2.handle('session/page', { payload: { args: { request: { sessionId: 'desktop:conv-img', maxMessages: 30 } } } })
+    const replayedUser = page2.records.map((r) => r.event).find((e) => e.type === 'user/message' && e.data.content.some((b) => b.text === '分析一下这张 benchmark 架构图'))
+    const replayedImg = replayedUser?.data?.message?.content?.find((b) => b.type === 'image')
+    assert.equal(replayedImg?.attachment?.attachmentId, originalAttachmentId, 'replayed user/message after bridge restart MUST preserve image attachment!')
+    const fetched = await store2.handle('session/attachment', {
+      payload: { args: { request: { sessionId: 'desktop:conv-img', attachment: { attachmentId: originalAttachmentId } } } }
+    })
+    assert.equal(fetched.data, fakeJpgBase64)
+  } finally {
+    store2.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('normalizeToolCall maps Antigravity PascalCase rawInput and step summaries for DSHPocket', () => {
+  const bash = normalizeToolCall('bash', { CommandLine: 'lark-cli slides +screenshot\necho done', BypassSandbox: true }, { kind: 'execute' })
+  assert.equal(bash.name, 'bash')
+  assert.equal(JSON.parse(bash.args).command, 'lark-cli slides +screenshot\necho done')
+
+  const read = normalizeToolCall('read_file', { Path: '/Users/ruska/Downloads/bench.md', StartLine: 1 }, { kind: 'read' })
+  assert.equal(read.name, 'read_file')
+  assert.equal(JSON.parse(read.args).path, '/Users/ruska/Downloads/bench.md')
+
+  const steps = normalizeToolCall('Run update_steps', {
+    steps: [
+      { status: 'done', title: 'Step A' },
+      { status: 'in_progress', title: 'Insert P10 slide' }
+    ]
+  })
+  assert.equal(steps.name, 'update_steps')
+  assert.equal(JSON.parse(steps.args).description, 'Insert P10 slide')
+
+  const encodedSteps = normalizeToolCall('update_steps', {
+    steps: JSON.stringify([{ status: 'done', title: 'Build P10 slide' }])
+  })
+  assert.equal(JSON.parse(encodedSteps.args).description, '✓ Build P10 slide')
+
+  const quotedPath = normalizeToolCall('read_file', { Path: '"/Users/ruska/slide.jpg"' })
+  assert.equal(JSON.parse(quotedPath.args).path, '/Users/ruska/slide.jpg')
+
+  const parsed = parseDesktopTranscript([
+    JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-09T01:00:00Z', content: '<USER_REQUEST>\n检查文件\n</USER_REQUEST>' }),
+    JSON.stringify({
+      step_index: 1,
+      source: 'MODEL',
+      type: 'PLANNER_RESPONSE',
+      created_at: '2026-12-09T01:00:02Z',
+      content: '我先读取下文件内容。',
+      tool_calls: [{ name: 'run_command', args: { CommandLine: 'ls -la /tmp' } }]
+    })
+  ].join('\n'))
+  assert.equal(parsed.events[1].type, 'assistant/message')
+  assert.equal(parsed.events[2].type, 'tool/call')
+  assert.equal(parsed.events[2].data.name, 'bash')
+  assert.equal(JSON.parse(parsed.events[2].data.arguments).command, 'ls -la /tmp')
+  assert.equal(parsed.events[3].type, 'tool/result')
+})
+
+test('remote.mux emits session/follow heartbeat and $events keepalive emit frames', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'dsh-mux-keepalive-'))
+  const store = createAcpSessionStore({
+    acpClient: null,
+    desktopMirror: createDesktopMirror({ brainDir: join(stateDir, 'empty'), env: {}, lsAddress: '', csrfToken: '' }),
+    defaultCwd: stateDir,
+    stateDir
+  })
+  const srv = await createPocketBridgeServer({
+    host: '127.0.0.1',
+    port: 0,
+    stateDir,
+    sessions: store,
+    keepaliveIntervalMs: 25
+  })
+  try {
+    const loginRes = await fetch(`http://127.0.0.1:${srv.port}/dsh-pocket-ios/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pin: srv.pin })
+    })
+    const { deviceToken } = await loginRes.json()
+
+    const frames = await new Promise((resolve, reject) => {
+      const sock = netConnect(srv.port, '127.0.0.1')
+      const key = randomBytes(16).toString('base64')
+      let upgraded = false
+      let buf = Buffer.alloc(0)
+      const received = []
+      const timer = setTimeout(() => { sock.destroy(); resolve(received) }, 350)
+
+      sock.on('connect', () => {
+        sock.write(
+          `GET /api/remote.mux HTTP/1.1\r\n`
+          + `Host: 127.0.0.1:${srv.port}\r\n`
+          + `Upgrade: websocket\r\n`
+          + `Connection: Upgrade\r\n`
+          + `Sec-WebSocket-Key: ${key}\r\n`
+          + `Sec-WebSocket-Version: 13\r\n`
+          + `x-device-token: ${deviceToken}\r\n\r\n`
+        )
+      })
+      sock.on('data', (chunk) => {
+        buf = Buffer.concat([buf, chunk])
+        if (!upgraded) {
+          const idx = buf.indexOf('\r\n\r\n')
+          if (idx < 0) return
+          upgraded = true
+          buf = buf.subarray(idx + 4)
+          sock.write(encodeMaskedClientText(JSON.stringify({ type: 'open', streamId: 's-ev', endpoint: '$events', payload: { args: {} } })))
+          sock.write(encodeMaskedClientText(JSON.stringify({ type: 'open', streamId: 's-fol', endpoint: 'session/follow', payload: { args: { request: { sessionId: 'demo-1' } } } })))
+        }
+        for (;;) {
+          const dec = tryDecodeClientFrame(buf)
+          if (!dec) break
+          buf = dec.rest
+          if (dec.opcode === 0x1) {
+            received.push(JSON.parse(dec.payload.toString('utf8')))
+          } else if (dec.opcode === 0x9) {
+            received.push({ opcode: 'ping' })
+          }
+          const hasHb = received.some((f) => f.streamId === 's-fol' && f.value?.type === 'heartbeat')
+          const hasKeepalive = received.some((f) => f.streamId === 's-ev' && f.value?.type === 'emit' && f.value?.event === 'bridge/keepalive')
+          const hasPing = received.some((f) => f.opcode === 'ping')
+          if (hasHb && hasKeepalive && hasPing) {
+            clearTimeout(timer)
+            sock.destroy()
+            resolve(received)
+            return
+          }
+        }
+      })
+      sock.on('error', (err) => { clearTimeout(timer); reject(err) })
+    })
+
+    assert.ok(frames.some((f) => f.streamId === 's-fol' && f.value?.type === 'heartbeat'), 'session/follow must emit heartbeat frames')
+    assert.ok(frames.some((f) => f.streamId === 's-ev' && f.value?.type === 'emit' && f.value?.event === 'bridge/keepalive'), '$events must emit bridge/keepalive frames')
+    assert.ok(frames.some((f) => f.opcode === 'ping'), 'mux must send RFC6455 WS ping frames')
+  } finally {
+    await srv.close()
+    store.close()
+    await rm(stateDir, { recursive: true, force: true })
+  }
+})
+
+test('trimRecordsForWsSnapshot caps oversized snapshots below 1 MiB and keeps newest records', () => {
+  const bigRecords = Array.from({ length: 40 }, (_, i) => ({
+    event: { seq: i + 1, type: 'assistant/message', data: { message: { role: 'assistant', content: `msg-${i}-` + 'x'.repeat(30_000) } } }
+  }))
+  const { records, trimmed } = trimRecordsForWsSnapshot(bigRecords, MAX_WS_SNAPSHOT_BYTES)
+  assert.equal(trimmed, true)
+  assert.ok(records.length > 0 && records.length < bigRecords.length)
+  assert.equal(records[records.length - 1].event.seq, 40)
+  const payloadBytes = Buffer.byteLength(JSON.stringify({ type: 'item', streamId: 's1', value: { type: 'snapshot', records, hasMore: true } }), 'utf8')
+  assert.ok(payloadBytes <= MAX_WS_SNAPSHOT_BYTES + 2048, `payloadBytes=${payloadBytes} must stay under cap`)
+})
+
+test('AcpClient.prompt resets idle timeout while session/update frames arrive', async () => {
+  const fakeScript = `
+    import readline from 'node:readline';
+    const rl = readline.createInterface({ input: process.stdin });
+    rl.on('line', (line) => {
+      const msg = JSON.parse(line);
+      if (msg.method === 'initialize') {
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { agentInfo: { name: 'fake', version: '1' } } }) + '\\n');
+      } else if (msg.method === 'session/prompt') {
+        const sid = msg.params.sessionId;
+        let ticks = 0;
+        const iv = setInterval(() => {
+          ticks += 1;
+          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'a' } } } }) + '\\n');
+          if (ticks >= 4) {
+            clearInterval(iv);
+            process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } }) + '\\n');
+          }
+        }, 45);
+      }
+    });
+  `
+  const client = new AcpClient({
+    command: process.execPath,
+    args: ['--input-type=module', '-e', fakeScript],
+    promptIdleTimeoutMs: 120,
+    promptMaxTimeoutMs: 1000
+  })
+  try {
+    const res = await client.prompt({ sessionId: 's-long', prompt: [{ type: 'text', text: 'go' }] })
+    assert.equal(res.stopReason, 'end_turn')
+  } finally {
+    await client.close()
+  }
+})
+
+test('Pocket bridge serves authenticated GET /api/file for local Markdown images and blocks secrets', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-api-file-'))
+  const stateDir = join(dir, 'state')
+  const imgPath = join(dir, 'sample-concept.jpg')
+  const fakeJpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])
+  await writeFile(imgPath, fakeJpg)
+  const secretPath = join(dir, '.env')
+  await writeFile(secretPath, 'API_KEY=sk-secret-do-not-serve\n')
+
+  const store = { handle: () => null, subscribe: () => () => {} }
+  const srv = await createPocketBridgeServer({ port: 0, stateDir, sessions: store })
+  try {
+    const base = `http://127.0.0.1:${srv.port}`
+
+    // 1. Unauthenticated -> 401
+    const unauth = await fetch(`${base}/api/file?path=${encodeURIComponent(imgPath)}`)
+    assert.equal(unauth.status, 401, 'unauthenticated GET /api/file must return 401')
+
+    // Login with PIN to get auth cookie
+    const loginRes = await fetch(`${base}/dsh-pocket-ios/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pin: srv.pin })
+    })
+    assert.equal(loginRes.status, 200)
+    const loginData = await loginRes.json()
+    const headers = { 'x-device-token': loginData.deviceToken }
+
+    // 2. Valid local image -> 200 with exact bytes and image/jpeg Content-Type
+    const okRes = await fetch(`${base}/api/file?path=${encodeURIComponent(imgPath)}`, { headers })
+    assert.equal(okRes.status, 200, 'authenticated GET /api/file must serve local image')
+    assert.equal(okRes.headers.get('content-type'), 'image/jpeg')
+    const bytes = Buffer.from(await okRes.arrayBuffer())
+    assert.deepEqual(bytes, fakeJpg)
+
+    // 3. Missing file -> 404
+    const missRes = await fetch(`${base}/api/file?path=${encodeURIComponent(join(dir, 'missing.png'))}`, { headers })
+    assert.equal(missRes.status, 404)
+
+    // 4. Sensitive file (.env / bridge pin) -> 403
+    const secRes = await fetch(`${base}/api/file?path=${encodeURIComponent(secretPath)}`, { headers })
+    assert.equal(secRes.status, 403, 'sensitive dotfiles must be blocked')
+    const pinRes = await fetch(`${base}/api/file?path=${encodeURIComponent(join(stateDir, 'pin'))}`, { headers })
+    assert.equal(pinRes.status, 403, 'bridge pin file must be blocked')
+  } finally {
+    await srv.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Desktop mirror fallback reads annotations/*.pbtxt and conversation_summaries.db titles and filters child/archived conversations', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const root = await mkdtemp(join(tmpdir(), 'dsh-mirror-titles-'))
+  const brainDir = join(root, 'brain')
+  const annotationsDir = join(root, 'annotations')
+  const dbPath = join(root, 'conversation_summaries.db')
+  await mkdir(annotationsDir, { recursive: true })
+
+  const mkTranscript = async (id, text) => {
+    const dir = join(brainDir, id, '.system_generated', 'logs')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'transcript.jsonl'),
+      JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-10T01:00:00Z', content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` }) + '\n'
+    )
+  }
+
+  await mkTranscript('conv-main-1', '你看一下这个项目的记忆哈')
+  await mkTranscript('conv-summary-2', '原始首条提示词')
+  await mkTranscript('conv-child-3', 'subagent prompt')
+  await mkTranscript('conv-archived-4', 'old archived prompt')
+
+  await writeFile(join(annotationsDir, 'conv-main-1.pbtxt'), 'title:"【pob】ios和mac" pinned:true last_user_view_time:{seconds:1796780958 nanos:0}\n')
+  await writeFile(join(annotationsDir, 'conv-archived-4.pbtxt'), 'title:"已归档会话" archived:true\n')
+
+  const db = new DatabaseSync(dbPath)
+  db.exec(`
+    CREATE TABLE conversation_summaries (
+      conversation_id text PRIMARY KEY,
+      title text NOT NULL DEFAULT "",
+      last_modified_time datetime NOT NULL,
+      parent_conversation_id text NOT NULL DEFAULT ""
+    );
+  `)
+  db.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?)').run('conv-main-1', '旧摘要标题', '2026-12-10 00:21:00+00:00', '')
+  db.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?)').run('conv-summary-2', '【onto】北大冷冻电镜科研本体', '2026-12-10 00:20:00+00:00', '')
+  db.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?)').run('conv-child-3', '', '2026-12-10 00:22:00+00:00', 'conv-main-1')
+  db.close()
+
+  try {
+    const mirror = createDesktopMirror({ brainDir, env: {}, lsAddress: '', csrfToken: '' })
+    const sessions = await mirror.listSessions()
+    const byId = new Map(sessions.map((s) => [s.sessionId, s]))
+
+    assert.equal(byId.get('desktop:conv-main-1')?.projections?.values?.title, '【pob】ios和mac', 'annotation title must override raw prompt and summary')
+    assert.equal(byId.get('desktop:conv-summary-2')?.projections?.values?.title, '【onto】北大冷冻电镜科研本体', 'sqlite summary title must override raw prompt')
+    assert.equal(byId.has('desktop:conv-child-3'), false, 'subagent child conversations must be excluded')
+    assert.equal(byId.has('desktop:conv-archived-4'), false, 'archived desktop conversations must be excluded')
+    assert.ok(mirror.pinnedSessionIds.includes('desktop:conv-main-1'), 'pinned annotation must be preserved')
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })

@@ -7,7 +7,8 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
-const PROMPT_TIMEOUT_MS = 10 * 60_000;
+const PROMPT_IDLE_TIMEOUT_MS = 10 * 60_000;
+const PROMPT_MAX_TIMEOUT_MS = 60 * 60_000;
 
 export function resolveDefaultAgyBinary(env = process.env) {
   if (env.ACP_COMMAND && env.ACP_COMMAND.trim()) return env.ACP_COMMAND.trim();
@@ -37,6 +38,8 @@ export class AcpClient {
     this.permissionPolicy = opts.permissionPolicy ?? (opts.env?.ACP_PERMISSION_POLICY || 'auto-allow-once');
     this.clientInfo = opts.clientInfo ?? { name: 'pocket-acp-bridge', version: '0.1.0' };
     this.logger = opts.logger ?? null;
+    this.promptIdleTimeoutMs = Number(opts.promptIdleTimeoutMs) > 0 ? Number(opts.promptIdleTimeoutMs) : PROMPT_IDLE_TIMEOUT_MS;
+    this.promptMaxTimeoutMs = Number(opts.promptMaxTimeoutMs) > 0 ? Number(opts.promptMaxTimeoutMs) : PROMPT_MAX_TIMEOUT_MS;
 
     this._proc = null;
     this._readyPromise = null;
@@ -52,6 +55,7 @@ export class AcpClient {
 
   get agentInfo() { return this._agentInfo; }
   get capabilities() { return this._capabilities; }
+  get supportsSystemPromptAppend() { return Boolean(this._capabilities?._meta?.antigravity?.systemPrompt?.append); }
   get isRunning() { return Boolean(this._proc && !this._proc.killed && this._proc.exitCode === null); }
 
   onSessionUpdate(listener) {
@@ -128,9 +132,19 @@ export class AcpClient {
   _failAllPending(err) {
     for (const [, entry] of this._pending) {
       clearTimeout(entry.timer);
+      if (entry.maxTimer) clearTimeout(entry.maxTimer);
       entry.reject(err);
     }
     this._pending.clear();
+  }
+
+  _touchPendingSession(sessionId) {
+    if (!sessionId) return;
+    for (const [, entry] of this._pending) {
+      if (entry.sessionId === sessionId && typeof entry.resetIdle === 'function') {
+        entry.resetIdle();
+      }
+    }
   }
 
   _onStdout(chunk) {
@@ -158,6 +172,7 @@ export class AcpClient {
       if (!entry) return;
       this._pending.delete(msg.id);
       clearTimeout(entry.timer);
+      if (entry.maxTimer) clearTimeout(entry.maxTimer);
       if (msg.error) {
         const err = new Error(msg.error.message || 'ACP JSON-RPC error');
         err.code = msg.error.code;
@@ -173,6 +188,7 @@ export class AcpClient {
     if (msg.method === 'session/update') {
       const sessionId = msg.params?.sessionId;
       const update = msg.params?.update;
+      if (sessionId) this._touchPendingSession(sessionId);
       if (sessionId && update) {
         for (const fn of this._updateListeners) {
           try { fn(sessionId, update); } catch { /* ignore */ }
@@ -190,6 +206,7 @@ export class AcpClient {
   _handleServerRequest(msg) {
     if (msg.method === 'session/request_permission') {
       const params = msg.params ?? {};
+      if (params.sessionId) this._touchPendingSession(params.sessionId);
       const picked = pickPermissionOption(params.options, this.permissionPolicy);
       const outcome = picked
         ? { outcome: 'selected', optionId: picked.optionId }
@@ -215,27 +232,42 @@ export class AcpClient {
     this._proc.stdin.write(`${JSON.stringify(obj)}\n`);
   }
 
-  _rawRequest(method, params, timeoutMs = DEFAULT_TIMEOUT_MS) {
+  _rawRequest(method, params, timeoutMs = DEFAULT_TIMEOUT_MS, opts = {}) {
     const id = this._nextId++;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this._pending.delete(id);
-        reject(new Error(`ACP request timeout: ${method} (${timeoutMs}ms)`));
-      }, timeoutMs);
-      this._pending.set(id, { resolve, reject, timer, method });
+      const sessionId = typeof opts.sessionId === 'string' ? opts.sessionId : null;
+      const maxTimeoutMs = Number(opts.maxTimeoutMs) > 0 ? Number(opts.maxTimeoutMs) : 0;
+      const entry = { resolve, reject, timer: null, maxTimer: null, method, sessionId, resetIdle: null };
+      const failTimeout = (labelMs) => {
+        if (!this._pending.delete(id)) return;
+        clearTimeout(entry.timer);
+        if (entry.maxTimer) clearTimeout(entry.maxTimer);
+        reject(new Error(`ACP request timeout: ${method} (${labelMs}ms)`));
+      };
+      const armIdle = () => {
+        clearTimeout(entry.timer);
+        entry.timer = setTimeout(() => failTimeout(timeoutMs), timeoutMs);
+      };
+      entry.resetIdle = sessionId ? armIdle : null;
+      armIdle();
+      if (maxTimeoutMs > timeoutMs) {
+        entry.maxTimer = setTimeout(() => failTimeout(maxTimeoutMs), maxTimeoutMs);
+      }
+      this._pending.set(id, entry);
       try {
         this._sendRaw({ jsonrpc: '2.0', id, method, params });
       } catch (err) {
-        clearTimeout(timer);
+        clearTimeout(entry.timer);
+        if (entry.maxTimer) clearTimeout(entry.maxTimer);
         this._pending.delete(id);
         reject(err);
       }
     });
   }
 
-  async request(method, params = {}, timeoutMs = DEFAULT_TIMEOUT_MS) {
+  async request(method, params = {}, timeoutMs = DEFAULT_TIMEOUT_MS, opts = {}) {
     await this.ensureReady();
-    return this._rawRequest(method, params, timeoutMs);
+    return this._rawRequest(method, params, timeoutMs, opts);
   }
 
   async notify(method, params = {}) {
@@ -248,8 +280,14 @@ export class AcpClient {
     return Array.isArray(res?.sessions) ? res.sessions : [];
   }
 
-  async newSession({ cwd, mcpServers = [] } = {}) {
-    return this.request('session/new', { cwd: cwd || this.cwd, mcpServers });
+  async newSession({ cwd, mcpServers = [], systemPromptAppend = '' } = {}) {
+    await this.ensureReady();
+    const params = { cwd: cwd || this.cwd, mcpServers };
+    const append = typeof systemPromptAppend === 'string' ? systemPromptAppend.trim() : '';
+    if (append && this.supportsSystemPromptAppend) {
+      params._meta = { antigravity: { systemPrompt: { append } } };
+    }
+    return this._rawRequest('session/new', params);
   }
 
   async loadSession({ sessionId, cwd, mcpServers = [] }) {
@@ -257,7 +295,12 @@ export class AcpClient {
   }
 
   async prompt({ sessionId, prompt }) {
-    return this.request('session/prompt', { sessionId, prompt }, PROMPT_TIMEOUT_MS);
+    return this.request(
+      'session/prompt',
+      { sessionId, prompt },
+      this.promptIdleTimeoutMs,
+      { sessionId, maxTimeoutMs: this.promptMaxTimeoutMs }
+    );
   }
 
   async cancel({ sessionId }) {

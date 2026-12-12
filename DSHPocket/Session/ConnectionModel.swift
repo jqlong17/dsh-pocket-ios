@@ -547,9 +547,24 @@ final class ConnectionModel {
 
     var lastArchivedSession: PocketSession?
 
-    /// 电脑端该会话的日志文件绝对路径（DSH 的磁盘布局：~/.dsh/sessionStore.sessions/--<cwd转义>--/<sessionId>/session.v4.jsonl.zstd）。
+    /// 电脑端该会话的日志文件绝对路径：优先使用服务端返回的真实 `logPath`（如 Antigravity `transcript.jsonl`），
+    /// 否则回退到 DSH 磁盘布局 `~/.dsh/sessionStore.sessions/--<cwd转义>--/<sessionId>/session.v4.jsonl.zstd`。
     var sessionLogPath: String? {
-        guard let session = sessionStore.selected, let cwd = session.cwd, cwd.hasPrefix("/") else { return nil }
+        guard let session = sessionStore.selected else { return nil }
+        if let latest = sessionStore.sessions.first(where: { $0.sessionId == session.sessionId }),
+           let serverLogPath = latest.logPath, !serverLogPath.isEmpty {
+            return serverLogPath
+        }
+        if let serverLogPath = session.logPath, !serverLogPath.isEmpty {
+            return serverLogPath
+        }
+        if session.sessionId.hasPrefix("desktop:") {
+            let convId = String(session.sessionId.dropFirst("desktop:".count))
+            if !convId.isEmpty, let cwd = session.cwd, cwd.hasPrefix("/") {
+                return "\(Self.homeDirectory(for: cwd))/.gemini/antigravity/brain/\(convId)/.system_generated/logs/transcript.jsonl"
+            }
+        }
+        guard let cwd = session.cwd, cwd.hasPrefix("/") else { return nil }
         let trimmed = String(cwd.dropFirst())
         let encoded = "--" + trimmed.replacingOccurrences(of: "/", with: "-") + "--"
         return "\(Self.homeDirectory(for: cwd))/.dsh/sessionStore.sessions/\(encoded)/\(session.sessionId)/session.v4.jsonl.zstd"
