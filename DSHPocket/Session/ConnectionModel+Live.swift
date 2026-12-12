@@ -314,18 +314,22 @@ extension ConnectionModel {
             isLoadingConversation = false
             activeConversation?.trimMessages(to: Self.inSessionMessageLimit)
             noteLoadFinished(source: "snapshot", conversation: conversation)
+            requestScrollToBottom()
         case .messages(let dshMessages):
             let beforeCount = messages.count
             mergeMessages(settleQuestionReplies(in: dshMessages).map(Self.pocketMessage(from:)))
             isLoadingConversation = false
             if isLoadingOlder {
                 isLoadingOlder = false
-                olderLoadTick += 1
+                let added = max(0, messages.count - beforeCount)
                 if let conversation = activeConversation {
                     conversation.olderLoadSuccesses += 1
-                    conversation.olderLoadLastAdded = max(0, messages.count - beforeCount)
+                    conversation.olderLoadLastAdded = added
                     conversation.olderLoadLastAt = Date()
-                    conversation.olderLoadLastResult = "ok +\(conversation.olderLoadLastAdded)"
+                    conversation.olderLoadLastResult = "ok +\(added)"
+                }
+                if added > 0 {
+                    olderLoadTick += 1
                 }
             }
             // 只保留最近 N 条（保最新、裁最旧）。
@@ -337,7 +341,11 @@ extension ConnectionModel {
             hasMoreOlder = more
             if isLoadingOlder {
                 isLoadingOlder = false
-                olderLoadTick += 1
+                if let conversation = activeConversation {
+                    conversation.olderLoadLastAdded = 0
+                    conversation.olderLoadLastAt = Date()
+                    conversation.olderLoadLastResult = more ? "has_more" : "reached_oldest"
+                }
             }
             recordDiagnostic("历史分页：\(more ? "还有更早消息" : "已到最早")")
         case .step(let step):
