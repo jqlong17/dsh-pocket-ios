@@ -857,13 +857,31 @@ async function tailscale(args) {
     })
     return stdout
   } catch (error) {
-    await logLine(`exec ${args.join(' ')} failed: ${error?.code ?? ''} ${error?.message ?? error}`)
+    // 失败时必须留下可诊断的字段：超时/被杀时 code 为空，
+    // 只看 "Command failed" 根本分不清是「Tailscale 起不来」还是「参数错了」。
+    const detail = [
+      `code=${error?.code ?? '-'}`,
+      `signal=${error?.signal ?? '-'}`,
+      `killed=${error?.killed ?? '-'}`,
+      `timeout=${error?.killed && !error?.signal ? 'yes' : 'no'}`
+    ].join(' ')
+    const stderr = String(error?.stderr ?? '').trim().slice(0, 300)
+    await logLine(`exec ${args.join(' ')} failed: ${detail} ${error?.message ?? error}${stderr ? ` | stderr: ${stderr}` : ''}`)
     throw error
   }
 }
 
 /**
- * 确保 `tailscale serve` 已把本插件的 3091 入口发布到 tailnet。
+ * 确保 `tailscale serve` 已把本插件的稳定入口发布到 tailnet。
+ *
+ * 端口拓扑（2026-12-12 实测核对，别再搞混）：
+ *   - DSH web：`ctx.webServer.port`，动态、只监听 127.0.0.1（本机曾为 49423）
+ *   - 本插件稳定代理：`proxyPort`，监听 0.0.0.0，端口持久化在 proxy-port
+ *   - tailscale serve：必须指向 **稳定代理端口**（proxyPort）
+ *
+ * 为什么不能指 ctx.webServer.port：那是宿主每次启动重新分配的端口，
+ * 而且只监听回环；serve 指过去会在下次重启后变成「域名指向死端口」。
+ * 稳定代理的存在意义就是让 serve 有一个不变的落点。
  *
  * 手机要通过 `https://<机器>.xxx.ts.net` 访问，而 `tailscale serve` 就是把
  * `127.0.0.1:3091` 暴露出去的那一步。以前让用户自己开终端敲，但
