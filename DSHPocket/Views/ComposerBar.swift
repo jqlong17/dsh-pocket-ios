@@ -17,6 +17,7 @@ struct ComposerBar: View {
     @Binding var showingPhotoPicker: Bool
     @Binding var showingCamera: Bool
     var focused: FocusState<Bool>.Binding
+    @State private var previewingDraftIndex: Int? = nil
 
     /// 加号、输入框、发送三者统一高度。
     static let controlHeight: CGFloat = 36
@@ -90,11 +91,18 @@ struct ComposerBar: View {
     private var draftImagesRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(model.draftImages) { image in
+                ForEach(Array(model.draftImages.enumerated()), id: \.element.id) { index, image in
                     ZStack(alignment: .topTrailing) {
-                        Image(uiImage: image.uiImage).resizable().scaledToFill()
-                            .frame(width: 64, height: 64)
-                            .clipShape(RoundedRectangle(cornerRadius: PocketTheme.Radius.chip, style: .continuous))
+                        Button {
+                            focused.wrappedValue = false
+                            previewingDraftIndex = index
+                        } label: {
+                            Image(uiImage: image.uiImage).resizable().scaledToFill()
+                                .frame(width: 64, height: 64)
+                                .clipShape(RoundedRectangle(cornerRadius: PocketTheme.Radius.chip, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L10n.t("预览图片"))
                         Button {
                             model.removeDraftImage(id: image.id)
                         } label: {
@@ -105,6 +113,15 @@ struct ComposerBar: View {
                     }
                 }
             }.padding(.horizontal).padding(.top, 6)
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { previewingDraftIndex != nil && !model.draftImages.isEmpty },
+            set: { if !$0 { previewingDraftIndex = nil } }
+        )) {
+            let entries = model.draftImages.map {
+                FullscreenEntry(id: "draft-\($0.id.uuidString)", source: nil, preview: $0.uiImage)
+            }
+            FullscreenImageViewer(entries: entries, startIndex: previewingDraftIndex ?? 0)
         }
     }
 

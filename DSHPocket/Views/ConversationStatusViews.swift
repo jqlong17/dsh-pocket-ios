@@ -101,8 +101,8 @@ struct ConversationActivityBar: View {
             }
             if model.isTurnRunning {
                 // 生成状态放在输入栏上方左侧：等待时视线就在这里。
-                HStack(spacing: 6) {
-                    ProgressView().scaleEffect(0.6).frame(width: 12, height: 12)
+                HStack(spacing: 8) {
+                    PobAvatarView(mood: .thinking, size: 20, cornerRadius: 5)
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         Text("\(L10n.t("深度求索中")) · \(elapsed(since: model.turnStartedAt, now: context.date))")
                             .layoutDebug("C11", text: LayoutDebug.font(.footnote))
@@ -208,8 +208,17 @@ struct ConversationListHeader: View {
                 retryRow
             }
             if showsStartHint {
-                ContentUnavailableView(L10n.t("开始对话"), systemImage: "text.bubble",
-                                       description: Text(L10n.t("发送第一条消息。")))
+                VStack(spacing: 14) {
+                    PobAvatarView(mood: .happy, style: .creamBrandBadge, size: 54, cornerRadius: 14)
+                    Text(L10n.t("开始对话"))
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                    Text(L10n.t("发送第一条消息。"))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, topPadding + 16)
             }
         }
     }

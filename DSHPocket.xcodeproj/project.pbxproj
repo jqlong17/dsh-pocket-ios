@@ -45,6 +45,7 @@
 		D1CFA11E0000000000000018 /* DiagnosticSamples.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E0000000000000017 /* DiagnosticSamples.swift */; };
 		D1CFA11E000000000000001A /* ConnectScanCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E0000000000000019 /* ConnectScanCard.swift */; };
 		D1CFA11E000000000000001C /* ConnectHeaderCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E000000000000001B /* ConnectHeaderCard.swift */; };
+		D1CFA11E0000000000000A1C /* PobAvatarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E0000000000000A1B /* PobAvatarView.swift */; };
 		D1CFA11E0000000000000050 /* PendingSendStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E000000000000004F /* PendingSendStatusView.swift */; };
 		D1CFA11E000000000000001E /* QuestionInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CFA11E000000000000001D /* QuestionInbox.swift */; };
 		A990B0010000000000000002 /* ApprovalInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = A990B0010000000000000001 /* ApprovalInbox.swift */; };
@@ -209,6 +210,7 @@
 		D1CFA11E0000000000000017 /* DiagnosticSamples.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticSamples.swift; sourceTree = "<group>"; };
 		D1CFA11E0000000000000019 /* ConnectScanCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectScanCard.swift; sourceTree = "<group>"; };
 		D1CFA11E000000000000001B /* ConnectHeaderCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectHeaderCard.swift; sourceTree = "<group>"; };
+		D1CFA11E0000000000000A1B /* PobAvatarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PobAvatarView.swift; sourceTree = "<group>"; };
 		D1CFA11E000000000000004F /* PendingSendStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PendingSendStatusView.swift; sourceTree = "<group>"; };
 		D1CFA11E000000000000001D /* QuestionInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionInbox.swift; sourceTree = "<group>"; };
 		A990B0010000000000000001 /* ApprovalInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalInbox.swift; sourceTree = "<group>"; };
@@ -543,6 +545,7 @@
 				D1CFA11E000000000000002B /* ConversationStatusViews.swift */,
 				D1CFA11E0000000000000039 /* LaunchPlaceholder.swift */,
 				D1CFA11E000000000000001B /* ConnectHeaderCard.swift */,
+				D1CFA11E0000000000000A1B /* PobAvatarView.swift */,
 				FAA9BC74A81D648A2199324B /* FullscreenImageViewer.swift */,
 				D1CFA11E0000000000000045 /* WorkspacePickerSheet.swift */,
 				D1CFA11E0000000000000047 /* WorkspaceDragModifier.swift */,
@@ -760,6 +763,7 @@
 				D1CFA11E0000000000000018 /* DiagnosticSamples.swift in Sources */,
 				D1CFA11E000000000000001A /* ConnectScanCard.swift in Sources */,
 				D1CFA11E000000000000001C /* ConnectHeaderCard.swift in Sources */,
+				D1CFA11E0000000000000A1C /* PobAvatarView.swift in Sources */,
 				22CEEF6086235C79AF9AFB38 /* ConnectionModel+Demo.swift in Sources */,
 				CD7E0C3CD0CBAE04D3964B67 /* ConnectionModel+Endpoints.swift in Sources */,
 				92DA97E13258E82377C0946D /* OnboardingView.swift in Sources */,

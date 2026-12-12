@@ -230,8 +230,12 @@ struct ConversationView: View {
                 )
                 // 视图刚出现时先补滚一次（打开会话的 tick 可能早于 onChange 订阅）。
                 .onAppear {
-                    // 进页面不再手动滚：ScrollView 已用 .defaultScrollAnchor(.bottom) 定位。
-                    // 两者叠加会先手动滚一次、锚点再校正一次，肉眼就是「贴到超出底部」的过冲。
+                    // 刚进入会话的 1.2s 内禁止自动翻更早历史，彻底防止首帧 topOffset==0 误触发。
+                    olderCooldownUntil = Date().addingTimeInterval(1.2)
+                    // 若已有缓存消息且用户未上滑，补一次贴底兜底（防空态转满屏时 defaultScrollAnchor(.bottom) 失效）。
+                    if !model.messages.isEmpty, !hasSwipedUp {
+                        scrollToBottom(proxy: proxy, force: true)
+                    }
 #if DEBUG
                     if DebugLaunch.expandSteps {
                         expandedGroupIDs = Set(model.stepGroups.map(\.id))
@@ -275,9 +279,9 @@ struct ConversationView: View {
         }
 #endif
         .onChange(of: model.scrollToBottomTick) { _, _ in
-                    // 已经贴底就不用再滚：再滚一次会和 defaultScrollAnchor(.bottom) 叠加，出现过冲。
-                    guard !isAtBottom else { return }
-                    scrollToBottom(proxy: proxy)
+                    // 只要用户未主动上滑且未按住屏幕，就确保贴底（不能用初始为 true 的 isAtBottom 吞掉首次快照贴底）。
+                    guard !hasSwipedUp, !userDragging else { return }
+                    scrollToBottom(proxy: proxy, force: true)
                 }
                 .onChange(of: model.messages.count) { oldCount, newCount in
                     timingLog("ui_messages_changed old=\(oldCount) new=\(newCount)")
@@ -311,11 +315,14 @@ struct ConversationView: View {
                 }
                 .onChange(of: model.olderLoadTick) { _, _ in
                     olderCooldownUntil = Date().addingTimeInterval(1.5)
-                    // 加载完一律把「加载前看到的那条」锚回顶部。
-                    // 以前在「已经在顶部」时直接 return，新内容会把视口往下推，
-                    // 用户看到画面突然一跳（2026-11-22 反馈：焦点位置应该不变）。
-                    guard let anchor = model.olderAnchorID else { return }
+                    let added = model.activeConversation?.olderLoadLastAdded ?? 0
+                    guard ScrollFollowPolicy.shouldAnchorAfterOlderLoad(
+                        addedCount: added,
+                        hasSwipedUp: hasSwipedUp,
+                        followsLatest: followsLatest
+                    ), let anchor = model.olderAnchorID else { return }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        guard !followsLatest, hasSwipedUp else { return }
                         proxy.scrollTo(anchor, anchor: .top)
                     }
                 }
@@ -336,11 +343,15 @@ struct ConversationView: View {
                     }
                 }
                 .pocketScrollGeometryChange(.topOffset) { topOffset in
-                    guard topOffset < 80,
-                          model.hasMoreOlder,
-                          !model.isLoadingOlder,
-                          !model.messages.isEmpty,
-                          Date() >= olderCooldownUntil else { return }
+                    guard ScrollFollowPolicy.shouldTriggerLoadOlder(
+                        topOffset: topOffset,
+                        hasMoreOlder: model.hasMoreOlder,
+                        isLoadingOlder: model.isLoadingOlder,
+                        hasMessages: !model.messages.isEmpty,
+                        hasSwipedUp: hasSwipedUp,
+                        followsLatest: followsLatest,
+                        inCooldown: Date() < olderCooldownUntil
+                    ) else { return }
                     olderCooldownUntil = Date().addingTimeInterval(1.5)
                     model.loadOlderMessages()
                 }

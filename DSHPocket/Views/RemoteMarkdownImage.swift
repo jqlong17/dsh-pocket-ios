@@ -32,7 +32,7 @@ struct RemoteMarkdownImage: View {
     var body: some View {
         Group {
             if let image {
-                Image(uiImage: image).resizable().scaledToFill()
+                Image(uiImage: image).resizable().scaledToFit()
             } else if failed {
                 HStack(spacing: 6) {
                     Image(systemName: "photo").foregroundStyle(.secondary)
@@ -48,7 +48,7 @@ struct RemoteMarkdownImage: View {
                 .frame(width: 200, height: 120)
             }
         }
-        .frame(maxWidth: 240)
+        .frame(maxWidth: 280, maxHeight: 260)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture {
@@ -74,7 +74,7 @@ struct RemoteMarkdownImage: View {
             FullscreenImageViewer(entries: entries, startIndex: index)
         }
         .overlay(alignment: .bottomLeading) {
-            if let caption, !caption.isEmpty {
+            if image != nil, let caption, !caption.isEmpty {
                 Text(caption)
                     .font(.caption2)
                     .foregroundStyle(.white)

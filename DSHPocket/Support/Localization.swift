@@ -299,6 +299,7 @@ enum L10n {
         "布局": "Layout",
         "时": "h",
         "图片": "Image",
+        "预览图片": "Preview image",
         "已复制整条消息": "Copied the whole message",
         "双击收起过程": "Double-tap to collapse the process",
         "双击展开过程": "Double-tap to expand the process",

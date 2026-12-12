@@ -15,11 +15,7 @@ struct ConnectHeaderCard: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "point.3.connected.trianglepath.dotted")
-                .font(.title3.weight(.medium))
-                .foregroundStyle(brand)
-                .frame(width: 38, height: 38)
-                .background(brand.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+            PobAvatarView(mood: .idle, style: .creamBrandBadge, size: 40, cornerRadius: 10, animateWhenIdle: true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(L10n.t("连接你的 DSH")).font(.headline)
             }

@@ -285,15 +285,19 @@ struct ConnectedView: View {
                 let finishedAwaiting = model.finishedAwaitingSessionIds.contains(session.sessionId)
                 let needsApproval = model.approvalInbox.hasPending(forSessionId: session.sessionId)
                 let isPinned = model.sessionStore.pinnedSessionIds.contains(session.sessionId)
+                let avatarMood = PobAvatarMotionEngine.mood(
+                    running: session.running,
+                    finishedAwaiting: finishedAwaiting,
+                    needsApproval: needsApproval
+                )
                 NavigationLink(value: session) {
                     HStack(spacing: 12) {
-                        Image(systemName: needsApproval ? "exclamationmark.shield.fill" : (session.running ? "ellipsis.bubble.fill" : (finishedAwaiting ? "bell.badge.fill" : "bubble.left")))
-                            .font(.body)
-                            .foregroundStyle(needsApproval ? .orange : (session.running ? .green : (finishedAwaiting ? .red : .secondary)))
-                            .frame(width: PocketChrome.listIconSize, height: PocketChrome.listIconSize)
-                            .background((needsApproval ? Color.orange.opacity(0.14) : Color.secondary.opacity(0.10)),
-                                        in: RoundedRectangle(cornerRadius: PocketChrome.listIconRadius, style: .continuous))
-                            .layoutDebug("S2")
+                        PobAvatarView(
+                            mood: avatarMood,
+                            size: PocketChrome.listIconSize,
+                            cornerRadius: PocketChrome.listIconRadius
+                        )
+                        .layoutDebug("S2")
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 5) {
                                 Text(session.displayTitle).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
