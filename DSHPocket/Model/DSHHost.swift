@@ -31,8 +31,18 @@ struct DSHHost: Codable, Identifiable, Hashable {
     /// 实例自报「端口被占用、已换端口」。UI 必须显示，扫码前要二次确认（Issue #1）。
     var degraded: Bool = false
     var degradedReason: String? = nil
+    /// 服务类型：`dsh` 或 `acp`（老数据为 nil，自动按 instanceId / machine 推断）。
+    var kind: String? = nil
 
-    var displayName: String { name.isEmpty ? endpoints.first?.displayName ?? "DSH" : name }
+    /// 是否为 Antigravity / ACP 桥接主机（与 DSH 主机分开展示和命名）。
+    var isAcp: Bool {
+        if kind?.lowercased() == "acp" { return true }
+        if let id = instanceId, id.hasPrefix("agy-acp-") { return true }
+        if let m = machine?.lowercased(), m.contains("antigravity") { return true }
+        return false
+    }
+
+    var displayName: String { name.isEmpty ? endpoints.first?.displayName ?? (isAcp ? L10n.t("反重力") : "DSH") : name }
 
     /// 最近用过的那条地址（探针/自动选路之外的兜底）。
     var preferredEndpoint: SavedEndpoint? {
@@ -88,6 +98,15 @@ extension DSHHost {
         }
         // 当前最常用的排前面：用户大多数时候只有一两台，顺序影响点击距离。
         return hosts.sorted { $0.lastUsedAt > $1.lastUsedAt }
+    }
+
+    /// 生成 Antigravity（ACP）主机默认名：反重力 1、反重力 2……（英文为 Antigravity 1、2……）。
+    static func nextAcpName(existing hosts: [DSHHost]) -> String {
+        let prefix = L10n.t("反重力")
+        let used = Set(hosts.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) })
+        var n = 1
+        while used.contains("\(prefix) \(n)") || used.contains("\(prefix)\(n)") { n += 1 }
+        return "\(prefix) \(n)"
     }
 
     private static func nextName(used: inout Set<String>) -> String {

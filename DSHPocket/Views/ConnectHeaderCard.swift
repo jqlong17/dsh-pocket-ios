@@ -8,7 +8,7 @@ import SwiftUI
 /// 内容仍是纯展示，只有「使用说明」链接一个外部依赖。
 struct ConnectHeaderCard: View {
     /// 使用说明文档地址。
-    static let usageDocURL = URL(string: "https://dsh-pocket.docs.notta.uk")!
+    static let usageDocURL = URL(string: "https://dsh-pocket.pobbot.com/docs")!
 
     private var brand: Color { PocketTheme.brand }
     private var card: Color { Color(uiColor: .secondarySystemGroupedBackground) }

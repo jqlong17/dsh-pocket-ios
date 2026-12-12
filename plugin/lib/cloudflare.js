@@ -96,16 +96,18 @@ export async function ensureCloudflaredBinary({ onPhase = () => {}, signal } = {
  */
 export class CloudflareTunnel {
   /**
-   * @param {{ port: number, log?: (line: string) => void }} options
+   * @param {{ port: number, named?: { address: string, args?: string[]|null, external?: boolean }|null, log?: (line: string) => void }} options
    */
-  constructor({ port, log = () => {} }) {
+  constructor({ port, named = null, log = () => {} }) {
     this.port = port
+    this.named = named
     this.log = log
     this.child = null
     this.url = null
     this.state = 'idle'   // idle | starting | ready | error
     this.error = null
     this.buffer = ''
+    this.retryAfter = 0
   }
 
   /**
@@ -127,10 +129,18 @@ export class CloudflareTunnel {
   async #doStart() {
     await this.stop()
 
+    // 外部自管固定域名：用户已在本机自行跑着 cloudflared，不需要插件拉起子进程。
+    if (this.named && this.named.external && this.named.address) {
+      this.url = this.named.address
+      this.state = 'ready'
+      this.error = null
+      this.phase = null
+      this.retryAfter = 0
+      this.log(`cloudflared 外部固定域名就绪: ${this.url}`)
+      return this.url
+    }
+
     // 首次使用会自动下载（约 20MB，多源 + 分块）；已装则直接复用
-    // 只有**真的没缓存**才算「定位/下载」；缓存命中直接进入启动。
-    // 否则面板每次重启都显示「正在下载 cloudflared」，其实二进制早就在本地
-    // （2026-11-25 用户反馈「为什么每次重启都要重新下载」）。
     this.phase = (await findCloudflared()) ? 'starting' : 'locating'
     let bin
     try {
@@ -146,45 +156,63 @@ export class CloudflareTunnel {
       throw error
     }
 
+    this.stopping = false
     this.state = 'starting'
     this.error = null
     this.buffer = ''
     this.url = null
 
-    const child = spawn(bin, [
-      'tunnel',
-      '--url', `http://127.0.0.1:${this.port}`,
-      '--no-autoupdate',
-    ], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const isNamed = Boolean(this.named && Array.isArray(this.named.args) && this.named.args.length > 0)
+    const spawnArgs = isNamed
+      ? this.named.args
+      : ['tunnel', '--url', `http://127.0.0.1:${this.port}`, '--no-autoupdate']
+    const child = spawn(bin, spawnArgs, { stdio: ['ignore', 'pipe', 'pipe'] })
     this.child = child
 
     const url = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        reject(new Error(`cloudflared ${READY_TIMEOUT_MS / 1000} 秒内没有给出地址`))
+        const tail = this.buffer.trim().split('\n').slice(-4).join(' | ')
+        if (tail) this.log(`cloudflared 启动超时日志: ${tail}`)
+        reject(new Error(`cloudflared ${READY_TIMEOUT_MS / 1000} 秒内没有就绪`))
       }, READY_TIMEOUT_MS)
 
       const onChunk = (chunk) => {
         const text = String(chunk)
         this.buffer = (this.buffer + text).slice(-8000)   // 只留尾部，避免无限增长
-        const found = extractQuickTunnelUrl(this.buffer)
-        if (found) {
-          clearTimeout(timer)
-          resolve(found)
+        if (isNamed) {
+          if (/Registered tunnel connection/i.test(this.buffer)) {
+            clearTimeout(timer)
+            resolve(this.named.address)
+          }
+        } else {
+          const found = extractQuickTunnelUrl(this.buffer)
+          if (found) {
+            clearTimeout(timer)
+            resolve(found)
+          }
         }
       }
       child.stdout?.on('data', onChunk)
-      child.stderr?.on('data', onChunk)   // cloudflared 把地址打在 stderr
+      child.stderr?.on('data', onChunk)   // cloudflared 把地址与状态打在 stderr
 
       child.once('error', (err) => {
         clearTimeout(timer)
         reject(err)
       })
-      child.once('exit', (code) => {
+      child.once('exit', (code, signal) => {
         clearTimeout(timer)
-        // 主动 stop() 时也会触发 exit——那不是失败，不能 reject。
-        // 之前没区分，导致每次切模式都记一条 "cloudflared 退出，code=null" 的假失败。
-        if (this.stopping) return
-        reject(new Error(`cloudflared 退出，code=${code}`))
+        if (this.stopping) {
+          resolve(null)
+          return
+        }
+        const tail = this.buffer.trim().split('\n').slice(-4).join(' | ')
+        if (tail) this.log(`cloudflared 异常退出日志: ${tail}`)
+        if (/status 429|Tunnelstore request failed/i.test(this.buffer)) {
+          this.retryAfter = Date.now() + 60_000
+          reject(new Error('Cloudflare 临时隧道触发限流（429），请 1–2 分钟后再试，或改用「固定域名」/「局域网」/「Tailscale」'))
+          return
+        }
+        reject(new Error(`cloudflared 退出，code=${code ?? signal ?? 'unknown'}`))
       })
     }).catch((err) => {
       this.state = 'error'
@@ -192,6 +220,11 @@ export class CloudflareTunnel {
       throw err
     })
 
+    if (!url) {
+      if (this.state === 'starting') this.state = 'idle'
+      return null
+    }
+    this.retryAfter = 0
     this.url = url
     this.state = 'ready'
     this.log(`cloudflared 就绪: ${url}`)
@@ -201,34 +234,41 @@ export class CloudflareTunnel {
   /** 停掉子进程。幂等。 */
   async stop() {
     this.stopping = true
-    const child = this.child
-    this.child = null
-    this.url = null
-    if (this.state !== 'error') this.state = 'idle'
-    if (!child) return
     try {
-      child.kill('SIGTERM')
-      // 给它 2 秒优雅退出，超时强杀
-      const killed = await Promise.race([
-        new Promise((resolve) => child.once('exit', () => resolve(true))),
-        new Promise((resolve) => setTimeout(() => resolve(false), 2000)),
-      ])
-      if (!killed) child.kill('SIGKILL')
-    } catch { /* 已经死了 */ }
-    this.stopping = false
+      const child = this.child
+      this.child = null
+      this.url = null
+      if (this.state !== 'error') this.state = 'idle'
+      if (!child) return
+      try {
+        child.kill('SIGTERM')
+        // 给它 2 秒优雅退出，超时强杀
+        const killed = await Promise.race([
+          new Promise((resolve) => child.once('exit', () => resolve(true))),
+          new Promise((resolve) => setTimeout(() => resolve(false), 2000)),
+        ])
+        if (!killed) child.kill('SIGKILL')
+      } catch { /* 已经死了 */ }
+    } finally {
+      // 无论 child 是否存在都必须复位 stopping，否则下次 start 的 exit 监听会误判为「主动停止」而永不 settle。
+      this.stopping = false
+    }
   }
 
   /** 状态快照（不启动）。 */
   status() {
-    // 进程已经退出、但状态还停在 ready 的情况真会发生：DSH 被 kill -9 重启时
-    // 子进程成了孤儿（或被系统清理），插件内存里却还是「隧道已就绪」。
-    // 不修正的话 modeStatus 会一直返回一个连不上的地址，用户扫码后一头雾水
-    // （2026-11-15 服务器上实测：杀光 cloudflared 后 cli.pair 仍返回旧域名）。
-    if (this.state === 'ready' && this.child && this.child.exitCode !== null) {
+    if ((this.state === 'ready' || this.state === 'starting') && this.child && this.child.exitCode !== null && !this.startingPromise) {
       this.state = 'idle'
       this.url = null
       this.child = null
     }
-    return { state: this.state, url: this.url, error: this.error, phase: this.phase ?? null, phaseDetail: this.phaseDetail ?? null }
+    return {
+      state: this.state,
+      url: this.url,
+      error: this.error,
+      phase: this.phase ?? null,
+      phaseDetail: this.phaseDetail ?? null,
+      retryAfter: this.retryAfter || 0,
+    }
   }
 }

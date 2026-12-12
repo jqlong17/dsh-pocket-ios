@@ -11,6 +11,14 @@ import Observation
 ///   这样「改连接不会碰到发送」的边界才成立（spec/12）。
 /// - 持久化仍在调用方做（`+Connect` 里保存地址），本类型不碰 UserDefaults，
 ///   否则单独测试时会被真实偏好污染。
+/// 触发 DSH Pocket Pro 升级弹窗的具体场景。
+enum ProGateReason: String, Identifiable {
+    case multiHost
+    case acpBridge
+    case upgrade
+    var id: String { rawValue }
+}
+
 @Observable
 final class ConnectionState {
     /// 服务器地址（`http(s)://host:port`）。启动时从偏好恢复，修改后由调用方落盘。
@@ -29,6 +37,18 @@ final class ConnectionState {
     var errorMessage: String?
     /// 扫到/输入的地址不可用，界面要给「重新扫码」入口。
     var addressNeedsRescan = false
+    /// 正在切换到的主机 id（连接页与设置页共享；点另一台主机时立刻抢占，不再锁死点击）。
+    var switchingHostId: String?
+    /// 当前正在展示的 Pro 升级弹窗原因（nil 表示不展示）。
+    var activeProPaywall: ProGateReason?
+    /// 解锁 Pro 后自动续跑的挂起动作（例如完成刚才那次切主机）。
+    @ObservationIgnored var pendingProAction: (() -> Void)?
+    /// 本次连接目标的服务类型（`/dsh-pocket-ios/whoami` 返回的 `dsh` / `acp`）。
+    @ObservationIgnored var currentServiceKind: String?
+    /// 递增的连接意图代次：每次手动切换都会 +1，使挂起中的旧恢复/旧切换立即失效且不回写状态。
+    @ObservationIgnored var connectionEpoch: UInt64 = 0
+    @ObservationIgnored var activeSwitchTask: Task<Bool, Never>?
+    @ObservationIgnored var activeRestoreTask: Task<Void, Never>?
 
     init(serverAddress: String) {
         self.serverAddress = serverAddress

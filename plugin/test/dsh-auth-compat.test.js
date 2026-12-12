@@ -148,8 +148,9 @@ test('DAC06: index.js and acp/cli.js wire DSH 0.2.3 auth compatibility and Tails
   const authUrlCalls = indexSrc.match(/resolveAuthenticatedUrl\s*\(/g) ?? []
   assert.equal(authUrlCalls.length, 3, 'pair, login, and refresh must all call resolveAuthenticatedUrl')
 
-  // Protected RPC gate uses checkConnectionAuthRejection and both webServer routes declare auth policy
-  assert.ok(indexSrc.includes('checkConnectionAuthRejection(connection, req)'))
+  // Protected RPC gate uses checkConnectionAuthRejection with optional connection.authentication scope
+  assert.ok(indexSrc.includes('checkConnectionAuthRejection(authConnection, req)'))
+  assert.ok(indexSrc.includes("'connection.authentication'"), 'index.js must inject optional connection.authentication scope for DSH 0.3.0+ admit(req)')
   assert.ok(indexSrc.includes("auth: 'anonymous'"), 'PLUGIN_CHANNEL must declare auth: anonymous for DSH 0.2.3')
   assert.ok(indexSrc.includes("isAnonymousChannelPath(authReq?.url?.pathname, CHANNEL) ? 'anonymous' : 'required'"))
 

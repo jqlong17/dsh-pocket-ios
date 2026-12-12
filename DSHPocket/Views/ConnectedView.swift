@@ -24,9 +24,8 @@ struct ConnectedView: View {
     @State private var renamingSession: PocketSession?
     @State private var didAutoOpen = false
     @State private var searchText = ""
+    @State private var isSearching = false
     @State private var showsWorkspacePicker = false
-    /// 插件面板入口（会话列表页）。详情页也有一个，两处都通向同一个面板。
-    @State private var showingPlugins = false
     /// 记忆是否开启：决定长按菜单里是否出现「生成记忆」。
     @State private var memoryEnabled = false
     /// 记忆 tab 是否显示；关闭时不显示长按菜单里的记忆入口。
@@ -125,33 +124,46 @@ struct ConnectedView: View {
         }
     }
 
-    /// 底部搜索条：左边输入，右边放大镜。输入即筛，按钮用来收起键盘。
+    /// 顶部折叠搜索条：点右上角放大镜展开，输入即筛，点「取消」清空并收起。
     private var searchBar: some View {
         HStack(spacing: 8) {
-            TextField(L10n.t("搜索会话"), text: $searchText)
-                .layoutDebug("S9", text: LayoutDebug.font(.body))
-                .focused($searchFocused)
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .frame(minHeight: 36)
-                .pocketSystemGlassField(cornerRadius: 18)
-                .accessibilityIdentifier("session-search-field")
-            Button {
-                searchFocused = false
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.subheadline.weight(.semibold))
-                    .pocketSystemGlassCircle(size: 36)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").font(.subheadline).foregroundStyle(.secondary)
+                TextField(L10n.t("搜索会话"), text: $searchText)
+                    .layoutDebug("S9", text: LayoutDebug.font(.body))
+                    .focused($searchFocused)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .accessibilityIdentifier("session-search-field")
+                if !searchText.isEmpty {
+                    Button { searchText = "" } label: {
+                        Image(systemName: "xmark.circle.fill").font(.subheadline).foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.t("清除"))
+                }
             }
-            .accessibilityLabel(L10n.t("搜索会话"))
-            .accessibilityIdentifier("session-search-button")
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .frame(minHeight: 36)
+            .pocketSystemGlassField(cornerRadius: 18)
+            Button(L10n.t("取消")) { closeSearch() }
+                .font(.subheadline)
+                .foregroundStyle(PocketChrome.brandText)
         }
-        .padding(.horizontal)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 16).padding(.vertical, 8)
         .background(.bar)
+        .transition(.move(edge: .top).combined(with: .opacity))
+    }
+
+    private func openSearch() {
+        withAnimation(PocketMotion.animation(.snappy(duration: 0.22))) { isSearching = true }
+        Task { @MainActor in searchFocused = true }
+    }
+
+    private func closeSearch() {
+        searchFocused = false
+        withAnimation(PocketMotion.animation(.snappy(duration: 0.2))) { searchText = ""; isSearching = false }
     }
 
     /// 会话行副标题：状态优先，空闲时显示「最后一次对话的时间」。
@@ -171,6 +183,7 @@ struct ConnectedView: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
         List {
             if model.isDemoMode && !hideDemoBanner {
                 Section {
@@ -285,19 +298,15 @@ struct ConnectedView: View {
                 let finishedAwaiting = model.finishedAwaitingSessionIds.contains(session.sessionId)
                 let needsApproval = model.approvalInbox.hasPending(forSessionId: session.sessionId)
                 let isPinned = model.sessionStore.pinnedSessionIds.contains(session.sessionId)
-                let avatarMood = PobAvatarMotionEngine.mood(
-                    running: session.running,
-                    finishedAwaiting: finishedAwaiting,
-                    needsApproval: needsApproval
-                )
                 NavigationLink(value: session) {
                     HStack(spacing: 12) {
-                        PobAvatarView(
-                            mood: avatarMood,
-                            size: PocketChrome.listIconSize,
-                            cornerRadius: PocketChrome.listIconRadius
-                        )
-                        .layoutDebug("S2")
+                        Image(systemName: needsApproval ? "exclamationmark.shield.fill" : (session.running ? "ellipsis.bubble.fill" : (finishedAwaiting ? "bell.badge.fill" : "bubble.left")))
+                            .font(.body)
+                            .foregroundStyle(needsApproval ? .orange : (session.running ? .green : (finishedAwaiting ? .red : .secondary)))
+                            .frame(width: PocketChrome.listIconSize, height: PocketChrome.listIconSize)
+                            .background((needsApproval ? Color.orange.opacity(0.14) : Color.secondary.opacity(0.10)),
+                                        in: RoundedRectangle(cornerRadius: PocketChrome.listIconRadius, style: .continuous))
+                            .layoutDebug("S2")
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 5) {
                                 Text(session.displayTitle).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
@@ -388,6 +397,8 @@ struct ConnectedView: View {
             }
         }
         .listStyle(.plain)
+        .contentMargins(.bottom, PocketTabChromeMetrics.listBottomPadding, for: .scrollContent)
+        .clipped()
         .overlay { if model.sessionStore.isLoadingSessions { ProgressView() } }
         .overlay(alignment: .bottom) {
             if model.lastArchivedSession != nil {
@@ -395,13 +406,24 @@ struct ConnectedView: View {
             }
         }
         .refreshable { await model.loadSessions() }
+        // 与设置 Tab 保持一致：让 List 严格终止在底栏上方，分割线与悬浮玻璃 TabBar 之间留出呼吸缓冲。
+        VStack(spacing: 0) {
+            Divider().opacity(0.55)
+            Color.clear.frame(height: PocketTabChromeMetrics.tabBarTopCushion)
+        }
+        .frame(maxWidth: .infinity)
+        .background(.bar, ignoresSafeAreaEdges: .bottom)
+        }
         // 报错被下一条覆盖时回到收起态：旧文案的展开状态会让人误读成「新错误已展开」。
         .onChange(of: model.connection.errorMessage) { _, _ in showsErrorDetail = false }
-        .safeAreaInset(edge: .bottom) { searchBar }
-        // 搜索框在底部固定条里，不在 List 内部，scrollDismissesKeyboard 管不到；
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if isSearching {
+                searchBar
+            }
+        }
+        // 搜索框不在 List 内部，scrollDismissesKeyboard 管不到；
         // 改听 List 自己的滚动阶段：一开滚就收键盘。
         .pocketScrollPhaseChange { phase in
-            // 只要不是「静止」，就说明用户开始滚了 → 收键盘。
             guard searchFocused, phase != .idle else { return }
             searchFocused = false
         }
@@ -424,23 +446,24 @@ struct ConnectedView: View {
                     .accessibilityAddTraits(.isHeader)
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                // 完成提醒开关已移到「设置」里，这里不再放第二个入口。
-                Button { showingPlugins = true } label: {
-                    Image(systemName: "puzzlepiece.extension")
+                // 插件入口已移至「设置」；右上角留「搜索会话」+「新建会话」。
+                Button {
+                    if isSearching {
+                        closeSearch()
+                    } else {
+                        openSearch()
+                    }
+                } label: {
+                    Image(systemName: "magnifyingglass")
                 }
-                .accessibilityLabel(L10n.t("插件"))
+                .accessibilityLabel(L10n.t("搜索会话"))
+                .accessibilityIdentifier("session-search-button")
                 Button { openWorkspacePicker() } label: {
                     Image(systemName: "plus")
                         .font(.headline.weight(.semibold))
                 }
                 .pocketSystemGlassButton()
                 .accessibilityLabel(L10n.t("新建会话"))
-            }
-        }
-        .sheet(isPresented: $showingPlugins) {
-            // 地址无效时不打开（例如还没连上），避免弹一个必然失败的空白页。
-            if let baseURL = try? ConnectionModel.serverURL(from: model.connection.serverAddress) {
-                PluginPanelSheet(baseURL: baseURL)
             }
         }
         .sheet(isPresented: $showsWorkspacePicker) {

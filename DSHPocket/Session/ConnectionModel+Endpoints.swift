@@ -26,8 +26,21 @@ extension ConnectionModel {
            let list = try? JSONDecoder().decode([DSHHost].self, from: data),
            !list.isEmpty {
             hosts = list
-        // 启动就把「同一台机器被拆成多台」的合回去（老数据也会有）
-        mergeDuplicateMachines()
+            // 启动就把「同一台机器被拆成多台」的合回去（老数据也会有）
+            mergeDuplicateMachines()
+            // 老数据里已连上的 Antigravity 主机补齐 kind，并把默认占位的「DSH N」迁为「反重力 1」
+            var migratedAcp = false
+            for idx in hosts.indices where hosts[idx].isAcp {
+                if hosts[idx].kind == nil {
+                    hosts[idx].kind = "acp"
+                    migratedAcp = true
+                }
+                if hosts[idx].name.range(of: #"^DSH\s+\d+$"#, options: .regularExpression) != nil {
+                    hosts[idx].name = DSHHost.nextAcpName(existing: hosts)
+                    migratedAcp = true
+                }
+            }
+            if migratedAcp { persistHosts() }
         } else if let data = UserDefaults.standard.data(forKey: Self.savedEndpointsKey),
                   let list = try? JSONDecoder().decode([SavedEndpoint].self, from: data),
                   !list.isEmpty {
@@ -101,6 +114,9 @@ extension ConnectionModel {
         let now = Date().timeIntervalSince1970
         let machine = currentMachineName
         let instanceId = currentInstanceId
+        let isAcp = (connection.currentServiceKind == "acp")
+            || (instanceId?.hasPrefix("agy-acp-") == true)
+            || (machine?.lowercased().contains("antigravity") == true)
 
         if let hi = hosts.firstIndex(where: { $0.endpoints.contains { $0.address == normalized } }) {
             if let ei = hosts[hi].endpoints.firstIndex(where: { $0.address == normalized }) {
@@ -108,6 +124,13 @@ extension ConnectionModel {
             }
             hosts[hi].lastUsedAt = now
             if let machine, !machine.isEmpty { hosts[hi].machine = machine }
+            if let instanceId, !instanceId.isEmpty { hosts[hi].instanceId = instanceId }
+            if isAcp {
+                hosts[hi].kind = "acp"
+                if hosts[hi].name.range(of: #"^DSH\s+\d+$"#, options: .regularExpression) != nil {
+                    hosts[hi].name = DSHHost.nextAcpName(existing: hosts)
+                }
+            }
             currentHostId = hosts[hi].id
             persistHosts()
             persistCurrentHostId()
@@ -120,6 +143,8 @@ extension ConnectionModel {
                                                     kind: Self.endpointKind(of: normalized),
                                                     lastUsedAt: now))
             hosts[hi].lastUsedAt = now
+            if let instanceId, !instanceId.isEmpty { hosts[hi].instanceId = instanceId }
+            if isAcp { hosts[hi].kind = "acp" }
             currentHostId = hosts[hi].id
             persistHosts()
             persistCurrentHostId()
@@ -127,13 +152,16 @@ extension ConnectionModel {
             return
         }
 
+        let defaultName = isAcp ? DSHHost.nextAcpName(existing: hosts) : Self.nextHostName(hosts)
         let host = DSHHost(id: UUID().uuidString,
-                           name: Self.nextHostName(hosts),
+                           name: defaultName,
                            endpoints: [SavedEndpoint(address: normalized,
                                                      kind: Self.endpointKind(of: normalized),
                                                      lastUsedAt: now)],
                            lastUsedAt: now,
-                           machine: machine)
+                           machine: machine,
+                           instanceId: instanceId,
+                           kind: isAcp ? "acp" : "dsh")
         hosts.append(host)
         currentHostId = host.id
         mergeDuplicateMachines()
@@ -356,6 +384,7 @@ extension ConnectionModel {
         // 所有退出路径都必须标记「恢复已结束」，否则视图会停在占位页（永久白屏）。
         // 这里用 defer：本函数有 5 条提前 return，手写必然漏掉一条。
         defer { connection.hasFinishedRestore = true }
+        let epoch = connection.connectionEpoch
         if isDemoMode { return }
 #if DEBUG
         if DebugLaunch.showConnect { return }
@@ -375,36 +404,39 @@ extension ConnectionModel {
         // 恢复登录态：沙盒被清后 cookie 会丢，从 Keychain 放回，避免重新扫码。
         ConnectionVault.restoreAuthCookies(to: base, address: connection.serverAddress)
         do {
-            sessionStore.sessions = try await fetchSessions()
+            let sessions = try await fetchSessions()
+            guard isCurrentIntent(epoch) else { return }
+            sessionStore.sessions = sessions
             connection.isConnected = true
             connection.errorMessage = nil
             // 普通恢复也要注册 APNs——App 正常启动走的就是这条。
         } catch {
-            // cookie 失效（DSH 重启、或重装后沙盒里的 cookie 被清）：
+            guard isCurrentIntent(epoch) else { return }
+            // cookie 失效（DSH 重启过、或重装后沙盒里的 cookie 被清）：
             // 只要 Keychain 里还留着长期设备凭证，就先静默换一张新票再试。
-            // 之前这里只 applyConnectError，等于把「免扫码」的能力浪费了——
-            // 每次重装 build 用户都得重新扫一次（2026-11-15 反馈）。
-            if ConnectionVault.loadDeviceToken(for: connection.serverAddress) != nil, await tryRefreshAuth() {
+            if ConnectionVault.loadDeviceToken(for: connection.serverAddress) != nil,
+               await tryRefreshAuth(for: connection.serverAddress, timeout: 4),
+               isCurrentIntent(epoch) {
                 do {
-                    sessionStore.sessions = try await fetchSessions()
+                    let sessions = try await fetchSessions()
+                    guard isCurrentIntent(epoch) else { return }
+                    sessionStore.sessions = sessions
                     connection.isConnected = true
                     connection.errorMessage = nil
                     recordDiagnostic("恢复连接：设备凭证换票成功，免扫码")
-                    // 这条 return 以前不落盘、也不同步偏好，导致「实际连的是 A、
-                    // 界面显示 B」能一直留到下次启动（2026-11-24 真机反馈）。
                     recordEndpoint(connection.serverAddress)
                     syncCurrentHostIdWithConnection()
                     return
                 } catch {
-                    // 换票成功但拉会话仍失败，继续走下面的错误上报
+                    guard isCurrentIntent(epoch) else { return }
                 }
             }
-            // 冷启动只试了「上次用的那条地址」。那条若是旧局域网端口（DSH 重启换端口），
-            // 会直接判定失败并退回连接页/提示条。这里先在同主机其它地址里挑一条能用的。
-            if await restoreFallbackRoute() {
+            guard isCurrentIntent(epoch) else { return }
+            if await restoreFallbackRoute(epoch: epoch) {
                 DiagFileLog.log("restore fallback ok")
                 return
             }
+            guard isCurrentIntent(epoch) else { return }
             connection.isConnected = false
             applyConnectError(error)
         }
@@ -430,33 +462,32 @@ extension ConnectionModel {
     /// cookie 由 URLSession 按 host 自动匹配（见 ConnectionVault），不需要也不该
     /// 在这里手动搬凭证。
     @MainActor
-    func switchConnection(to address: String, verified: Bool = false) async -> Bool {
+    func switchConnection(to address: String, verified: Bool = false, epoch: UInt64? = nil) async -> Bool {
         let target = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !target.isEmpty, target != connection.serverAddress else { return true }
+        guard !target.isEmpty else { return false }
+        if target == connection.serverAddress, connection.isConnected { return true }
+        if let epoch, !isCurrentIntent(epoch) { return false }
         guard let url = try? Self.serverURL(from: target) else {
             recordDiagnostic("切换失败：地址无法解析 \(DSHURL.redactedAddress(target))")
             return false
         }
 
         // ① 独立验证，不碰当前连接。
-        //
-        // 顺序很重要：目标机器的 cookie 多半已经过期（DSH 重启过、或很久没连），
-        // 直接探针会 401 → 被判「不可用」。所以先恢复 Keychain 里的 cookie，
-        // 401 时再用**目标地址**的设备凭证换一次新票，然后重试。
-        // 之前漏了这两步，表现就是「切换永远失败」。
         ConnectionVault.restoreAuthCookies(to: url, address: target)
-        // verified=true：调用方（switchHost）刚用并发探测确认过这条通，不必再探一遍。
-        // 这一步以前要白等一个 RTT，是切 host 总耗时的一部分（2026-11-25）。
         if !verified {
             let probeStarted = Date()
-            if !(await probeSessions(at: url)) {
-                guard await tryRefreshAuth(for: target), await probeSessions(at: url) else {
+            if !(await probeSessions(at: url, timeout: 3)) {
+                if let epoch, !isCurrentIntent(epoch) { return false }
+                guard await tryRefreshAuth(for: target, timeout: 3),
+                      (epoch == nil || isCurrentIntent(epoch!)),
+                      await probeSessions(at: url, timeout: 3) else {
                     recordDiagnostic("切换目标不可用，保持当前连接：\(DSHURL.redactedAddress(target))")
                     return false
                 }
             }
             DiagFileLog.log("switch probe(serial) \(Int(Date().timeIntervalSince(probeStarted) * 1000))ms")
         }
+        if let epoch, !isCurrentIntent(epoch) { return false }
 
         // ② 验证通过，才切
         recordDiagnostic("切换连接：\(DSHURL.redactedAddress(connection.serverAddress)) → \(DSHURL.redactedAddress(target))")
@@ -464,45 +495,51 @@ extension ConnectionModel {
         connection.serverAddress = target
         connection.errorMessage = nil
         await connect()
+        if let epoch, !isCurrentIntent(epoch) { return false }
         if connection.isConnected { return true }
         // connect 失败最常见的原因：目标机器的 dsh-auth cookie 随 DSH 重启失效。
-        // 只要 Keychain 里有这个地址的长期设备凭证，就换一张新票再试一次——
-        // 否则「电脑重启后切过来」必然失败，报的还是误导性的「检查 DSH 是否在运行」
-        // （2026-11-27 实测：探活 HEAD / 401 被当成可达，切过去拉会话 401，全程没走 refresh）。
-        if ConnectionVault.loadDeviceToken(for: target) != nil, await tryRefreshAuth(for: target) {
+        if ConnectionVault.loadDeviceToken(for: target) != nil,
+           await tryRefreshAuth(for: target, timeout: 3),
+           (epoch == nil || isCurrentIntent(epoch!)) {
             ConnectionVault.restoreAuthCookies(to: url, address: target)
             recordDiagnostic("切换后首次连接失败，已用设备凭证换票重试：\(DSHURL.redactedAddress(target))")
             await connect()
         }
+        if let epoch, !isCurrentIntent(epoch) { return false }
         return connection.isConnected
     }
 
     /// 用指定地址探一次会话列表：能拉到就说明网络、登录态、DSH 三者都正常。
     @MainActor
-    func probeSessions(at url: URL) async -> Bool {
-        // 先判「服务器有没有应答」，再判「能不能拿会话」。
-        // 401/403 是**服务端应答了**（只是没登录态），必须算可达 ——
-        // 以前把 401 当失败，于是 cookie 一过期，所有地址都探成「不可达」，
-        // 切换逻辑就再也不动了（2026-12-02 真机：probe 公网 ok=false 但耗时仅 66ms）。
-        if let (_, response) = try? await URLSession.shared.data(for: URLRequest(url: url)),
+    func probeSessions(at url: URL, timeout: TimeInterval = 5) async -> Bool {
+        if Task.isCancelled { return false }
+        // 先判「服务器有没有应答」，再判「能不能拿会话」。401/403 算服务端可达。
+        var request = URLRequest(url: url)
+        request.timeoutInterval = timeout
+        if let (_, response) = try? await URLSession.shared.data(for: request),
            let http = response as? HTTPURLResponse, http.statusCode < 500 {
             return true
         }
+        if Task.isCancelled { return false }
         do {
             _ = try await DSHClient(baseURL: url).sessions()
             return true
         } catch {
-            recordDiagnostic("探针失败 \(DSHURL.redactedAddress(url.absoluteString))：\(ConnectFailureMessage.diagnosticText(error))")
+            if !Task.isCancelled {
+                recordDiagnostic("探针失败 \(DSHURL.redactedAddress(url.absoluteString))：\(ConnectFailureMessage.diagnosticText(error))")
+            }
             return false
         }
     }
 
     @MainActor
-    func restoreFallbackRoute() async -> Bool {
+    func restoreFallbackRoute(epoch: UInt64? = nil) async -> Bool {
+        if let epoch, !isCurrentIntent(epoch) { return false }
         // 只在当前主机的地址里挑：跨主机跳转在主机模型下是错的
         let addresses = currentHostEndpoints.map(\.address)
         guard addresses.count > 1 else { return false }
         await probeRunner.probeRound(addresses: addresses)
+        if let epoch, !isCurrentIntent(epoch) { return false }
 
         let candidates = currentHostEndpoints.compactMap { endpoint -> RouteCandidate? in
             guard endpoint.address != connection.serverAddress else { return nil }
@@ -517,11 +554,13 @@ extension ConnectionModel {
             }
         }
         guard let target = RoutePolicy.choose(from: candidates, preference: .lanFirst) else { return false }
+        if let epoch, !isCurrentIntent(epoch) { return false }
 
         recordDiagnostic("恢复失败，换路重试：\(DSHURL.redactedAddress(target))")
         connection.serverAddress = target
         connection.errorMessage = nil
         await connect()
+        if let epoch, !isCurrentIntent(epoch) { return false }
         return connection.isConnected
     }
 

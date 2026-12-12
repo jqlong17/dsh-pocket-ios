@@ -28,8 +28,11 @@ extension ConnectionModel {
         }
         currentMachineName = name
         // 实例 id 与机器名一起读：同机多实例必须靠它区分（Issue #1）。
-        currentInstanceId = (response as? HTTPURLResponse)
-            .flatMap { InstanceIdentity.normalize(header: $0.value(forHTTPHeaderField: "x-dsh-instance")) }
+        // 若响应头未带 x-dsh-instance，则保留本次 connect() 前置 /whoami 已拿到的 instanceId（如 ACP 桥接）。
+        if let headerInstance = (response as? HTTPURLResponse)
+            .flatMap({ InstanceIdentity.normalize(header: $0.value(forHTTPHeaderField: "x-dsh-instance")) }) {
+            currentInstanceId = headerInstance
+        }
     }
 
     /// 把「同一台机器被拆成多台主机」的情况合回去。
@@ -67,6 +70,7 @@ extension ConnectionModel {
     /// 现在的顺序：先并发探局域网（1.2s 上限），全不可达才探其余地址（3s）。
     /// 代价是离网时最多多等 1.2s；换来的是「在同一 Wi-Fi 就一定走局域网」。
     func firstReachableEndpoint(among endpoints: [SavedEndpoint], timeout: TimeInterval = 3) async -> SavedEndpoint? {
+        guard !Task.isCancelled else { return nil }
         let lan = endpoints.filter { $0.kind == .lan }
         let others = endpoints.filter { $0.kind != .lan }
         // 局域网要么毫秒级回应，要么根本不在这个网里：给它更短的超时，
@@ -74,26 +78,33 @@ extension ConnectionModel {
         if let best = await fastestReachable(among: lan, timeout: min(timeout, 1.2)) {
             return best
         }
+        guard !Task.isCancelled else { return nil }
         return await fastestReachable(among: others, timeout: timeout)
     }
 
     /// 并发探测一组地址，返回 RTT 最低的可达地址（没有 RTT 的排最后）。
     private func fastestReachable(among endpoints: [SavedEndpoint], timeout: TimeInterval) async -> SavedEndpoint? {
-        guard !endpoints.isEmpty else { return nil }
+        guard !endpoints.isEmpty, !Task.isCancelled else { return nil }
         var candidates: [RouteCandidate] = []
         await withTaskGroup(of: (SavedEndpoint, Bool, Int).self) { group in
             for endpoint in endpoints {
                 group.addTask { @MainActor in
-                    guard let url = try? Self.serverURL(from: endpoint.address) else { return (endpoint, false, 0) }
+                    guard !Task.isCancelled,
+                          let url = try? Self.serverURL(from: endpoint.address) else { return (endpoint, false, 0) }
                     let started = Date()
                     let ok = await self.probeSessionsFast(at: url, timeout: timeout)
                     let ms = Int(Date().timeIntervalSince(started) * 1000)
-                    // 计时落盘：切换快不快，看这几行就够（DiagFileLog 可 devicectl 拷出）。
-                    DiagFileLog.log("probe \(endpoint.kind.label) ok=\(ok) \(ms)ms")
+                    if !Task.isCancelled {
+                        DiagFileLog.log("probe \(endpoint.kind.label) ok=\(ok) \(ms)ms")
+                    }
                     return (endpoint, ok, ms)
                 }
             }
             for await (endpoint, ok, ms) in group {
+                if Task.isCancelled {
+                    group.cancelAll()
+                    break
+                }
                 candidates.append(RouteCandidate(
                     address: endpoint.address,
                     kind: DSHEndpointKind(rawValue: endpoint.kind.rawValue) ?? .custom,
@@ -102,22 +113,23 @@ extension ConnectionModel {
                 ))
             }
         }
+        guard !Task.isCancelled else { return nil }
         guard let address = RoutePolicy.choose(from: candidates, preference: .lanFirst) else { return nil }
         return endpoints.first { $0.address == address }
     }
 
-    /// 带超时的会话探测：用「任务竞速」而不是改 URLSession 配置，
-    /// 因为 DSHClient 的传输层不接受自定义 session，而默认超时太长（切换场景不需要等）。
+    /// 带超时的会话探测：用「任务竞速」+ 显式请求超时，且被抢占取消时立刻退出。
     func probeSessionsFast(at url: URL, timeout: TimeInterval) async -> Bool {
-        await withTaskGroup(of: Bool.self) { group in
-            group.addTask { await self.probeSessions(at: url) }
+        guard !Task.isCancelled else { return false }
+        return await withTaskGroup(of: Bool.self) { group in
+            group.addTask { await self.probeSessions(at: url, timeout: timeout) }
             group.addTask {
                 try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
                 return false
             }
             let first = await group.next() ?? false
             group.cancelAll()
-            return first
+            return Task.isCancelled ? false : first
         }
     }
 }

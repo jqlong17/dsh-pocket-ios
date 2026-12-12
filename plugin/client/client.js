@@ -7,7 +7,8 @@ window.__ModuleLoader__.load({
 
     var APP_STORE_URL = "https://apps.apple.com/app/id6832288744";
     var REPO_URL = "https://github.com/jqlong17/dsh-pocket-ios";
-    var DOC_URL = "https://dsh-pocket.docs.notta.uk";
+    var DOC_URL = "https://dsh-pocket.pobbot.com/docs";
+    var KOFI_URL = "https://ko-fi.com/pobbot";
     var QR_SVG = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100%\" height=\"100%\" viewBox=\"0 0 37 37\" shape-rendering=\"crispEdges\"><path fill=\"#ffffff\" d=\"M0 0h37v37H0z\"/><path stroke=\"#000000\" d=\"M4 4.5h7m3 0h1m4 0h5m2 0h7M4 5.5h1m5 0h1m2 0h1m7 0h1m2 0h1m1 0h1m5 0h1M4 6.5h1m1 0h3m1 0h1m1 0h1m5 0h1m1 0h1m3 0h1m1 0h1m1 0h3m1 0h1M4 7.5h1m1 0h3m1 0h1m1 0h2m7 0h1m1 0h1m2 0h1m1 0h3m1 0h1M4 8.5h1m1 0h3m1 0h1m1 0h8m2 0h3m1 0h1m1 0h3m1 0h1M4 9.5h1m5 0h1m1 0h2m1 0h5m2 0h1m1 0h1m1 0h1m5 0h1M4 10.5h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7M12 11.5h1m1 0h1m1 0h2m1 0h2m2 0h2M4 12.5h1m1 0h5m5 0h1m1 0h2m1 0h1m1 0h1m2 0h5M8 13.5h1m5 0h2m7 0h4m1 0h1m3 0h1M5 14.5h1m3 0h2m1 0h1m1 0h3m5 0h1m1 0h1m1 0h2M4 15.5h5m6 0h2m1 0h1m1 0h1m1 0h2m1 0h2m1 0h2m1 0h1M5 16.5h3m1 0h2m1 0h2m5 0h3m5 0h1m1 0h2M4 17.5h4m3 0h3m1 0h1m1 0h2m4 0h6m3 0h1M8 18.5h3m3 0h1m2 0h4m1 0h1m2 0h1m2 0h3M5 19.5h2m2 0h1m1 0h1m3 0h1m1 0h1m1 0h1m2 0h3m3 0h1m2 0h1M4 20.5h2m2 0h1m1 0h6m2 0h1m1 0h4m3 0h1m1 0h2M4 21.5h6m1 0h1m1 0h3m5 0h3m2 0h3m1 0h1m1 0h1M4 22.5h1m4 0h3m2 0h2m3 0h3m2 0h2m2 0h1m1 0h1M4 23.5h1m2 0h3m3 0h1m1 0h2m1 0h1m5 0h2m2 0h1m2 0h1M4 24.5h1m1 0h3m1 0h1m3 0h3m4 0h1m2 0h5m1 0h3M12 25.5h3m1 0h3m2 0h2m1 0h1m3 0h5M4 26.5h7m6 0h2m3 0h3m1 0h1m1 0h3M4 27.5h1m5 0h1m1 0h6m5 0h2m3 0h1M4 28.5h1m1 0h3m1 0h1m1 0h5m1 0h1m2 0h1m2 0h5m1 0h1m1 0h1M4 29.5h1m1 0h3m1 0h1m1 0h2m8 0h1m4 0h1m1 0h2M4 30.5h1m1 0h3m1 0h1m1 0h1m1 0h1m3 0h2m3 0h2m1 0h6M4 31.5h1m5 0h1m3 0h2m3 0h1m2 0h1m1 0h2m1 0h3m1 0h1M4 32.5h7m1 0h2m1 0h1m1 0h4m1 0h2m1 0h1m2 0h1m1 0h1\"/></svg>";
 
 
@@ -254,11 +255,15 @@ window.__ModuleLoader__.load({
       };
 
       var modes = (status && status.modes) || [
-        { id: "cloudflare", label: "Cloudflare" },
         { id: "lan", label: "局域网" },
         { id: "tailscale", label: "Tailscale" },
+        { id: "cloudflare", label: "Cloudflare" },
         { id: "easytier", label: "EasyTier" }
       ];
+      React.useEffect(function () {
+        var ver = (status && status.version) || (updateInfo && updateInfo.current) || null;
+        if (ver && typeof props.onVersion === "function") props.onVersion(ver);
+      }, [status && status.version, updateInfo && updateInfo.current]);
       var activeMode = (status && status.mode) || "cloudflare";
       var modeHint = activeMode === "lan"
         ? makeT(currentLang())("手机和电脑连同一个 Wi-Fi 时用这个：不经过任何服务器，速度最快也最稳。换到别的网络就连不上了。", "Use this when phone and computer share a Wi-Fi: no server involved, fastest and most stable. Won't work from other networks.")
@@ -268,12 +273,16 @@ window.__ModuleLoader__.load({
           ? makeT(currentLang())("高级选项：电脑跑 EasyTier 组网，手机用 Shadowrocket 这类代理 App 加载下方的订阅配置（必须是「配置」模式，不能是「全局代理」，否则会拦截 Apple 证书验证导致 App 打不开）。", "Advanced: EasyTier on the computer; load the subscription below in a proxy app like Shadowrocket. Use 「Config」 mode, not global proxy — global proxy blocks Apple cert verification and the app stops launching.")
           : makeT(currentLang())("手机和电脑都要装 Tailscale：App Store（海外区）可下载，免费；两端登录同一个账号即可。适合长期、多设备使用。", "Install Tailscale on both ends — free from an overseas App Store; sign in with the same account. Best for long-term, multi-device use.");
 
-        // —— 命名隧道（固定域名）——
-        // quick tunnel 地址每次重启都变（Issue #2）；命名隧道绑定域名后地址固定。
+        // —— Cloudflare 地址类型：临时地址（quick） / 固定域名（named）——
+        var namedSyncedRef = React.useRef(false);
         var namedState = React.useState((status && status.cloudflare && status.cloudflare.mode) === "named");
         var namedOn = namedState[0]; var setNamedOn = namedState[1];
+        var advNamedState = React.useState(false);
+        var showAdvNamed = advNamedState[0]; var setShowAdvNamed = advNamedState[1];
         var namedFields = React.useState({
           hostname: (status && status.cloudflare && status.cloudflare.hostname) || "",
+          token: (status && status.cloudflare && status.cloudflare.token) || "",
+          external: Boolean(status && status.cloudflare && status.cloudflare.external),
           tunnelId: (status && status.cloudflare && status.cloudflare.tunnelId) || "",
           credentialsFile: (status && status.cloudflare && status.cloudflare.credentialsFile) || ""
         });
@@ -281,16 +290,32 @@ window.__ModuleLoader__.load({
         var namedMsgState = React.useState(null);
         var namedMsg = namedMsgState[0]; var setNamedMsg = namedMsgState[1];
 
-        var fieldInput = function (key, placeholder) {
+        React.useEffect(function () {
+          if (namedSyncedRef.current || !status || !status.cloudflare) return;
+          namedSyncedRef.current = true;
+          var cf = status.cloudflare;
+          setNamedOn(cf.mode === "named");
+          setNamedValues({
+            hostname: cf.hostname || "",
+            token: cf.token || "",
+            external: Boolean(cf.external),
+            tunnelId: cf.tunnelId || "",
+            credentialsFile: cf.credentialsFile || ""
+          });
+          if (!cf.token && (cf.tunnelId || cf.credentialsFile)) setShowAdvNamed(true);
+        }, [status && status.cloudflare]);
+
+        var fieldInput = function (key, placeholder, type) {
           return React.createElement("input", {
             key: key,
+            type: type || "text",
             placeholder: placeholder,
-            value: namedValues[key],
+            value: namedValues[key] || "",
             onChange: function (e) {
               var patch = {}; patch[key] = e.target.value;
               setNamedValues(Object.assign({}, namedValues, patch));
             },
-            style: { padding: 8, borderRadius: 8, border: "1px solid rgba(0,0,0,.12)", fontSize: 12 }
+            style: { padding: "7px 9px", borderRadius: 8, border: "1px solid rgba(0,0,0,.14)", fontSize: 12, background: "#fff", width: "100%", boxSizing: "border-box" }
           });
         };
 
@@ -298,13 +323,29 @@ window.__ModuleLoader__.load({
           if (!props.rpcCall) return;
           setBusy(true); setNamedMsg(null);
           var payload = turnOn
-            ? { mode: "named", hostname: namedValues.hostname, tunnelId: namedValues.tunnelId, credentialsFile: namedValues.credentialsFile }
-            : { mode: "quick" };
+            ? {
+                mode: "named",
+                hostname: namedValues.hostname,
+                token: namedValues.token,
+                external: Boolean(namedValues.external),
+                tunnelId: namedValues.tunnelId,
+                credentialsFile: namedValues.credentialsFile
+              }
+            : {
+                mode: "quick",
+                hostname: namedValues.hostname,
+                token: namedValues.token,
+                external: Boolean(namedValues.external),
+                tunnelId: namedValues.tunnelId,
+                credentialsFile: namedValues.credentialsFile
+              };
           Promise.resolve(props.rpcCall("cloudflare.config", payload)).then(unwrapRpc).then(function (st) {
             setBusy(false); setStatus(st || null);
-            setNamedMsg({ ok: true, text: makeT(currentLang())("已保存", "Saved") });
+            setNamedMsg({ ok: true, text: turnOn ? makeT(currentLang())("已保存并切换为固定域名", "Saved — fixed domain enabled") : makeT(currentLang())("已切换为临时地址", "Switched to temporary URL") });
+            setPair({ loading: true, error: null, data: null });
             if (typeof fastPoll === "function") fastPoll();
             refreshStatus();
+            generatePair();
           }).catch(function (e) {
             setBusy(false);
             setNamedMsg({ ok: false, text: String((e && e.message) || e) });
@@ -313,62 +354,104 @@ window.__ModuleLoader__.load({
 
         var namedBlock = null;
         if (activeMode === "cloudflare") {
+          var localTargetPort = (status && status.port) || 3091;
           var namedChildren = [
-            React.createElement("div", { key: "seg", style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
-              makeT(currentLang())("地址类型：", "Address type:"),
+            React.createElement("div", { key: "seg", style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12 } },
+              React.createElement("span", { style: { opacity: 0.7 } }, makeT(currentLang())("地址类型：", "Tunnel type:")),
               React.createElement("button", {
                 key: "quick",
-                onClick: function () { setNamedOn(false); saveNamed(false); },
+                type: "button",
+                onClick: function () { setNamedOn(false); setNamedMsg(null); saveNamed(false); },
                 disabled: busy,
                 style: { padding: "4px 10px", borderRadius: 999, fontSize: 12, cursor: "pointer",
-                  border: "1px solid rgba(0,0,0,.14)",
-                  background: namedOn ? "transparent" : "rgba(10,127,90,.14)",
+                  border: "1px solid " + (namedOn ? "rgba(0,0,0,.14)" : "#147A5E"),
+                  color: namedOn ? "inherit" : "#147A5E",
+                  background: namedOn ? "#fff" : "rgba(20,122,94,.12)",
                   fontWeight: namedOn ? 400 : 600 }
-              }, makeT(currentLang())("临时地址（重启会变）", "Temporary (changes on restart)")),
+              }, makeT(currentLang())("临时地址（零配置）", "Temporary (zero config)")),
               React.createElement("button", {
                 key: "named",
-                onClick: function () { setNamedOn(true); saveNamed(true); },
+                type: "button",
+                onClick: function () { setNamedOn(true); setNamedMsg(null); },
                 disabled: busy,
                 style: { padding: "4px 10px", borderRadius: 999, fontSize: 12, cursor: "pointer",
-                  border: "1px solid rgba(0,0,0,.14)",
-                  background: namedOn ? "rgba(10,127,90,.14)" : "transparent",
+                  border: "1px solid " + (namedOn ? "#147A5E" : "rgba(0,0,0,.14)"),
+                  color: namedOn ? "#147A5E" : "inherit",
+                  background: namedOn ? "rgba(20,122,94,.12)" : "#fff",
                   fontWeight: namedOn ? 600 : 400 }
-              }, makeT(currentLang())("固定域名（重启不变）", "Fixed domain (survives restart)")))
+              }, makeT(currentLang())("固定域名（重启不变）", "Fixed domain (permanent)")))
           ];
           if (namedOn) {
-            namedChildren.push(React.createElement("div", { key: "form", style: { marginTop: 8, display: "grid", gap: 6 } },
-              fieldInput("hostname", "dsh.example.com"),
-              fieldInput("tunnelId", "tunnel id"),
-              fieldInput("credentialsFile", "/Users/you/.cloudflared/xxx.json"),
-              React.createElement("button", {
-                key: "save",
-                onClick: function () { saveNamed(true); },
-                disabled: busy,
-                style: { padding: "6px 10px", borderRadius: 8, fontSize: 12, cursor: "pointer" }
-              }, makeT(currentLang())("保存并校验", "Save and validate")),
-              namedMsg ? React.createElement("div", {
-                key: "msg",
-                style: { fontSize: 11, color: namedMsg.ok ? "#0a7f5a" : "#b3261e" }
-              }, namedMsg.text) : null,
-              React.createElement("div", { key: "hint", style: { fontSize: 11, opacity: 0.6, lineHeight: 1.5 } },
-                makeT(currentLang())("临时地址：零配置，但重启即变、需重扫码。固定域名：需 Cloudflare 隧道，地址不变。只校验域名格式、隧道 ID 与 credentials 是否存在，凭证只留在电脑上。", "Temporary: zero setup, but changes on restart (re-scan needed). Fixed domain: needs a Cloudflare tunnel, address stays the same. Only validates domain format, tunnel id and that the credentials file exists; credentials stay on this computer."))
-            ));
+            var formItems = [
+              fieldInput("hostname", makeT(currentLang())("固定域名，例如 dsh.example.com", "Hostname, e.g. dsh.example.com")),
+              !namedValues.external
+                ? fieldInput("token", makeT(currentLang())("Cloudflare Tunnel Token（eyJ...，推荐）", "Cloudflare Tunnel Token (eyJ..., recommended)"), "password")
+                : null,
+              React.createElement("label", {
+                key: "ext",
+                style: { display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, opacity: 0.78, cursor: "pointer", marginTop: 2 }
+              },
+                React.createElement("input", {
+                  type: "checkbox",
+                  checked: Boolean(namedValues.external),
+                  onChange: function (e) { setNamedValues(Object.assign({}, namedValues, { external: e.target.checked })); },
+                  style: { accentColor: "#147A5E", margin: 0 }
+                }),
+                makeT(currentLang())("我已在本机自行运行 cloudflared（只需填固定域名）", "I already run cloudflared externally (hostname only)")),
+              !namedValues.external
+                ? React.createElement("div", { key: "adv-toggle" },
+                    React.createElement("button", {
+                      type: "button",
+                      onClick: function () { setShowAdvNamed(!showAdvNamed); },
+                      style: { background: "none", border: "none", padding: 0, fontSize: 11, color: "#147A5E", cursor: "pointer", opacity: 0.85 }
+                    }, (showAdvNamed ? "▾ " : "▸ ") + makeT(currentLang())("高级：使用本地 Tunnel ID + 凭证文件", "Advanced: local Tunnel ID + credentials file")))
+                : null,
+              (!namedValues.external && showAdvNamed)
+                ? React.createElement("div", { key: "adv-fields", style: { display: "grid", gap: 6 } },
+                    fieldInput("tunnelId", makeT(currentLang())("Tunnel ID（可选，填 Token 时留空）", "Tunnel ID (leave blank when using Token)")),
+                    fieldInput("credentialsFile", makeT(currentLang())("本地凭证/配置文件路径，如 /Users/you/.cloudflared/config.yml", "Local config/credentials path")))
+                : null,
+              React.createElement("div", { key: "actions", style: { display: "flex", alignItems: "center", gap: 8, marginTop: 2 } },
+                React.createElement("button", {
+                  key: "save",
+                  type: "button",
+                  onClick: function () { saveNamed(true); },
+                  disabled: busy,
+                  style: chipPrimary
+                }, makeT(currentLang())("保存并启用", "Save & enable")),
+                namedMsg ? React.createElement("span", {
+                  key: "msg",
+                  style: { fontSize: 11.5, color: namedMsg.ok ? "#0a7f5a" : "#b3261e" }
+                }, namedMsg.text) : null),
+              React.createElement("div", { key: "hint", style: { fontSize: 11, opacity: 0.65, lineHeight: 1.55 } },
+                makeT(currentLang())(
+                  "配置步骤：在 Cloudflare Zero Trust → Networks → Tunnels 创建隧道，将 Public Hostname 指向 http://127.0.0.1:" + localTargetPort + "，复制 Tunnel Token 填在上方保存即可；重启不变且无 429 限流。",
+                  "Setup: in Cloudflare Zero Trust → Networks → Tunnels, create a tunnel pointing Public Hostname to http://127.0.0.1:" + localTargetPort + ", paste the Tunnel Token above and save. Permanent URL, no 429 rate limits."))
+            ];
+            namedChildren.push(React.createElement("div", { key: "form", style: { marginTop: 8, display: "grid", gap: 6 } }, ...formItems));
+          } else if (namedMsg) {
+            namedChildren.push(React.createElement("div", {
+              key: "qmsg",
+              style: { marginTop: 6, fontSize: 11.5, color: namedMsg.ok ? "#0a7f5a" : "#b3261e" }
+            }, namedMsg.text));
           }
-          namedBlock = React.createElement("div", { style: { marginTop: 10, padding: 10, borderRadius: 10, background: "rgba(0,0,0,.03)" } }, ...namedChildren);
+          namedBlock = React.createElement("div", { style: { marginBottom: 10, padding: "9px 11px", borderRadius: 10, background: "rgba(0,0,0,.03)", border: "1px solid rgba(0,0,0,.06)" } }, ...namedChildren);
         }
 
-      return React.createElement("div", { style: { padding: 14, borderRadius: 12, border: "1px solid rgba(0,0,0,.08)" } },
-        // 三种方式的差异说明（放在圆点上方，让用户先知道门槛再选）
+      return React.createElement("div", { style: { padding: 14, borderRadius: 12, border: "1px solid rgba(0,0,0,.08)", background: "#fff" } },
+        React.createElement("div", { style: { fontWeight: 600, fontSize: 14, marginBottom: 6 } },
+          makeT(currentLang())("连接方式", "Connection")),
+        // 四种方式的差异说明（顺序与下方单选严格一致：局域网 → Tailscale → Cloudflare → EasyTier）
         React.createElement("div", { style: { fontSize: 11, opacity: 0.65, lineHeight: 1.6, marginBottom: 8 } },
           React.createElement("div", null,
             React.createElement("b", null, "局域网"),
             makeT(currentLang())("　同一 Wi-Fi 直连，最快，不用装任何东西；换网络就用不了", "　Same Wi-Fi direct — fastest, nothing to install; won't work on other networks")),
           React.createElement("div", null,
-            React.createElement("b", null, "Cloudflare"),
-            makeT(currentLang())("　手机不用装东西，人在外面也能连（走公网，稍慢）", "　Nothing on the phone, works from anywhere (public relay, slower)")),
-          React.createElement("div", null,
             React.createElement("b", null, "Tailscale"),
             makeT(currentLang())("　需海外 App Store 安装 Tailscale，免费；两端登录同一账号，长期更稳（推荐）", "　Install Tailscale from an overseas App Store (free); same account on both ends — most stable (recommended)")),
+          React.createElement("div", null,
+            React.createElement("b", null, "Cloudflare"),
+            makeT(currentLang())("　手机不用装东西，人在外面也能连（走公网，稍慢）", "　Nothing on the phone, works from anywhere (public relay, slower)")),
           React.createElement("div", null,
             React.createElement("b", null, "EasyTier"),
             makeT(currentLang())("　电脑跑 EasyTier 组网，手机端用 WireGuard 接入（需自行安装配置）", "　EasyTier on the computer; the phone joins via WireGuard (manual setup)"))),
@@ -388,6 +471,7 @@ window.__ModuleLoader__.load({
               React.createElement("span", { style: { fontWeight: selected ? 600 : 400 } }, m.label));
           })),
         React.createElement("div", { style: { fontSize: 11, opacity: 0.6, marginBottom: 10, lineHeight: 1.5 } }, modeHint),
+        namedBlock,
         updateInfo && updateInfo.updateAvailable
           ? React.createElement("div", {
               style: { fontSize: 12, lineHeight: 1.5, color: "#8a5a00", background: "rgba(255,193,7,.14)",
@@ -704,14 +788,16 @@ window.__ModuleLoader__.load({
           t("完整的功能介绍、连接方式对比和常见问题都在文档站。", "Features, connection options and FAQ live on the docs site.")),
         React.createElement("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } },
           React.createElement("a", { href: DOC_URL, target: "_blank", rel: "noreferrer", style: link },
-            t("使用说明", "Guide"), React.createElement("span", { style: { opacity: .55, fontSize: 11 } }, "dsh-pocket.docs.notta.uk")),
+            t("使用说明", "Guide"), React.createElement("span", { style: { opacity: .55, fontSize: 11 } }, "dsh-pocket.pobbot.com/docs")),
           React.createElement("a", { href: APP_STORE_URL, target: "_blank", rel: "noreferrer", style: link },
             t("App Store 下载", "App Store")),
           React.createElement("a", { href: REPO_URL, target: "_blank", rel: "noreferrer", style: link },
             "GitHub"),
           // 直达「多台 DSH 之间互相连接」一节。
-          React.createElement("a", { href: DOC_URL + "/#%E5%A4%9A%E5%8F%B0-dsh-%E4%B9%8B%E9%97%B4%E4%BA%92%E7%9B%B8%E8%BF%9E%E6%8E%A5", target: "_blank", rel: "noreferrer", style: link },
-            t("多台 DSH 互连", "Multi-DSH"))));
+          React.createElement("a", { href: DOC_URL + "#%E5%A4%9A%E5%8F%B0-dsh-%E4%B9%8B%E9%97%B4%E4%BA%92%E7%9B%B8%E8%BF%9E%E6%8E%A5", target: "_blank", rel: "noreferrer", style: link },
+            t("多台 DSH 互连", "Multi-DSH")),
+          React.createElement("a", { href: KOFI_URL, target: "_blank", rel: "noreferrer", style: link },
+            t("请作者喝杯咖啡", "Buy me a coffee"), React.createElement("span", { style: { opacity: .55, fontSize: 11 } }, "ko-fi.com/pobbot"))));
     }
 
     function PeersCard(props) {
@@ -855,12 +941,22 @@ window.__ModuleLoader__.load({
 
 
     function MobileAccessPanel(props) {
+      var lang = useLang();
+      var t = makeT(lang);
+      var verState = React.useState(null);
+      var pluginVersion = verState[0];
+      var setPluginVersion = verState[1];
       return React.createElement("div", { style: { width: "100%", maxWidth: 680, display: "flex", flexDirection: "column", gap: 12 } },
-        // 顺序按用户意图：先「连上」（扫码/方式），再看「连得怎么样」（状态）。
-        React.createElement(AccessPanelCard, { rpcCall: props.rpcCall }),
+        React.createElement("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between", padding: "2px 2px 0" } },
+          React.createElement("div", { style: { fontSize: 18, fontWeight: 600, letterSpacing: "-0.01em" } }, "DSH Pocket iOS")),
+        // 顺序按用户意图：标题 → 连接方式（扫码/切换）→ 状态总览 → 使用说明与下载 → 跨机器协作 → 插件版本号。
+        React.createElement(AccessPanelCard, { rpcCall: props.rpcCall, onVersion: setPluginVersion }),
         React.createElement(OverviewCard, { rpcCall: props.rpcCall }),
         React.createElement(HelpCard),
-        React.createElement(PeersCard, { rpcCall: props.rpcCall }));
+        React.createElement(PeersCard, { rpcCall: props.rpcCall }),
+        React.createElement("div", {
+          style: { fontSize: 11.5, opacity: 0.5, textAlign: "center", padding: "2px 0 4px", fontVariantNumeric: "tabular-nums" }
+        }, t("插件版本 ", "Plugin version ") + "dsh-pocket-ios " + (pluginVersion ? "v" + pluginVersion : "")));
     }
 
     // 每个注册各自兜底。

@@ -182,7 +182,7 @@ struct HostDetailSettingsView: View {
                 }
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    guard !isActive else { return }
+                    guard !isActive || !model.connection.isConnected else { return }
                     Task { await model.switchToEndpoint(endpoint) }
                 }
                 .contextMenu {
@@ -445,6 +445,21 @@ struct AboutSettingsView: View {
             }
 
             Section {
+                Link(destination: ConnectHeaderCard.usageDocURL) {
+                    HStack {
+                        Text(L10n.t("使用说明"))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text("dsh-pocket.pobbot.com/docs")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Image(systemName: "arrow.up.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .accessibilityIdentifier("about-usage-doc-link")
+
                 Button {
                     model.replayOnboardingRequested = true
                 } label: {
@@ -473,6 +488,14 @@ struct DebugSettingsView: View {
 
     var body: some View {
         Form {
+#if DEBUG
+            Section(L10n.t("Pro 调试")) {
+                Toggle(L10n.t("模拟 Pro 已解锁"), isOn: Binding(
+                    get: { ProEntitlementStore.shared.debugForcePro },
+                    set: { ProEntitlementStore.shared.debugForcePro = $0 }
+                ))
+            }
+#endif
             Section {
                 Button {
                     UIPasteboard.general.string = model.diagnosticReport()

@@ -14,9 +14,22 @@ extension AppSettingsSheet {
     /// Wi-Fi 式极简分组：每台电脑干净占一行（右侧 ⓘ 进连接与地址详情）+ 扫码添加入口，无重复状态行与冗长脚注。
     @ViewBuilder
     var connectionSection: some View {
-        SettingsPlainSectionHeader(title: L10n.t("电脑与连接"), topPadding: 10)
+        SettingsActionRow(
+            title: ProEntitlementStore.shared.isPro ? L10n.t("DSH Pocket Pro · 已解锁") : L10n.t("升级 DSH Pocket Pro"),
+            icon: ProEntitlementStore.shared.isPro ? "checkmark.seal.fill" : "square.stack.3d.up.fill",
+            iconColor: PocketTheme.brand
+        ) {
+            if !ProEntitlementStore.shared.isPro {
+                model.presentProPaywall(.upgrade)
+            }
+        }
+        .settingsPlainRowInsets()
+        .listRowSeparator(.hidden, edges: .bottom)
+        .accessibilityIdentifier("settings-pro-row")
 
-        ForEach(model.hosts) { host in
+        SettingsPlainSectionHeader(title: L10n.t("DSH 电脑与连接"), topPadding: 10)
+
+        ForEach(model.hosts.filter { !$0.isAcp }) { host in
             hostRow(host)
                 .settingsRowSeparatorInset()
                 .settingsPlainRowInsets()
@@ -44,6 +57,34 @@ extension AppSettingsSheet {
         .settingsPlainRowInsets()
         .listRowSeparator(.hidden, edges: .bottom)
         .accessibilityIdentifier("settings-manual-add-row")
+
+        // MARK: - 独立分组：Antigravity（ACP）
+
+        SettingsPlainSectionHeader(title: L10n.t("Antigravity（ACP）"))
+
+        ForEach(model.hosts.filter { $0.isAcp }) { host in
+            hostRow(host)
+                .settingsRowSeparatorInset()
+                .settingsPlainRowInsets()
+        }
+
+        SettingsActionRow(
+            title: L10n.t("连接 Antigravity（ACP）"),
+            icon: "terminal.fill",
+            iconColor: .indigo,
+            badge: ProEntitlementStore.shared.isPro ? "NEW" : "PRO"
+        ) {
+            if ProEntitlementStore.shared.isPro {
+                showingAcpConnect = true
+            } else {
+                model.presentProPaywall(.acpBridge) {
+                    showingAcpConnect = true
+                }
+            }
+        }
+        .settingsPlainRowInsets()
+        .listRowSeparator(.hidden, edges: .bottom)
+        .accessibilityIdentifier("settings-acp-connect-row")
     }
 
     // MARK: - 组 2：偏好
@@ -86,7 +127,24 @@ extension AppSettingsSheet {
         ) {
             openReorder()
         }
+        .settingsRowSeparatorInset()
         .settingsPlainRowInsets()
+
+        SettingsActionRow(
+            title: L10n.t("插件"),
+            icon: "puzzlepiece.extension.fill",
+            iconColor: .teal
+        ) {
+            guard model.connection.isConnected,
+                  !model.isDemoMode,
+                  (try? ConnectionModel.serverURL(from: model.connection.serverAddress)) != nil else { return }
+            showingPlugins = true
+        }
+        .disabled(!model.connection.isConnected || model.isDemoMode)
+        .opacity((!model.connection.isConnected || model.isDemoMode) ? 0.45 : 1)
+        .settingsRowSeparatorInset()
+        .settingsPlainRowInsets()
+        .accessibilityIdentifier("settings-plugins-row")
 
         NavigationLink {
             LanguageSettingsView()

@@ -25,8 +25,6 @@ struct ConnectView: View {
     @State private var renamingHost: DSHHost?
     @State private var renameText = ""
     @State private var deletingHost: DSHHost?
-    /// 正在切换的主机（行内显示「正在切换…」）。
-    @State private var switchingHostId: String?
     /// 已手动展开地址列表的主机（空 = 只有当前主机默认展开）。
     @State private var expandedHostIds: Set<String> = []
     /// 待确认删除的单条地址（与设置页行为一致）。
@@ -175,14 +173,14 @@ struct ConnectView: View {
     }
 
     /// 标题卡已拆到 ConnectHeaderCard.swift。
-    /// 点一台主机即切换；失败必须明示，不静默回退（延用设置页的约定）。
+    /// 点一台主机即切换；正在切其它连不上的主机时立刻抢占取消，失败才明示。
     private func connect(to host: DSHHost) {
-        guard host.id != model.connectedHost?.id, switchingHostId == nil else { return }
-        switchingHostId = host.id
+        if host.id == model.connectedHost?.id, model.connection.isConnected { return }
+        if model.connection.switchingHostId == host.id { return }
+        scanHint = nil
         Task {
-            let ok = await model.switchHost(to: host.id)
-            switchingHostId = nil
-            if !ok {
+            let outcome = await model.switchHostPreemptible(to: host.id)
+            if outcome == .failed {
                 scanHint = L10n.t("连不上 ") + host.name
                     + L10n.t("，已保持原连接不变。检查那台机器的 DSH 是否在运行。")
             }
@@ -216,7 +214,7 @@ struct ConnectView: View {
                     model: model,
                     host: host,
                     isCurrent: host.id == model.connectedHost?.id,
-                    isSwitching: host.id == switchingHostId,
+                    isSwitching: host.id == model.connection.switchingHostId,
                     showsAddresses: expandedHostIds.contains(host.id)
                         || (expandedHostIds.isEmpty && host.id == model.connectedHost?.id),
                     onTap: { connect(to: host) },

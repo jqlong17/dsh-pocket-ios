@@ -23,6 +23,8 @@ export function pickCloudflareConfig(raw) {
   return {
     mode,
     hostname: trim(source.hostname),
+    token: trim(source.token),
+    external: Boolean(source.external),
     tunnelId: trim(source.tunnelId),
     credentialsFile: trim(source.credentialsFile),
   };

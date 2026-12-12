@@ -18,8 +18,8 @@ test('saving cloudflare config preserves mode', () => {
 });
 
 test('pickCloudflareConfig normalizes fields', () => {
-  const cf = pickCloudflareConfig({ mode: 'named', hostname: ' c.example.com ', tunnelId: ' id ', credentialsFile: ' /tmp/c.json ' });
-  assert.deepEqual(cf, { mode: 'named', hostname: 'c.example.com', tunnelId: 'id', credentialsFile: '/tmp/c.json' });
+  const cf = pickCloudflareConfig({ mode: 'named', hostname: ' c.example.com ', token: ' eyJabc123 ', tunnelId: ' id ', credentialsFile: ' /tmp/c.json ' });
+  assert.deepEqual(cf, { mode: 'named', hostname: 'c.example.com', token: 'eyJabc123', external: false, tunnelId: 'id', credentialsFile: '/tmp/c.json' });
 });
 
 test('unknown mode falls back to quick but keeps fields', () => {
@@ -30,6 +30,6 @@ test('unknown mode falls back to quick but keeps fields', () => {
 });
 
 test('switching to quick keeps named fields for later', () => {
-  const cf = pickCloudflareConfig({ mode: 'quick', hostname: 'y.example.com', tunnelId: 'id2', credentialsFile: '/tmp/c.json' });
-  assert.deepEqual(cf, { mode: 'quick', hostname: 'y.example.com', tunnelId: 'id2', credentialsFile: '/tmp/c.json' });
+  const cf = pickCloudflareConfig({ mode: 'quick', hostname: 'y.example.com', token: 'eyJtoken', external: true, tunnelId: 'id2', credentialsFile: '/tmp/c.json' });
+  assert.deepEqual(cf, { mode: 'quick', hostname: 'y.example.com', token: 'eyJtoken', external: true, tunnelId: 'id2', credentialsFile: '/tmp/c.json' });
 });

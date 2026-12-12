@@ -48,6 +48,15 @@ struct RootView: View {
         .onChange(of: showMemoryTab) { _, visible in
             if !visible, selectedTab == .memory { selectedTab = .sessions }
         }
+        .sheet(item: Binding(
+            get: { model.connection.activeProPaywall },
+            set: { model.connection.activeProPaywall = $0 }
+        )) { reason in
+            ProPaywallSheet(reason: reason, model: model)
+        }
+        .task {
+            await ProEntitlementStore.shared.refreshEntitlements()
+        }
     }
 
     /// 会话 tab：**原封不动**搬过来（含 .task/.onAppear/.onChange 等所有修饰符），
@@ -100,6 +109,9 @@ struct RootView: View {
                         }
                 }
             }
+            .onChange(of: model.connection.isConnected) { _, connected in
+                if connected { showingConnect = false }
+            }
             .sheet(item: $inlineApproval) { approval in
                 ApprovalFallbackSheet(request: approval, model: model) {
                     inlineApproval = nil
@@ -150,7 +162,14 @@ struct RootView: View {
         }
 
         .task {
-            await model.restoreConnection()
+            let task = Task { @MainActor in
+                await model.restoreConnection()
+            }
+            model.connection.activeRestoreTask = task
+            await task.value
+            if model.connection.activeRestoreTask == task {
+                model.connection.activeRestoreTask = nil
+            }
 #if DEBUG
             if DebugLaunch.showSettings {
                 selectedTab = .settings

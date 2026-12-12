@@ -46,3 +46,20 @@ test('valid config passes and yields fixed https address', () => {
   assert.equal(result.ok, true);
   assert.equal(namedAddress('dsh.example.com'), 'https://dsh.example.com');
 });
+
+test('token-based named tunnel builds run --token args', () => {
+  const tok = 'eyJhIjoiMTIzNDU2Nzg5MCIsInQiOiJhYmMtMTIzIiwicyI6InNlY3JldCJ9';
+  const result = validateNamed({ hostname: 'dsh.example.com', token: tok });
+  assert.equal(result.ok, true);
+  assert.equal(result.external, false);
+  assert.equal(result.address, 'https://dsh.example.com');
+  assert.deepEqual(result.args, ['tunnel', '--no-autoupdate', 'run', '--token', tok]);
+});
+
+test('external self-managed named tunnel requires only hostname', () => {
+  const result = validateNamed({ hostname: 'dsh.example.com', external: true });
+  assert.equal(result.ok, true);
+  assert.equal(result.external, true);
+  assert.equal(result.args, null);
+  assert.equal(result.address, 'https://dsh.example.com');
+});

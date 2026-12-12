@@ -1083,7 +1083,7 @@ async function pluginUpdateStatus() {
   return value
 }
 
-const MODES = ['lan', 'cloudflare', 'tailscale', 'easytier']
+const MODES = ['lan', 'tailscale', 'cloudflare', 'easytier']
 const MODE_LABELS = {
   cloudflare: 'Cloudflare',
   lan: '局域网',
@@ -1190,14 +1190,27 @@ async function readNamedConfig() {
       await logLine(`cloudflare named 配置无效：${result.reason}`)
       return null
     }
-    return { tunnelId: cf.tunnelId, credentialsFile: cf.credentialsFile, hostname: cf.hostname }
+    return {
+      hostname: cf.hostname,
+      token: cf.token || '',
+      external: Boolean(result.external),
+      tunnelId: cf.tunnelId || '',
+      credentialsFile: cf.credentialsFile || '',
+      address: result.address,
+      args: result.args,
+    }
   } catch { return null }
 }
 
 function cloudflareFor(port, named = null) {
-  // 配置变化（quick ↔ named 或换域名）必须重建隧道，否则会复用旧地址。
-  const key = named ? `named:${named.hostname}` : 'quick'
+  // 配置变化（quick ↔ named、换域名或换 token）必须重建隧道，停掉旧进程避免孤儿。
+  const key = named
+    ? `named:${named.hostname}:${named.external ? 'ext' : (named.token ? 'tok:' + named.token.slice(-8) : named.tunnelId)}`
+    : 'quick'
   if (!cloudflareTunnel || cloudflareTunnel.port !== port || cloudflareTunnel.key !== key) {
+    if (cloudflareTunnel) {
+      try { void cloudflareTunnel.stop() } catch { /* 忽略 */ }
+    }
     cloudflareTunnel = new CloudflareTunnel({ port, named, log: (line) => void logLine(line) })
     cloudflareTunnel.key = key
   }
@@ -1427,6 +1440,7 @@ async function modeStatus() {
     modes,
     pin,
     pinSet: Boolean(pin),
+    version: await readPluginVersion(),
   }
 
   if (currentMode === 'cloudflare') {
@@ -1442,25 +1456,37 @@ async function modeStatus() {
       return { ...base, address: null, qr: null, state: 'error', error: '拿不到 dsh web 端口' }
     }
     const named = await readNamedConfig()
-    // 命名隧道的地址由配置决定：即使进程还在起，也可以先把固定地址给出去。
-    if (named) {
-      const fixed = `https://${named.hostname}`
+    const tunnel = cloudflareFor(port, named)
+    const snap = tunnel.status()
+
+    // 外部自管固定域名：直接就绪返回二维码与固定地址。
+    if (named && named.external) {
+      const fixed = named.address
       const qr = await QRCode.toDataURL(fixed, { margin: 1, width: 360 })
       return { ...base, address: fixed, qr, state: 'ready', error: null, phase: null, fixed: true }
     }
-    const tunnel = cloudflareFor(port, named)
-    const snap = tunnel.status()
 
     // 已就绪 → 直接给地址
     if (snap.state === 'ready' && snap.url) {
       const qr = await QRCode.toDataURL(snap.url, { margin: 1, width: 360 })
-      return { ...base, address: snap.url, qr, state: 'ready', error: null, phase: null }
+      return { ...base, address: snap.url, qr, state: 'ready', error: null, phase: null, fixed: Boolean(named) }
     }
 
-    // 启动中 → 不阻塞这次 RPC，前端轮询就能看到进度。
-    // **不能在 status 里 await tunnel.start()**：首次要下载 24MB + 等隧道注册，
-    // 会把 RPC 拖到超时，前端只看到 "invalid server-response failure"（2026-11-15 实测）。
-    if (snap.state !== 'starting') {
+    // 明确出错（如 429 限流 / token 无效）：直接回 error，绝不在 2 秒轮询里反复重启加重 429。
+    if (snap.state === 'error') {
+      return {
+        ...base,
+        address: named ? named.address : null,
+        qr: null,
+        state: 'error',
+        error: snap.error || 'Cloudflare 隧道启动失败',
+        phase: null,
+        fixed: Boolean(named),
+      }
+    }
+
+    // 仅在 idle 态拉起一次；starting 态不重复拉起。
+    if (snap.state === 'idle') {
       void tunnel.start().catch((error) => {
         void logLine(`cloudflare start failed: ${error?.message ?? error}`)
       })
@@ -1469,14 +1495,15 @@ async function modeStatus() {
       || snap.phase === 'extracting' || snap.phase === 'retrying'
     return {
       ...base,
-      address: null,
+      address: named ? named.address : null,
       qr: null,
       state: 'starting',
       error: null,
       phase: snap.phase ?? null,
-        detail: downloading
+      fixed: Boolean(named),
+      detail: downloading
         ? `正在下载 cloudflared（约 20MB，只需一次）：${snap.phaseDetail ?? ''}`
-        : '正在启动隧道（约 4 秒）…',
+        : (named ? '正在连接固定域名隧道…' : '正在启动临时隧道（约 4 秒）…'),
     }
   }
 
@@ -1958,6 +1985,15 @@ function logAccess(req, res) {
 export function apply(ctx) {
   const webServer = ctx?.webServer
   const connection = ctx?.connection
+  // DSH 0.2.3+ / 0.3.0 中 connection.admit(req) 内部会读取 connection.authentication。
+  // 不能把它写进顶层必需 inject（旧版 DSH ≤0.2.2 无此服务会整插件不加载），
+  // 用独立子作用域按需注入：有此服务时把带权限的 scope.connection 交给 admit(req)。
+  let authConnection = connection
+  try {
+    ctx?.inject?.(['connection', 'connection.authentication'], (scope) => {
+      authConnection = scope.connection
+    })
+  } catch { /* 旧版宿主无 connection.authentication 时沿用 connection */ }
 
   // 工具不依赖 webServer：即使面板 RPC 没挂上（或宿主没提供 webServer），
   // 跨机器发消息也该能用。所以放在下面的 return 之前。
@@ -2243,7 +2279,7 @@ export function apply(ctx) {
         const rawPath = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
         const isLogin = isAnonymousChannelPath(rawPath, CHANNEL)
         if (!isLogin) {
-          const rejection = checkConnectionAuthRejection(connection, req)
+          const rejection = checkConnectionAuthRejection(authConnection, req)
           if (rejection !== undefined) {
             // 只对遥测打日志：它本该每 10 秒来一次，被 401 拦掉时日志里必须有痕迹，
             // 否则「App 没发」和「发了被拒」两种情况长得一模一样，没法排查。
@@ -2872,8 +2908,17 @@ function guessProto(req, host) {
             }
           }
           await writeModeFile(mergeModeConfig(await readModeFile(), { cloudflare: next }))
-          // 配置变了就让隧道重建，避免继续用旧地址
-          try { void cloudflareFor(proxyPort, next.mode === 'named' ? next : null).stop() } catch { /* 忽略 */ }
+          // 配置变了就停旧建新并立刻启动新隧道
+          if (cloudflareTunnel) {
+            try { await cloudflareTunnel.stop() } catch { /* 忽略 */ }
+            cloudflareTunnel = null
+          }
+          const activeNamed = await readNamedConfig()
+          if (proxyPort && currentMode === 'cloudflare') {
+            void cloudflareFor(proxyPort, activeNamed).start().catch((error) => {
+              void logLine(`cloudflare start failed: ${error?.message ?? error}`)
+            })
+          }
           await logLine(`cloudflare.config 已保存：${next.mode}${next.hostname ? ` ${next.hostname}` : ''}`)
           const status = await modeStatus()
           send(res, 200, { type: 'server-response', rpcId, result: { ok: true, value: status } })
@@ -2894,8 +2939,17 @@ function guessProto(req, host) {
             scheduleCloudflareStop('切换到 ' + next)
           }
           currentMode = next
-          // 切回 Cloudflare：取消空闲停止，复用仍在运行的隧道。
-          if (next === 'cloudflare') cancelCloudflareStop()
+          // 切回 Cloudflare：取消空闲停止并立刻异步拉起隧道，不等下一次轮询。
+          if (next === 'cloudflare') {
+            cancelCloudflareStop()
+            if (proxyPort) {
+              void readNamedConfig().then((named) => {
+                return cloudflareFor(proxyPort, named).start()
+              }).catch((error) => {
+                void logLine(`cloudflare start failed: ${error?.message ?? error}`)
+              })
+            }
+          }
           await saveMode(next)
             modeSetLog(`saved ${next}`)
           await logLine(`mode -> ${next}`)
@@ -3106,6 +3160,8 @@ function guessProto(req, host) {
         const tunnel = cloudflareFor(proxyPort, named)
         const snap = tunnel.status()
         if (snap.state === 'ready' && snap.url) return
+        if (snap.state === 'starting') return
+        if (snap.retryAfter && Date.now() < snap.retryAfter) return
         await logLine(`cloudflare 自愈（${reason}）：状态 ${snap.state}，重新拉起隧道`)
         void tunnel.start().catch((error) => {
           void logLine(`cloudflare 自愈拉起失败: ${error?.message ?? error}`)

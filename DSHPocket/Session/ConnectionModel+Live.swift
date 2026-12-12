@@ -64,33 +64,40 @@ extension ConnectionModel {
     /// 而旧的 `tryRefreshAuth()` 只会刷新 `connection.serverAddress`——那正是我们
     /// 还没切过去的那台。结果就是「探针 401 → 判定目标不可用」，永远换不过去。
     @MainActor
-    func tryRefreshAuth(for address: String) async -> Bool {
+    func tryRefreshAuth(for address: String, timeout: TimeInterval = 10) async -> Bool {
         // 串行化：并发换票会让彼此的 cookie 互相作废（服务端一直 ok、客户端一直 401）。
         if let inFlight = refreshTasksByAddress[address] {
-            return await inFlight.value
+            return await withTaskCancellationHandler {
+                await inFlight.value
+            } onCancel: {
+                inFlight.cancel()
+            }
         }
-        let task = Task { @MainActor in await self.performRefresh(for: address) }
+        let task = Task { @MainActor in await self.performRefresh(for: address, timeout: timeout) }
         refreshTasksByAddress[address] = task
-        let result = await task.value
-        refreshTasksByAddress[address] = nil
+        let result = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if refreshTasksByAddress[address] == task {
+            refreshTasksByAddress[address] = nil
+        }
         return result
     }
 
     @MainActor
-    private func performRefresh(for address: String) async -> Bool {
-        guard let token = ConnectionVault.loadDeviceToken(for: address),
+    private func performRefresh(for address: String, timeout: TimeInterval) async -> Bool {
+        guard !Task.isCancelled,
+              let token = ConnectionVault.loadDeviceToken(for: address),
               let base = try? Self.serverURL(from: address) else { return false }
-        // 先删掉已失效的 dsh-auth cookie：带着旧凭证去换票，DSH 会当成「续期一个失效会话」，
-        // 结果立刻又 401（实测：换票后 2 秒再次失效）。
         purgeAuthCookies(for: base)
         var request = URLRequest(url: base.appending(path: "dsh-pocket-ios/refresh"))
         request.httpMethod = "POST"
-        // 插件会解析 body：不带 body 会得到 bad-request（HTTP 200 + ok:false），
-        // 而旧 cookie 还在时又会被误判成换票成功。
         request.httpBody = Data("{}".utf8)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(token, forHTTPHeaderField: "x-dsh-pocket-device")
-        request.timeoutInterval = 10
+        request.timeoutInterval = timeout
         request.httpShouldHandleCookies = true
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               let http = response as? HTTPURLResponse, (200..<400).contains(http.statusCode) else {

@@ -8,7 +8,80 @@ import DSHKit
 import Foundation
 import SwiftUI
 
+enum HostSwitchOutcome: Equatable {
+    case succeeded
+    case failed
+    case cancelled
+}
+
 extension ConnectionModel {
+    /// 开始一次新的手动连接/切换意图：递增代次并立刻取消挂起中的旧恢复或旧切换任务。
+    @MainActor
+    @discardableResult
+    func beginConnectionIntent(switchingTo hostId: String? = nil) -> UInt64 {
+        connection.connectionEpoch &+= 1
+        let epoch = connection.connectionEpoch
+        connection.activeRestoreTask?.cancel()
+        connection.activeRestoreTask = nil
+        connection.activeSwitchTask?.cancel()
+        connection.activeSwitchTask = nil
+        connection.switchingHostId = hostId
+        return epoch
+    }
+
+    @MainActor
+    func isCurrentIntent(_ epoch: UInt64) -> Bool {
+        !Task.isCancelled && connection.connectionEpoch == epoch
+    }
+
+    /// 免费版允许保留并正常使用的唯一主主机 id（优先当前正在连的那台，其次列表第一台）。
+    @MainActor
+    var freePrimaryHostId: String? {
+        connectedHost?.id ?? hosts.first?.id
+    }
+
+    /// 切换到这台主机是否需要 Pro（免费版支持 1 台 DSH 电脑；第 2 台及以上需买断 Pro）。
+    @MainActor
+    func requiresProToSwitch(to host: DSHHost) -> Bool {
+        guard !isDemoMode, !ProEntitlementStore.shared.isPro else { return false }
+        guard hosts.count >= 2 else { return false }
+        return host.id != freePrimaryHostId
+    }
+
+    /// 新增/连接一个地址是否会超出免费版的「1 台主机」额度。
+    /// 若地址或 instanceId 已归属于现有唯一主机，视为同机换路/重配对，放行。
+    @MainActor
+    func wouldExceedFreeHostLimit(targetAddress: String, targetInstanceId: String?) -> Bool {
+        guard !isDemoMode, !ProEntitlementStore.shared.isPro else { return false }
+        guard !hosts.isEmpty else { return false }
+        let normalized = Self.normalizedAddress(targetAddress)
+        if let existing = hosts.first(where: { host in
+            host.endpoints.contains(where: { $0.address == normalized })
+                || (targetInstanceId != nil && host.instanceId == targetInstanceId)
+        }) {
+            return hosts.count >= 2 && existing.id != freePrimaryHostId
+        }
+        return true
+    }
+
+    @MainActor
+    func presentProPaywall(_ reason: ProGateReason, onUnlocked: (() -> Void)? = nil) {
+        connection.pendingProAction = onUnlocked
+        connection.activeProPaywall = reason
+    }
+
+    @MainActor
+    func rollbackFailedProAttempt() {
+        pendingPairToken = nil
+        pendingLoginToken = nil
+        if let rollback = connectRollback {
+            connection.serverAddress = rollback.address
+            connection.isConnected = rollback.wasConnected
+            connectRollback = nil
+        }
+        connection.errorMessage = nil
+    }
+
     @MainActor
     func renameHost(id: String, name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -47,13 +120,44 @@ extension ConnectionModel {
         persistCurrentHostId()
     }
 
+    /// 按主机切换（可被新切换立刻抢占取消）：返回成功 / 失败 / 被新切换取消。
+    @MainActor
+    func switchHostPreemptible(to hostId: String) async -> HostSwitchOutcome {
+        guard let host = hosts.first(where: { $0.id == hostId }) else { return .failed }
+        if host.id == connectedHost?.id, connection.isConnected { return .succeeded }
+        if requiresProToSwitch(to: host) {
+            presentProPaywall(.multiHost) { [weak self] in
+                guard let self else { return }
+                Task { _ = await self.switchHostPreemptible(to: hostId) }
+            }
+            return .cancelled
+        }
+        let epoch = beginConnectionIntent(switchingTo: hostId)
+        let task = Task { @MainActor [weak self] () -> Bool in
+            guard let self else { return false }
+            return await self.performHostSwitch(to: host, epoch: epoch)
+        }
+        connection.activeSwitchTask = task
+        let ok = await task.value
+        if connection.connectionEpoch == epoch {
+            connection.activeSwitchTask = nil
+            if connection.switchingHostId == hostId {
+                connection.switchingHostId = nil
+            }
+            if !ok, connection.activeProPaywall != nil { return .cancelled }
+            return ok ? .succeeded : .failed
+        }
+        return .cancelled
+    }
+
     /// 按主机切换：在它的地址里挑最优的一条（局域网优先），逐个试，第一个成功即完成。
     @MainActor
-
-
     func switchHost(to hostId: String) async -> Bool {
-        guard let host = hosts.first(where: { $0.id == hostId }) else { return false }
-        if host.id == currentHostId, connection.isConnected { return true }
+        await switchHostPreemptible(to: hostId) == .succeeded
+    }
+
+    @MainActor
+    private func performHostSwitch(to host: DSHHost, epoch: UInt64) async -> Bool {
         let switchStarted = Date()
         DiagFileLog.log("switch begin host=\(host.name) endpoints=\(host.endpoints.count)")
         // 先并发探一遍：哪条通就用哪条，避免在不通的地址上等超时。
@@ -62,32 +166,43 @@ extension ConnectionModel {
                 ConnectionVault.restoreAuthCookies(to: url, address: endpoint.address)
             }
         }
+        guard isCurrentIntent(epoch) else { return false }
         if let fast = await firstReachableEndpoint(among: host.endpoints) {
+            guard isCurrentIntent(epoch) else { return false }
+            if !ProEntitlementStore.shared.isPro,
+               let fastURL = try? Self.serverURL(from: fast.address),
+               await fetchServiceIdentity(at: fastURL).kind == "acp" {
+                guard isCurrentIntent(epoch) else { return false }
+                presentProPaywall(.acpBridge) { [weak self] in
+                    guard let self else { return }
+                    Task { _ = await self.switchHostPreemptible(to: host.id) }
+                }
+                return false
+            }
             DiagFileLog.log("switch picked \(fast.kind.label) after \(Int(Date().timeIntervalSince(switchStarted) * 1000))ms")
-            if await switchConnection(to: fast.address, verified: true) {
+            if await switchConnection(to: fast.address, verified: true, epoch: epoch) {
+                guard isCurrentIntent(epoch) else { return false }
                 DiagFileLog.log("switch done in \(Int(Date().timeIntervalSince(switchStarted) * 1000))ms")
                 invalidateModelCatalog()   // 模型清单是每台机器各自的配置
-                currentHostId = hostId
+                currentHostId = host.id
                 persistHosts()
                 persistCurrentHostId()
                 return true
             }
         }
-        // 并发探针全失败时，还有一种常见情况：**网络通、但对方的 dsh-auth 已随 DSH 重启失效**。
-        // 探针用的是需要登录态的 sessions()，401 会被当成「不可达」，于是这条路径
-        // 从来不会去换票——2026-11-27 实测：Mac 上只看到一次 /api/session/list 401，
-        // 全程没有任何 /dsh-pocket-ios/refresh，用户看到的是「连不上，检查 DSH 是否在运行」。
-        // 这里补上：对每条地址，只要有长期设备凭证，就换票 → 重探 → 再切。
+        guard isCurrentIntent(epoch) else { return false }
+        // 并发探针全失败时，补一次短超时换票重探（支持随时被新切换抢占取消）。
         for endpoint in host.endpoints {
+            guard isCurrentIntent(epoch) else { return false }
             guard ConnectionVault.loadDeviceToken(for: endpoint.address) != nil,
                   let url = try? Self.serverURL(from: endpoint.address) else { continue }
             DiagFileLog.log("switch retry via refresh \(endpoint.kind.label)")
-            guard await tryRefreshAuth(for: endpoint.address) else { continue }
+            guard await tryRefreshAuth(for: endpoint.address, timeout: 3), isCurrentIntent(epoch) else { continue }
             ConnectionVault.restoreAuthCookies(to: url, address: endpoint.address)
-            guard await probeSessions(at: url) else { continue }
-            if await switchConnection(to: endpoint.address, verified: true) {
+            guard await probeSessionsFast(at: url, timeout: 2), isCurrentIntent(epoch) else { continue }
+            if await switchConnection(to: endpoint.address, verified: true, epoch: epoch), isCurrentIntent(epoch) {
                 invalidateModelCatalog()
-                currentHostId = hostId
+                currentHostId = host.id
                 persistHosts()
                 persistCurrentHostId()
                 recordDiagnostic("切换成功（设备凭证换票后）：\(DSHURL.redactedAddress(endpoint.address))")
@@ -97,28 +212,69 @@ extension ConnectionModel {
         return false
     }
 
-    /// 手动切换到某个已保存地址（失败时回滚，保持原连接）。
+    /// 手动切换到某个已保存地址（失败时回滚，保持原连接；可被新的手动切换抢占）。
     @MainActor
     func switchToEndpoint(_ endpoint: SavedEndpoint) async {
         guard !isDemoMode else { return }
+        if let targetHost = hosts.first(where: { $0.endpoints.contains { $0.address == endpoint.address } }),
+           requiresProToSwitch(to: targetHost) {
+            presentProPaywall(.multiHost) { [weak self] in
+                guard let self else { return }
+                Task { await self.switchToEndpoint(endpoint) }
+            }
+            return
+        }
+        if !ProEntitlementStore.shared.isPro,
+           let url = try? Self.serverURL(from: endpoint.address),
+           await fetchServiceIdentity(at: url).kind == "acp" {
+            presentProPaywall(.acpBridge) { [weak self] in
+                guard let self else { return }
+                Task { await self.switchToEndpoint(endpoint) }
+            }
+            return
+        }
+        let targetHostId = hosts.first { $0.endpoints.contains { $0.address == endpoint.address } }?.id
+        let epoch = beginConnectionIntent(switchingTo: targetHostId)
+        defer {
+            if connection.connectionEpoch == epoch, connection.switchingHostId == targetHostId {
+                connection.switchingHostId = nil
+            }
+        }
         let previous = connection.serverAddress
+        let wasConnected = connection.isConnected
         connection.serverAddress = endpoint.address
         connection.errorMessage = nil
         do {
-            sessionStore.sessions = try await fetchSessions()
+            let sessions = try await fetchSessions()
+            guard isCurrentIntent(epoch) else { return }
+            sessionStore.sessions = sessions
             connection.isConnected = true
             recordEndpoint(endpoint.address)
             syncCurrentHostIdWithConnection()
             recordDiagnostic("切换连接：\(endpoint.kind.label) \(DSHURL.redactedAddress(endpoint.address))")
         } catch {
+            guard isCurrentIntent(epoch) else { return }
+            // 若仅因 cookie 过期导致 401，用该地址的长期设备凭证换票重试一次。
+            if ConnectionVault.loadDeviceToken(for: endpoint.address) != nil,
+               await tryRefreshAuth(for: endpoint.address, timeout: 3),
+               isCurrentIntent(epoch) {
+                do {
+                    let sessions = try await fetchSessions()
+                    guard isCurrentIntent(epoch) else { return }
+                    sessionStore.sessions = sessions
+                    connection.isConnected = true
+                    recordEndpoint(endpoint.address)
+                    syncCurrentHostIdWithConnection()
+                    recordDiagnostic("切换连接（换票后）：\(endpoint.kind.label) \(DSHURL.redactedAddress(endpoint.address))")
+                    return
+                } catch {
+                    guard isCurrentIntent(epoch) else { return }
+                }
+            }
             connection.serverAddress = previous
-            // 换票也失败：先别急着报错——可能只是「这条路在这个网络里不通」。
-            // 冷启动时上面只试了「上次用的那一条」，那条如果是公网而人正在家里/公司，
-            // 必然失败并退回连接页（2026-11-23 反馈「每次都是公网」）。
-            if await restoreFallbackRoute() { return }
-            // ③ 仍失败：退回「上次连成功的那台」。
-            // 场景：上次选中的主机（比如阿里云）现在彻底不通，而上次连成功的 Mac 还在。
-            // 没有这一步，用户会停在连接页——而他其实有一台能用的机器。
+            connection.isConnected = wasConnected
+            if await restoreFallbackRoute(epoch: epoch) { return }
+            guard isCurrentIntent(epoch) else { return }
             if let lastGood = UserDefaults.standard.string(forKey: Self.savedServerAddressKey),
                lastGood != connection.serverAddress,
                hosts.contains(where: { $0.endpoints.contains { $0.address == lastGood } }) {
@@ -126,8 +282,9 @@ extension ConnectionModel {
                 connection.serverAddress = lastGood
                 connection.errorMessage = nil
                 await connect()
-                if connection.isConnected { return }
+                if !isCurrentIntent(epoch) || connection.isConnected { return }
             }
+            guard isCurrentIntent(epoch) else { return }
             applyConnectError(error)
             if connection.isConnected { recordDiagnostic("切换连接失败，已回滚：\(error.localizedDescription)") }
         }
@@ -182,6 +339,9 @@ extension ConnectionModel {
             isDemoMode = false
             invalidateModelCatalog()
             return (true, nil)
+        }
+        if connection.activeProPaywall != nil {
+            return (false, nil)
         }
 
         let failureText = connection.errorMessage ?? L10n.t("连接失败，请检查地址与访问密码。")

@@ -28,18 +28,32 @@ export function namedAddress(hostname) {
 }
 
 /**
- * 校验命名隧道配置。失败时给出原因，**绝不回退 quick tunnel**：
- * 降级会把「配置写错了」掩盖成「能用但地址会变」，用户下次重启才发现（Issue #2 的形态）。
+ * 校验命名隧道配置。支持三种用法（优先级从高到低），失败时给出明确原因、绝不静默降级 quick：
+ * 1) 外部自管模式（external=true）：本机已自行运行 cloudflared，仅校验固定域名；
+ * 2) Tunnel Token 模式（推荐，Cloudflare Zero Trust 控制台一键复制 token）：校验域名 + token；
+ * 3) 本地凭证模式（兼容旧配置）：校验域名 + tunnelId + credentialsFile。
  */
-export function validateNamed({ hostname, tunnelId, credentialsFile } = {}) {
+export function validateNamed({ hostname, token, external, tunnelId, credentialsFile } = {}) {
   const host = normalizeHostname(hostname);
   if (!host) return { ok: false, reason: 'hostname 无效：需要裸域名，例如 dsh.example.com' };
 
+  if (external) {
+    return { ok: true, external: true, args: null, address: namedAddress(host) };
+  }
+
+  const tok = trimmed(token);
+  if (tok) {
+    if (/\s/.test(tok) || tok.length < 20) {
+      return { ok: false, reason: 'Tunnel Token 格式无效：请从 Cloudflare Zero Trust 控制台复制完整 Token' };
+    }
+    return { ok: true, external: false, args: buildRunArgs({ token: tok }), address: namedAddress(host) };
+  }
+
   const id = trimmed(tunnelId);
-  if (!id) return { ok: false, reason: 'tunnelId 为空：请在 Cloudflare 控制台复制隧道 ID' };
+  if (!id) return { ok: false, reason: '请填写 Cloudflare Tunnel Token（或展开高级选项填写 Tunnel ID 与凭证文件）' };
 
   const file = trimmed(credentialsFile);
-  if (!file) return { ok: false, reason: 'credentialsFile 为空：请填写 credentials JSON 的路径' };
+  if (!file) return { ok: false, reason: 'credentialsFile 为空：请填写 credentials JSON / config.yml 路径' };
   try {
     const stat = fs.statSync(file);
     if (!stat.isFile()) return { ok: false, reason: `credentials 不是文件：${file}` };
@@ -47,13 +61,18 @@ export function validateNamed({ hostname, tunnelId, credentialsFile } = {}) {
     return { ok: false, reason: `credentials 文件不存在或不可读：${file}` };
   }
 
-  return { ok: true, args: buildRunArgs({ tunnelId: id, credentialsFile: file }), address: namedAddress(host) };
+  return { ok: true, external: false, args: buildRunArgs({ tunnelId: id, credentialsFile: file }), address: namedAddress(host) };
 }
 
 /**
- * cloudflared 启动参数。用 `run <tunnelId>` 而不是 `--url`：
- * `--url` 是 quick tunnel（随机地址），正是 Issue #2 要消除的东西。
+ * cloudflared 启动参数。
+ * - Token 模式：`tunnel --no-autoupdate run --token <token>`（现代 Cloudflare Zero Trust 推荐）
+ * - 本地凭证模式：`tunnel --config <file> run <tunnelId>`
  */
-export function buildRunArgs({ tunnelId, credentialsFile }) {
+export function buildRunArgs({ token, tunnelId, credentialsFile }) {
+  const tok = trimmed(token);
+  if (tok) {
+    return ['tunnel', '--no-autoupdate', 'run', '--token', tok];
+  }
   return ['tunnel', '--config', credentialsFile, 'run', String(tunnelId)];
 }

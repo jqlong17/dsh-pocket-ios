@@ -33,6 +33,7 @@ struct SettingsNavRow: View {
     let icon: String
     let iconColor: Color
     var value: String? = nil
+    var badge: String? = nil
     var statusDotColor: Color? = nil
 
     var body: some View {
@@ -43,6 +44,14 @@ struct SettingsNavRow: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
             Spacer(minLength: 8)
+            if let badge, !badge.isEmpty {
+                Text(badge)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(PocketTheme.brandText)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(PocketTheme.brand.opacity(0.12), in: Capsule())
+            }
             if let value, !value.isEmpty {
                 HStack(spacing: 6) {
                     if let statusDotColor {
@@ -67,12 +76,13 @@ struct SettingsActionRow: View {
     let icon: String
     let iconColor: Color
     var value: String? = nil
+    var badge: String? = nil
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                SettingsNavRow(title: title, icon: icon, iconColor: iconColor, value: value)
+                SettingsNavRow(title: title, icon: icon, iconColor: iconColor, value: value, badge: badge)
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.tertiary)
@@ -90,6 +100,7 @@ struct SettingsActionRow: View {
 struct SettingsHostRow: View {
     let name: String
     let subtitle: String
+    var icon: String = "desktopcomputer"
     let isCurrent: Bool
     let isConnected: Bool
     let isSwitching: Bool
@@ -100,7 +111,7 @@ struct SettingsHostRow: View {
     var body: some View {
         HStack(spacing: PocketSettingsMetrics.rowSpacing) {
             SettingsIconBadge(
-                systemName: "desktopcomputer",
+                systemName: icon,
                 color: (isCurrent && isConnected) ? PocketTheme.brand : Color(uiColor: .systemGray3)
             )
 

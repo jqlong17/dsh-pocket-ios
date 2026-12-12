@@ -42,8 +42,6 @@ struct AppSettingsSheet: View {
     @State var renameHostText = ""
     /// 点 ⓘ 查看详情的主机 id（推进 HostDetailSettingsView）。
     @State var inspectedHostId: String?
-    /// 正在切换的目标地址（nil 表示没在切）。
-    @State var switchingTo: String?
     /// 切换失败的说明。失败时**不关闭设置、不动当前连接**，只把原因摆出来。
     @State var switchError: String?
     /// 删除整台主机前必须确认：它会连带删掉这台机器的**所有地址**（2026-11-25 用户反馈：
@@ -53,8 +51,12 @@ struct AppSettingsSheet: View {
     @State var pendingEndpointDelete: SavedEndpoint?
     /// 扫码切换用。
     @State var showingScanner = false
-    /// 手动添加机器或连接方式用。
+    /// 手动添加 DSH 机器或连接方式用。
     @State var showingManualConnect = false
+    /// 独立的 Antigravity（ACP）连接页。
+    @State var showingAcpConnect = false
+    /// 插件面板（从会话列表顶栏移至设置页偏好分组）。
+    @State var showingPlugins = false
     /// 记忆总开关（host 端状态，进设置时读一次）。
     @State var memoryEnabled = false
     /// 记忆 tab 是否显示：纯本地展示开关，和 host 的「是否开启」独立。
@@ -126,6 +128,25 @@ struct AppSettingsSheet: View {
             ManualAddHostSheet(model: model) {
                 showingManualConnect = false
                 if showsDoneButton { dismiss() }
+            }
+        }
+        .sheet(isPresented: $showingAcpConnect) {
+            AcpConnectSheet(
+                model: model,
+                onScan: {
+                    showingAcpConnect = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        showingScanner = true
+                    }
+                }
+            ) {
+                showingAcpConnect = false
+                if showsDoneButton { dismiss() }
+            }
+        }
+        .sheet(isPresented: $showingPlugins) {
+            if let baseURL = try? ConnectionModel.serverURL(from: model.connection.serverAddress) {
+                PluginPanelSheet(baseURL: baseURL)
             }
         }
         .onAppear {
@@ -228,7 +249,7 @@ struct AppSettingsSheet: View {
                     let ok = await model.switchConnection(scannedValue: value)
                     if ok {
                         dismiss()
-                    } else {
+                    } else if model.connection.activeProPaywall == nil {
                         switchError = L10n.t("扫码切换失败，已保持原连接不变。确认那台机器的 DSH 在运行、二维码没过期。")
                     }
                 }

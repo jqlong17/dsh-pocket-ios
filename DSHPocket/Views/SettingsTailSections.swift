@@ -1,8 +1,9 @@
 // SettingsTailSections
 //
-// 设置根页第三组：数据与隐私 / 关于 / 开发者与诊断。
-// 统一收拢为 Apple 原生二级入口，让根页面保持清爽的一屏视觉，把详细说明、撤回操作与调试开关下沉到对应子页。
+// 设置根页第三组：使用说明 / 数据与隐私 / 关于 / 开发者与诊断，
+// 以及 DSH Pocket Pro 一次性买断权益与升级页。
 
+import StoreKit
 import SwiftUI
 
 struct SettingsTailSections: View {
@@ -10,9 +11,21 @@ struct SettingsTailSections: View {
     @Binding var showingPrivacy: Bool
     /// 版本号由调用方传入，避免多处重复读取 Bundle。
     let versionText: String
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         SettingsPlainSectionHeader(title: L10n.t("其他"))
+
+        SettingsActionRow(
+            title: L10n.t("使用说明"),
+            icon: "book.fill",
+            iconColor: .blue
+        ) {
+            openURL(ConnectHeaderCard.usageDocURL)
+        }
+        .settingsRowSeparatorInset()
+        .settingsPlainRowInsets()
+        .accessibilityIdentifier("settings-usage-doc-row")
 
         NavigationLink {
             PrivacySettingsView(model: model, showingPrivacy: $showingPrivacy)
@@ -52,5 +65,308 @@ struct SettingsTailSections: View {
         .settingsRowSeparatorInset()
         .settingsPlainRowInsets()
         .listRowSeparator(.hidden, edges: .bottom)
+    }
+}
+
+// MARK: - DSH Pocket Pro 一次性买断权益（多主机管理 + ACP 多 Agent 桥接）
+
+@MainActor
+@Observable
+final class ProEntitlementStore {
+    static let shared = ProEntitlementStore()
+    static let proProductId = "com.ruska.dsh_pocket.pro"
+    private static let cachedProKey = "dsh-pocket.pro.unlocked"
+    private static let debugOverrideKey = "dsh-pocket.pro.debug-override"
+
+    private(set) var storeKitUnlocked: Bool = UserDefaults.standard.bool(forKey: ProEntitlementStore.cachedProKey)
+    var proProduct: Product?
+    var isLoadingProduct = false
+    var isPurchasing = false
+    var isRestoring = false
+    var statusMessage: String?
+    var errorMessage: String?
+    @ObservationIgnored private var updatesTask: Task<Void, Never>?
+
+#if DEBUG
+    var debugForcePro: Bool = UserDefaults.standard.bool(forKey: ProEntitlementStore.debugOverrideKey) {
+        didSet { UserDefaults.standard.set(debugForcePro, forKey: Self.debugOverrideKey) }
+    }
+    var isPro: Bool { storeKitUnlocked || debugForcePro }
+#else
+    var isPro: Bool { storeKitUnlocked }
+#endif
+
+    private init() {
+        updatesTask = Task { [weak self] in
+            for await verification in Transaction.updates {
+                guard let self else { break }
+                if case .verified(let tx) = verification, tx.productID == Self.proProductId {
+                    await tx.finish()
+                    await self.refreshEntitlements()
+                }
+            }
+        }
+    }
+
+    func loadProduct() async {
+        guard proProduct == nil, !isLoadingProduct else { return }
+        isLoadingProduct = true
+        defer { isLoadingProduct = false }
+        if let fetched = try? await Product.products(for: [Self.proProductId]).first {
+            proProduct = fetched
+        }
+    }
+
+    func refreshEntitlements() async {
+        var unlocked = false
+        for await result in Transaction.currentEntitlements {
+            if case .verified(let tx) = result,
+               tx.productID == Self.proProductId,
+               tx.revocationDate == nil {
+                unlocked = true
+                break
+            }
+        }
+        storeKitUnlocked = unlocked
+        UserDefaults.standard.set(unlocked, forKey: Self.cachedProKey)
+    }
+
+    @discardableResult
+    func purchase() async -> Bool {
+        guard !isPurchasing else { return false }
+        errorMessage = nil
+        statusMessage = nil
+        if proProduct == nil { await loadProduct() }
+        guard let product = proProduct else {
+            errorMessage = L10n.t("Pro 商品正在 App Store 同步中，请稍后再试。")
+            return false
+        }
+        isPurchasing = true
+        defer { isPurchasing = false }
+        do {
+            let result = try await product.purchase()
+            switch result {
+            case .success(let verification):
+                switch verification {
+                case .verified(let tx):
+                    await tx.finish()
+                    storeKitUnlocked = true
+                    UserDefaults.standard.set(true, forKey: Self.cachedProKey)
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    return true
+                case .unverified:
+                    errorMessage = L10n.t("购买验证未通过，未扣款或请稍后检查账单。")
+                    return false
+                }
+            case .pending:
+                statusMessage = L10n.t("订单等待系统确认，完成后会自动解锁 Pro。")
+                return false
+            case .userCancelled:
+                return false
+            @unknown default:
+                return false
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    func restorePurchases() async -> Bool {
+        guard !isRestoring else { return false }
+        errorMessage = nil
+        statusMessage = nil
+        isRestoring = true
+        defer { isRestoring = false }
+        do {
+            try await AppStore.sync()
+            await refreshEntitlements()
+            if storeKitUnlocked {
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                statusMessage = L10n.t("已恢复 DSH Pocket Pro 权益。")
+                return true
+            }
+            statusMessage = L10n.t("未查到过往的 Pro 购买记录。")
+            return false
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+}
+
+struct ProPaywallSheet: View {
+    let reason: ProGateReason
+    @Bindable var model: ConnectionModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var pro = ProEntitlementStore.shared
+
+    private var headline: String {
+        switch reason {
+        case .multiHost: return L10n.t("解锁多主机管理")
+        case .acpBridge: return L10n.t("解锁 ACP 多 Agent 桥接")
+        case .upgrade: return L10n.t("升级到 DSH Pocket Pro")
+        }
+    }
+
+    private var leadCopy: String {
+        switch reason {
+        case .multiHost:
+            return L10n.t("免费版支持 1 台 DSH 电脑永久使用；管理第 2 台及以上 Mac / 云服务器并一键秒切需要 Pro。")
+        case .acpBridge:
+            return L10n.t("通过 npx dsh-pocket-ios acp 在手机上直连 Google Antigravity 及其他 ACP Agent 需要 Pro。")
+        case .upgrade:
+            return L10n.t("一次买断永久解锁高阶多机与多 Agent 能力，无订阅、无广告。")
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("DSH POCKET PRO")
+                                .font(.caption.weight(.semibold))
+                                .tracking(0.8)
+                                .foregroundStyle(PocketTheme.brandText)
+                            Text(headline)
+                                .font(.title2.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text(leadCopy)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.top, 8)
+
+                        VStack(spacing: 0) {
+                            Divider()
+                            featureRow(icon: "desktopcomputer",
+                                       title: L10n.t("无限多主机管理与秒切"),
+                                       subtitle: L10n.t("同时连接家里 Mac、公司电脑与多台云服务器，随时一键切换"))
+                            Divider().padding(.leading, 36)
+                            featureRow(icon: "terminal",
+                                       title: L10n.t("ACP 多 Agent 桥接"),
+                                       subtitle: L10n.t("支持直连 Google Antigravity CLI 及其他兼容 ACP 协议的 AI 助手"))
+                            Divider().padding(.leading, 36)
+                            featureRow(icon: "checkmark.circle",
+                                       title: L10n.t("一次买断，永久有效"),
+                                       subtitle: L10n.t("非订阅制，支持同 Apple ID 跨 iPhone / iPad 恢复购买"))
+                            Divider()
+                        }
+
+                        if let status = pro.statusMessage {
+                            Text(status)
+                                .font(.footnote)
+                                .foregroundStyle(PocketTheme.brandText)
+                        }
+                        if let error = pro.errorMessage {
+                            Text(error)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                        }
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 24)
+                }
+
+                VStack(spacing: 10) {
+                    Divider().opacity(0.6)
+                    Button {
+                        Task {
+                            if await pro.purchase() {
+                                let action = model.connection.pendingProAction
+                                model.connection.pendingProAction = nil
+                                model.connection.activeProPaywall = nil
+                                dismiss()
+                                action?()
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if pro.isPurchasing { ProgressView().tint(.white) }
+                            Text(L10n.tf("解锁 Pro · %@（一次买断）", pro.proProduct?.displayPrice ?? "¥28"))
+                                .fontWeight(.semibold)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .tint(PocketTheme.brand)
+                    .disabled(pro.isPurchasing)
+                    .accessibilityIdentifier("pro-paywall-purchase-button")
+                    .padding(.top, 6)
+
+                    Button {
+                        Task {
+                            if await pro.restorePurchases() {
+                                let action = model.connection.pendingProAction
+                                model.connection.pendingProAction = nil
+                                model.connection.activeProPaywall = nil
+                                dismiss()
+                                action?()
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if pro.isRestoring { ProgressView().controlSize(.mini) }
+                            Text(L10n.t("恢复购买"))
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(pro.isRestoring)
+                    .accessibilityIdentifier("pro-paywall-restore-button")
+
+                    Text(L10n.t("单台 DSH 电脑的核心连接与聊天功能永久免费。购买通过 Apple App Store 一次性结算，无自动续费。"))
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, 22)
+                .padding(.bottom, 14)
+                .background(Color(uiColor: .systemBackground))
+            }
+            .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L10n.t("关闭")) {
+                        model.connection.pendingProAction = nil
+                        model.connection.activeProPaywall = nil
+                        dismiss()
+                    }
+                }
+            }
+            .task {
+                await pro.loadProduct()
+                await pro.refreshEntitlements()
+            }
+        }
+    }
+
+    private func featureRow(icon: String, title: String, subtitle: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(PocketTheme.brandText)
+                .frame(width: 22, alignment: .center)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                Text(subtitle)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 14)
     }
 }

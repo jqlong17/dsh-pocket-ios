@@ -179,7 +179,7 @@ async function handleDirList(url, body) {
 
 export async function createPocketBridgeServer(opts = {}) {
   const host = opts.host ?? '127.0.0.1';
-  const port = opts.port ?? 3095;
+  const port = opts.port ?? 3098;
   const stateDir = opts.stateDir ?? join(homedir(), '.pocket-acp-bridge');
   const pinFile = join(stateDir, 'pin');
   const devicesFile = join(stateDir, 'devices.json');

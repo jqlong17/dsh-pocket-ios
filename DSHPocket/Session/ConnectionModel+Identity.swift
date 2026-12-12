@@ -110,23 +110,34 @@ extension ConnectionModel {
         }
     }
 
-    /// 免认证的服务身份握手：拿 instanceId。
-    ///
-    /// 为什么需要：设备凭证属于「服务实例」，不属于地址。同一个 host 上可能并存
-    /// DSH(443) 与 ACP 桥(8444)，只按 host 存凭证必然互相覆盖（2026-12-12）。
-    /// 老插件没有这个端点（404）→ 返回 nil，调用方回退到 host 作用域。
+    struct ServiceIdentity: Sendable {
+        let instanceId: String?
+        let kind: String?
+    }
+
+    /// 免认证的服务身份握手：同时拿 instanceId 与服务类型（`dsh` / `acp`）。
     @MainActor
-    func fetchServiceInstanceId(at url: URL) async -> String? {
+    func fetchServiceIdentity(at url: URL) async -> ServiceIdentity {
         var request = URLRequest(url: url.appending(path: "dsh-pocket-ios/whoami"))
         request.httpMethod = "GET"
-        request.timeoutInterval = 8
+        request.timeoutInterval = 5
         request.cachePolicy = .reloadIgnoringLocalCacheData
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               let http = response as? HTTPURLResponse, http.statusCode == 200,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let value = object["value"] as? [String: Any],
-              let instanceId = value["instanceId"] as? String,
-              !instanceId.isEmpty else { return nil }
-        return instanceId
+              let value = object["value"] as? [String: Any] else {
+            return ServiceIdentity(instanceId: nil, kind: nil)
+        }
+        let rawId = (value["instanceId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawKind = (value["kind"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return ServiceIdentity(
+            instanceId: (rawId?.isEmpty == false) ? rawId : nil,
+            kind: (rawKind?.isEmpty == false) ? rawKind : nil
+        )
+    }
+
+    @MainActor
+    func fetchServiceInstanceId(at url: URL) async -> String? {
+        await fetchServiceIdentity(at: url).instanceId
     }
 }

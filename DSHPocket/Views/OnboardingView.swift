@@ -289,7 +289,7 @@ struct OnboardingView: View {
                             in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
                 Link(L10n.t("查看完整隐私政策"),
-                     destination: URL(string: "https://dsh-pocket.docs.notta.uk/privacy")!)
+                     destination: URL(string: "https://dsh-pocket.pobbot.com/privacy")!)
                     .font(.footnote)
 
                 Text(L10n.t("你可以随时在「设置 → 数据与隐私」里撤回。"))

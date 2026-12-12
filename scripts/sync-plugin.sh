@@ -22,7 +22,7 @@ if [ ! -d "$DST" ]; then
 fi
 
 # 只同步运行时会加载的东西；node_modules / 测试产物不动。
-for item in lib package.json locale templates README.md; do
+for item in lib client package.json locale templates README.md; do
   if [ -e "$SRC/$item" ]; then
     cp -R "$SRC/$item" "$DST/" 2>/dev/null || true
   fi

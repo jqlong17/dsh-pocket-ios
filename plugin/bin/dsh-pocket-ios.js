@@ -196,7 +196,7 @@ async function main() {
 
 命令:
   pair                    生成一次性配对二维码（默认）
-  acp                     启动 Antigravity / ACP 桥接并在终端出二维码（支持 --tailscale）
+  acp                     启动 Antigravity / ACP 桥接并在终端出二维码（支持局域网 / Tailscale / Cloudflare / EasyTier）
   status                  查看当前连接方式、地址、是否就绪
   mode <名称>             切换连接方式：lan | cloudflare | tailscale | easytier
   doctor                  诊断：端口可达性、依赖是否装好
@@ -210,13 +210,15 @@ async function main() {
   -h, --help              显示帮助
 
 示例:
-  npx dsh-pocket-ios pair                    # 终端里出二维码
-  npx dsh-pocket-ios acp                     # 连接 Google Antigravity（同 Wi-Fi 扫码即连）
-  npx dsh-pocket-ios acp --tailscale         # 连接 Antigravity 并用 Tailscale HTTPS 暴露
-  npx dsh-pocket-ios pair --png ~/q.png      # 存成图片
-  npx dsh-pocket-ios status                  # 现在连的是哪条路
-  npx dsh-pocket-ios mode tailscale          # 切到 Tailscale
-  npx dsh-pocket-ios doctor                  # 连不上时先跑这个
+  npx dsh-pocket-ios pair                                                      # 终端里出二维码
+  npx dsh-pocket-ios@latest acp                                                # 连接 Antigravity（同 Wi-Fi 局域网直连）
+  npx dsh-pocket-ios@latest acp --tailscale                                    # 连接 Antigravity（Tailscale HTTPS，推荐）
+  npx dsh-pocket-ios@latest acp --cloudflare                                   # 连接 Antigravity（Cloudflare 临时隧道）
+  npx dsh-pocket-ios@latest acp --cloudflare-token <TOKEN> --url https://<域名> # 连接 Antigravity（Cloudflare 固定域名）
+  npx dsh-pocket-ios pair --png ~/q.png                                        # 存成图片
+  npx dsh-pocket-ios status                                                    # 现在连的是哪条路
+  npx dsh-pocket-ios mode tailscale                                            # 切到 Tailscale
+  npx dsh-pocket-ios doctor                                                    # 连不上时先跑这个
 
 配对地址默认 10 分钟有效；过期后重跑 pair 即可。`)
     return

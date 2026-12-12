@@ -16,7 +16,18 @@ import {
 import { createAcpSessionStore, buildDesktopContinuationContext } from '../lib/acp/acp-session-store.js'
 import { createPocketBridgeServer } from '../lib/acp/pocket-server.js'
 import { tryDecodeClientFrame, trimRecordsForWsSnapshot, MAX_WS_SNAPSHOT_BYTES } from '../lib/acp/remote-mux.js'
-import { parseAcpArgs } from '../lib/acp/cli.js'
+import {
+  DEFAULT_ACP_PORT,
+  extractCloudflareHostname,
+  parseAcpArgs,
+  resolveCloudflareNamedConfig
+} from '../lib/acp/cli.js'
+import {
+  ACP_DAEMON_LABEL,
+  buildDaemonForwardArgs,
+  buildDaemonPathEnv,
+  buildLaunchAgentPlist
+} from '../lib/acp/daemon.js'
 
 function encodeMaskedClientText(text) {
   const payload = Buffer.from(String(text), 'utf8')
@@ -35,13 +46,67 @@ function encodeMaskedClientText(text) {
   return Buffer.concat([header, mask, masked])
 }
 
-test('parseAcpArgs parses port, tailscale, url, name, and no-qr options', () => {
-  const opts = parseAcpArgs(['acp', '--port', '4010', '--tailscale', '--tailscale-port', '9444', '--name', 'My Mac', '--no-qr'])
+test('parseAcpArgs defaults to port 3098 and parses cloudflare / tailscale / url / name / no-qr options', () => {
+  const defaults = parseAcpArgs(['acp'])
+  assert.equal(defaults.port, DEFAULT_ACP_PORT)
+  assert.equal(defaults.port, 3098)
+  assert.equal(defaults.cloudflare, false)
+  assert.equal(defaults.cloudflareToken, null)
+
+  const opts = parseAcpArgs(['acp', '--port', '4010', '--tailscale', '--tailscale-port', '9444', '--cloudflare', '--name', 'My Mac', '--no-qr'])
   assert.equal(opts.port, 4010)
   assert.equal(opts.tailscale, true)
   assert.equal(opts.tailscalePort, 9444)
+  assert.equal(opts.cloudflare, true)
   assert.equal(opts.name, 'My Mac')
   assert.equal(opts.noQr, true)
+
+  const named = parseAcpArgs(['acp', '--cloudflare-token', 'eyJhIjoiMTIzNDU2Nzg5MDEyMzQ1Njc4OTAifQ==', '--url', 'https://acp.pobbot.com/'])
+  assert.equal(named.cloudflareToken, 'eyJhIjoiMTIzNDU2Nzg5MDEyMzQ1Njc4OTAifQ==')
+  assert.equal(extractCloudflareHostname(named.publicUrl), 'acp.pobbot.com')
+  const check = resolveCloudflareNamedConfig(named)
+  assert.equal(check.ok, true)
+  assert.equal(check.address, 'https://acp.pobbot.com')
+  assert.deepEqual(check.args, ['tunnel', '--no-autoupdate', 'run', '--token', 'eyJhIjoiMTIzNDU2Nzg5MDEyMzQ1Njc4OTAifQ=='])
+
+  const missingUrl = resolveCloudflareNamedConfig({ cloudflareToken: 'eyJhIjoiMTIzNDU2Nzg5MDEyMzQ1Njc4OTAifQ==', publicUrl: '' })
+  assert.equal(missingUrl.ok, false)
+
+  const daemonOpts = parseAcpArgs(['acp', '--tailscale', '--daemon'])
+  assert.equal(daemonOpts.daemon, true)
+  assert.equal(daemonOpts.action, 'run')
+  assert.equal(parseAcpArgs(['acp', 'stop']).action, 'stop')
+  assert.equal(parseAcpArgs(['acp', 'status']).action, 'status')
+  assert.equal(parseAcpArgs(['acp', 'qr']).action, 'qr')
+})
+
+test('ACP daemon helpers build forwarded args and valid macOS LaunchAgent plist', () => {
+  const args = buildDaemonForwardArgs({
+    port: 3098,
+    tailscale: true,
+    cloudflare: false,
+    cloudflareToken: null,
+    publicUrl: null,
+    cwd: '/Users/test/work'
+  })
+  assert.deepEqual(args, ['acp', '--port', '3098', '--no-qr', '--tailscale', '--cwd', '/Users/test/work'])
+  const envPath = buildDaemonPathEnv('/custom/bin', '/Users/test')
+  assert.ok(envPath.includes('/Users/test/.local/bin'))
+  assert.ok(envPath.includes('/opt/homebrew/bin'))
+
+  const plist = buildLaunchAgentPlist({
+    nodePath: '/opt/homebrew/bin/node',
+    binPath: '/Users/test/bin/dsh-pocket-ios.js',
+    args,
+    cwd: '/Users/test/work',
+    logPath: '/Users/test/.pocket-acp-bridge/daemon.log',
+    envPath,
+    home: '/Users/test'
+  })
+  assert.ok(plist.includes(`<string>${ACP_DAEMON_LABEL}</string>`))
+  assert.ok(plist.includes('<key>RunAtLoad</key>\n    <true/>'))
+  assert.ok(plist.includes('<key>KeepAlive</key>\n    <true/>'))
+  assert.ok(plist.includes('<key>SHLVL</key>'))
 })
 
 test('pickPermissionOption selects expected permission option by policy', () => {

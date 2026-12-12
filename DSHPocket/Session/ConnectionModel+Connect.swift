@@ -137,6 +137,7 @@ extension ConnectionModel {
         // 否则新地址会带着旧机器名入库，进而被误合并（2026-11-26 iPad 实测）。
         currentMachineName = nil
         currentInstanceId = nil
+        connection.currentServiceKind = nil
         // 扫码/输入地址会先把 serverAddress 改成新地址。失败时必须回滚，
         // 否则界面会出现「已连接 + 新地址」这种假状态，掩盖了没连上的事实。
         connectRollback = (connection.serverAddress, connection.isConnected)
@@ -154,10 +155,25 @@ extension ConnectionModel {
             return
         }
         recordDiagnostic("开始连接：\(DSHURL.redacted(url))")
-        // 服务身份优先：先握手拿 instanceId，再决定设备凭证落到哪个 Keychain 槽位。
-        // 这一步在认证之前，且对老插件静默失败（404 → nil）。
-        if let instanceId = await fetchServiceInstanceId(at: url) {
+        // 服务身份优先：先握手拿 instanceId 与 kind（dsh / acp），用于凭证隔离及 Pro 权益门禁。
+        let serviceIdentity = await fetchServiceIdentity(at: url)
+        connection.currentServiceKind = serviceIdentity.kind
+        if let instanceId = serviceIdentity.instanceId {
+            currentInstanceId = instanceId
             ConnectionVault.recordInstanceId(instanceId, for: connection.serverAddress)
+        }
+        // Pro 门禁 ①：ACP 多 Agent 桥接属于 Pro 能力。
+        if !isDemoMode, !ProEntitlementStore.shared.isPro, serviceIdentity.kind == "acp" {
+            rollbackFailedProAttempt()
+            presentProPaywall(.acpBridge)
+            return
+        }
+        // Pro 门禁 ②：第 2 台及以上主机属于 Pro 能力（同一台电脑换路由/重配对不受影响）。
+        if !isDemoMode, !ProEntitlementStore.shared.isPro,
+           wouldExceedFreeHostLimit(targetAddress: connection.serverAddress, targetInstanceId: serviceIdentity.instanceId) {
+            rollbackFailedProAttempt()
+            presentProPaywall(.multiHost)
+            return
         }
         // 一次性配对：扫码即登录，不需要密码。
         var pairToken = pendingPairToken
