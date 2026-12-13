@@ -45,7 +45,6 @@ struct ConversationView: View {
     @State var expandedGroupIDs: Set<String> = []
     @State var loadingGroupIDs: Set<String> = []
     @State private var showingJobs = false
-    @State private var showingPlugins = ConnectionModel.debugOpenPlugins
     @State private var showingCamera = false
     @State private var showingPhotoPicker = false
     @State private var photoItems: [PhotosPickerItem] = []
@@ -129,9 +128,6 @@ struct ConversationView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                PluginToolbarButton { showingPlugins = true }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
                 ConversationMoreMenu(
                     model: model,
                     showingModelPicker: $showingModelPicker,
@@ -213,11 +209,6 @@ struct ConversationView: View {
 #endif
         .sheet(isPresented: $showingJobs) {
             JobsSheet(model: model)
-        }
-        .sheet(isPresented: $showingPlugins) {
-            if let baseURL = try? ConnectionModel.serverURL(from: model.connection.serverAddress) {
-                PluginPanelSheet(baseURL: baseURL)
-            }
         }
         .sheet(isPresented: $showingCamera) {
             CameraPicker { image in model.addDraftImage(image) }.ignoresSafeArea()

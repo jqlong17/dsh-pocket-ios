@@ -60,15 +60,22 @@ final class PluginPanelUITests: XCTestCase {
         XCTAssertTrue(connect.waitForExistence(timeout: 5), "连接按钮未出现")
         connect.tap()
 
-        // ② 进到对话页（出现插件按钮）
-        let pluginButton = app.buttons["plugin-button"]
+        // ② 切到设置页并打开插件面板（会话页右上角已移除插件入口）
+        let settingsTab = app.tabBars.buttons["设置"]
         XCTAssertTrue(
-            pluginButton.waitForExistence(timeout: 40),
-            "连接后没出现插件按钮——检查地址/密码是否有效"
+            settingsTab.waitForExistence(timeout: 40),
+            "连接后未出现设置标签——检查地址/密码是否有效"
+        )
+        settingsTab.tap()
+
+        let pluginRow = app.buttons["settings-plugins-row"]
+        XCTAssertTrue(
+            pluginRow.waitForExistence(timeout: 10),
+            "设置页未出现插件入口"
         )
 
         // ③ 打开插件面板
-        pluginButton.tap()
+        pluginRow.tap()
 
         // ④ 原生列表必须有内容，且带开关
         //    用一个已知会出现的插件名断言，说明数据确实来自电脑。

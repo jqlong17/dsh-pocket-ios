@@ -153,11 +153,12 @@ extension AppSettingsSheet {
         ) {
             guard model.connection.isConnected,
                   !model.demo.isDemoMode,
+                  model.connectedHost?.isAcp != true,
                   (try? ConnectionModel.serverURL(from: model.connection.serverAddress)) != nil else { return }
             showingPlugins = true
         }
-        .disabled(!model.connection.isConnected || model.demo.isDemoMode)
-        .opacity((!model.connection.isConnected || model.demo.isDemoMode) ? 0.45 : 1)
+        .disabled(!model.connection.isConnected || model.demo.isDemoMode || model.connectedHost?.isAcp == true)
+        .opacity((!model.connection.isConnected || model.demo.isDemoMode || model.connectedHost?.isAcp == true) ? 0.45 : 1)
         .settingsRowSeparatorInset()
         .settingsPlainRowInsets()
         .accessibilityIdentifier("settings-plugins-row")
