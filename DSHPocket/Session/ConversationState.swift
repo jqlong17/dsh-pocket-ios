@@ -21,17 +21,21 @@ struct PocketQueuedMessage: Identifiable {
     let text: String
     let attachments: [PocketDraftImage]
     let createdAt: Date
+    /// 入队时会话已知的最大事件序号：只有严格晚于它的新 `turn/end` 才能触发自动发送。
+    let enqueuedAfterSequence: Int
 
     init(
         id: String = UUID().uuidString.lowercased(),
         text: String,
         attachments: [PocketDraftImage] = [],
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        enqueuedAfterSequence: Int = 0
     ) {
         self.id = id
         self.text = text
         self.attachments = attachments
         self.createdAt = createdAt
+        self.enqueuedAfterSequence = enqueuedAfterSequence
     }
 
     var previewText: String {
@@ -74,6 +78,16 @@ final class ConversationState {
     var conversationError: String?
     var isTurnRunning = false
     var turnStartedAt: Date?
+
+    /// 当前会话已见到的最大事件序号（用于排队消息区分旧历史 `turn/end` 与新轮次结束）。
+    var maxKnownSequence: Int {
+        max(
+            messages.map(\.sequence).max() ?? 0,
+            steps.map(\.sequence).max() ?? 0,
+            turnStarts.max() ?? 0,
+            turnEnds.max() ?? 0
+        )
+    }
     var scrollToBottomTick = 0
     /// 最近一次收到实时帧的时间。**故意不参与观察**：
     /// 它每帧都会更新，若参与 @Observable 会让整个 ConversationView 每帧重绘

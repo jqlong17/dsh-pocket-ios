@@ -42,9 +42,15 @@ extension SessionStore {
         conversation.turnEnds.removeAll()
         conversation.isLoadingConversation = false
         conversation.conversationError = nil
-        // 打开时先用列表里的 running 状态：快照窗口可能不包含 turn/start 边界。
-        conversation.isTurnRunning = session.running
-        conversation.turnStartedAt = session.running ? Self.updatedAt(session.updatedAt) : nil
+        // 打开时结合列表 running 状态与未过期运行态：返回列表再立刻重进时，列表里的 session.running 可能尚未刷新，
+        // 不能在等待新快照前把正在进行的轮次强行置 false。
+        let keepRunning = !isNew && conversation.isTurnRunning
+        conversation.isTurnRunning = session.running || keepRunning
+        if session.running {
+            conversation.turnStartedAt = conversation.turnStartedAt ?? Self.updatedAt(session.updatedAt)
+        } else if !keepRunning {
+            conversation.turnStartedAt = nil
+        }
         // 打开会话时先假定「可能还有更早的」：
         // 原先写死 false，而设置它的唯一地方是「分页请求之后」——
         // 请求又被这个开关挡着，形成死循环，上滑永远不触发（2026-11-22）。

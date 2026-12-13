@@ -41,6 +41,23 @@ public struct LocalMessageQueue: Equatable, Sendable {
         return preference == .queue ? .enqueueLocally : .sendImmediately(.steer)
     }
 
+    /// 判定队首排队消息是否允许在轮次结束后自动发送：
+    /// - 历史快照逐条回放中（`isHistoricalReplay == true`）绝不触发；
+    /// - 当前仍在发送或仍在运行中时绝不触发；
+    /// - 必须观测到严格晚于入队基准序号（`enqueuedAfterSequence`）的 `turn/end`，
+    ///   防止返回会话页重放历史旧 `turn/end` 时误把排队消息提前发出去。
+    public static func shouldAutoDrain(
+        isHistoricalReplay: Bool,
+        isSending: Bool,
+        isTurnRunning: Bool,
+        enqueuedAfterSequence: Int,
+        latestTurnEndSequence: Int?
+    ) -> Bool {
+        guard !isHistoricalReplay, !isSending, !isTurnRunning else { return false }
+        guard let latestTurnEndSequence else { return false }
+        return latestTurnEndSequence > enqueuedAfterSequence
+    }
+
     public func items(forSessionId sessionId: String) -> [LocalQueuedMessageItem] {
         itemsBySession[sessionId] ?? []
     }

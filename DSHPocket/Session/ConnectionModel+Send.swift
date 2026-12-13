@@ -117,9 +117,13 @@ extension ConnectionModel {
         clearDraftImmediately()
         if LocalMessageQueue.resolveSubmitAction(isTurnRunning: isTurnRunning, preference: busyEnterPreference) == .enqueueLocally,
            let conversation = activeConversation {
-            let item = PocketQueuedMessage(text: outgoingText, attachments: attachments)
+            let item = PocketQueuedMessage(
+                text: outgoingText,
+                attachments: attachments,
+                enqueuedAfterSequence: conversation.maxKnownSequence
+            )
             conversation.queuedMessages.append(item)
-            recordDiagnostic("当前轮生成中，消息已加入本地排队：剩余 \(conversation.queuedMessages.count) 条")
+            recordDiagnostic("当前轮生成中，消息已加入本地排队：剩余 \(conversation.queuedMessages.count) 条（基准 seq=\(item.enqueuedAfterSequence)）")
             return
         }
         outbox.sendTask = Task { await self.performSend(text: outgoingText, attachments: attachments) }
@@ -160,13 +164,21 @@ extension ConnectionModel {
 
     /// 当前轮次自然结束后自动弹出队首并发送。
     @MainActor
-    func drainNextQueuedMessageIfNeeded(forSessionId sessionId: String) {
-        guard !outbox.isSending, !isTurnRunning,
-              sessionStore.selected?.sessionId == sessionId,
+    func drainNextQueuedMessageIfNeeded(forSessionId sessionId: String,
+                                        triggerTurnEndSequence: Int? = nil) {
+        guard sessionStore.selected?.sessionId == sessionId,
               let conversation = sessionStore.conversations[sessionId],
-              !conversation.queuedMessages.isEmpty else { return }
+              let head = conversation.queuedMessages.first else { return }
+        let latestEnd = triggerTurnEndSequence ?? conversation.turnEnds.max()
+        guard LocalMessageQueue.shouldAutoDrain(
+            isHistoricalReplay: false,
+            isSending: outbox.isSending,
+            isTurnRunning: isTurnRunning,
+            enqueuedAfterSequence: head.enqueuedAfterSequence,
+            latestTurnEndSequence: latestEnd
+        ) else { return }
         let next = conversation.queuedMessages.removeFirst()
-        recordDiagnostic("轮次已结束，自动发送下一条排队消息：剩余 \(conversation.queuedMessages.count) 条")
+        recordDiagnostic("轮次已结束（endSeq=\(latestEnd ?? 0) > \(next.enqueuedAfterSequence)），自动发送下一条排队消息：剩余 \(conversation.queuedMessages.count) 条")
         outbox.sendTask = Task { await self.performSend(text: next.text, attachments: next.attachments, forcedMode: .queue) }
     }
 

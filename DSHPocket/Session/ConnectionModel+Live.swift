@@ -133,6 +133,9 @@ extension ConnectionModel {
             conversation.clearStreaming()
             mergeMessages(settleQuestionReplies(in: dshMessages).map(Self.pocketMessage(from:)))
             for step in dshSteps { applyDSHStep(step, historical: true) }
+            // 整份历史快照回放完毕后，再按入队基准序号决定是否自动出队（避免回放历史旧 turn/end 误发）。
+            drainNextQueuedMessageIfNeeded(forSessionId: conversation.sessionId,
+                                           triggerTurnEndSequence: conversation.turnEnds.max())
             _ = hasMore
             hasMoreOlder = true
             isLoadingConversation = false
@@ -252,7 +255,10 @@ extension ConnectionModel {
                 clearPendingQuestion()
             }
             Task { await conversation.coordinator?.setExpectingActivity(false) }
-            drainNextQueuedMessageIfNeeded(forSessionId: conversation.sessionId)
+            if !historical {
+                drainNextQueuedMessageIfNeeded(forSessionId: conversation.sessionId,
+                                               triggerTurnEndSequence: sequence)
+            }
         }
     }
 

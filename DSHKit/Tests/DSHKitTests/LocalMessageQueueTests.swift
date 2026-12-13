@@ -61,4 +61,55 @@ struct LocalMessageQueueTests {
         queue.clear(forSessionId: "s1")
         #expect(queue.items(forSessionId: "s1").isEmpty)
     }
+
+    @Test("LMQ04: 历史回放与旧 turn/end 绝不误发排队消息，仅在入队后的新 turn/end 且空闲时出队")
+    func autoDrainGuardsAgainstHistoricalReplay() {
+        // 历史快照逐条回放中：绝不触发
+        #expect(!LocalMessageQueue.shouldAutoDrain(
+            isHistoricalReplay: true,
+            isSending: false,
+            isTurnRunning: false,
+            enqueuedAfterSequence: 20,
+            latestTurnEndSequence: 25
+        ))
+        // 返回会话页时只看到入队前的旧 turn/end（seq 15 <= 20）：绝不触发
+        #expect(!LocalMessageQueue.shouldAutoDrain(
+            isHistoricalReplay: false,
+            isSending: false,
+            isTurnRunning: false,
+            enqueuedAfterSequence: 20,
+            latestTurnEndSequence: 15
+        ))
+        // 尚无任何 turn/end：不触发
+        #expect(!LocalMessageQueue.shouldAutoDrain(
+            isHistoricalReplay: false,
+            isSending: false,
+            isTurnRunning: false,
+            enqueuedAfterSequence: 20,
+            latestTurnEndSequence: nil
+        ))
+        // 当前轮仍在运行或发件箱忙碌：不触发
+        #expect(!LocalMessageQueue.shouldAutoDrain(
+            isHistoricalReplay: false,
+            isSending: false,
+            isTurnRunning: true,
+            enqueuedAfterSequence: 20,
+            latestTurnEndSequence: 25
+        ))
+        #expect(!LocalMessageQueue.shouldAutoDrain(
+            isHistoricalReplay: false,
+            isSending: true,
+            isTurnRunning: false,
+            enqueuedAfterSequence: 20,
+            latestTurnEndSequence: 25
+        ))
+        // 收到晚于入队序号的新 turn/end 且已空闲：允许自动出队
+        #expect(LocalMessageQueue.shouldAutoDrain(
+            isHistoricalReplay: false,
+            isSending: false,
+            isTurnRunning: false,
+            enqueuedAfterSequence: 20,
+            latestTurnEndSequence: 25
+        ))
+    }
 }
