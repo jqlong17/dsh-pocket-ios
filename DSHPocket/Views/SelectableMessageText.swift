@@ -27,6 +27,8 @@ struct SelectableMessageText: UIViewRepresentable {
     var renderedHeight: CGFloat = 0
     /// 触点对应的原文字符偏移（逐行映射得出，优先于比例映射）。
     var initialSelectionOffset: Int?
+    /// 点击正文内链接的回调（弹出打开/复制菜单）。
+    var onLinkTap: ((URL) -> Void)? = nil
 
     @AppStorage(TextSizePreference.storageKey) private var textSizeRaw = TextSizePreference.small.rawValue
 
@@ -62,10 +64,24 @@ struct SelectableMessageText: UIViewRepresentable {
         return UIFontMetrics(forTextStyle: textStyle).scaledFont(for: mono, compatibleWith: trait)
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(onLinkTap: onLinkTap) }
 
-    final class Coordinator {
+    final class Coordinator: NSObject, UITextViewDelegate {
         var didLocate = false
+        var onLinkTap: ((URL) -> Void)?
+
+        init(onLinkTap: ((URL) -> Void)?) {
+            self.onLinkTap = onLinkTap
+        }
+
+        func textView(_ textView: UITextView,
+                      primaryActionFor textItem: UITextItem,
+                      defaultAction: UIAction) -> UIAction? {
+            guard case .link(let url) = textItem.content, let onLinkTap else {
+                return defaultAction
+            }
+            return UIAction { _ in onLinkTap(url) }
+        }
     }
 
     func makeUIView(context: Context) -> UITextView {
@@ -79,17 +95,24 @@ struct SelectableMessageText: UIViewRepresentable {
         view.adjustsFontForContentSizeCategory = true
         view.traitOverrides.preferredContentSizeCategory = contentSizeCategory
         view.setContentCompressionResistancePriority(.required, for: .vertical)
+        view.delegate = context.coordinator
         // TextKit 1：NSTextTable 只在 TextKit 1 下渲染。访问 layoutManager 会强制回退。
         _ = view.layoutManager
         // 绿色气泡里默认选区是品牌绿，选中几乎看不见：换成浅薄荷；助手正文则跟随动态品牌文字色（暗黑模式高对比）。
+        let linkColor = Self.palette(isUser: isUser).link
         view.tintColor = isUser
             ? PocketTheme.uiLinkOnUserBubble
             : PocketTheme.uiBrandText
+        view.linkTextAttributes = [
+            .foregroundColor: linkColor,
+            .underlineStyle: NSUnderlineStyle.single.rawValue
+        ]
         view.accessibilityIdentifier = "message-selectable-text"
         return view
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.onLinkTap = onLinkTap
         view.traitOverrides.preferredContentSizeCategory = contentSizeCategory
         let attributed = attributed(markdown, isUser: isUser)
         if view.attributedText.string != attributed.string
@@ -333,7 +356,17 @@ struct SelectableMessageText: UIViewRepresentable {
 
         let ns = text as NSString
         let plain = { (s: String) -> NSAttributedString in
-            NSAttributedString(string: s, attributes: [.font: baseFont, .foregroundColor: color])
+            let chunk = NSMutableAttributedString(string: s, attributes: [.font: baseFont, .foregroundColor: color])
+            let linkMatches = MarkdownLinkDetector.matches(in: s)
+            for item in linkMatches {
+                let nsRange = NSRange(item.range, in: s)
+                chunk.addAttributes([
+                    .link: item.url,
+                    .foregroundColor: palette.link,
+                    .underlineStyle: NSUnderlineStyle.single.rawValue
+                ], range: nsRange)
+            }
+            return chunk
         }
 
         var cursor = 0
@@ -354,11 +387,17 @@ struct SelectableMessageText: UIViewRepresentable {
                 ]))
             } else if let code = group(3) {
                 let mono = UIFont.monospacedSystemFont(ofSize: baseFont.pointSize * 0.94, weight: .regular)
-                // 用户反馈：选择态里代码不要底色，只保留等宽。
-                output.append(NSAttributedString(string: code, attributes: [
+                // 用户反馈：选择态里代码不要底色，只保留等宽；整段是链接时设为可点链接。
+                var attrs: [NSAttributedString.Key: Any] = [
                     .font: mono,
                     .foregroundColor: color
-                ]))
+                ]
+                if let url = MarkdownLinkDetector.exactWebURL(from: code) {
+                    attrs[.link] = url
+                    attrs[.foregroundColor] = palette.link
+                    attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                }
+                output.append(NSAttributedString(string: code, attributes: attrs))
             } else if let italic = group(4) ?? group(5) {
                 let italicFont = baseFont.withTraits(.traitItalic) ?? baseFont
                 output.append(NSAttributedString(string: italic, attributes: [
@@ -372,11 +411,16 @@ struct SelectableMessageText: UIViewRepresentable {
                     .strikethroughStyle: NSUnderlineStyle.single.rawValue
                 ]))
             } else if let label = group(7) {
-                output.append(NSAttributedString(string: label, attributes: [
+                var attrs: [NSAttributedString.Key: Any] = [
                     .font: baseFont,
                     .foregroundColor: palette.link,
                     .underlineStyle: NSUnderlineStyle.single.rawValue
-                ]))
+                ]
+                if let rawDest = group(8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   let url = URL(string: rawDest) {
+                    attrs[.link] = url
+                }
+                output.append(NSAttributedString(string: label, attributes: attrs))
             }
             cursor = full.location + full.length
         }

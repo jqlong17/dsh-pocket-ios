@@ -112,6 +112,7 @@
 		E2C607250000000000000001 /* SettingsComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2C607250000000000000002 /* SettingsComponents.swift */; };
 		E2C607250000000000000003 /* SettingsSubpages.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2C607250000000000000004 /* SettingsSubpages.swift */; };
 		E2C607250000000000000005 /* WorkspaceGroupHeaderRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2C607250000000000000006 /* WorkspaceGroupHeaderRow.swift */; };
+		E2C607250000000000000007 /* MessageLinkActionModifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2C607250000000000000008 /* MessageLinkActionModifier.swift */; };
 		E2C607420000000000000001 /* MarkdownRenderCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2C607420000000000000002 /* MarkdownRenderCache.swift */; };
 		E2C607420000000000000003 /* MarkdownBlockViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2C607420000000000000004 /* MarkdownBlockViews.swift */; };
 		2C5BD6E0D3DAB65835DB1453 /* AppSettingsSheet+Sections.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5B2B4E6BEAD09455DF5650A /* AppSettingsSheet+Sections.swift */; };
@@ -284,6 +285,7 @@
 		E2C607250000000000000002 /* SettingsComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Views/SettingsComponents.swift"; sourceTree = "<group>"; };
 		E2C607250000000000000004 /* SettingsSubpages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Views/SettingsSubpages.swift"; sourceTree = "<group>"; };
 		E2C607250000000000000006 /* WorkspaceGroupHeaderRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Views/WorkspaceGroupHeaderRow.swift"; sourceTree = "<group>"; };
+		E2C607250000000000000008 /* MessageLinkActionModifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Views/MessageLinkActionModifier.swift"; sourceTree = "<group>"; };
 		E2C607420000000000000002 /* MarkdownRenderCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Support/MarkdownRenderCache.swift"; sourceTree = "<group>"; };
 		E2C607420000000000000004 /* MarkdownBlockViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Views/MarkdownBlockViews.swift"; sourceTree = "<group>"; };
 		F5B2B4E6BEAD09455DF5650A /* AppSettingsSheet+Sections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Views/AppSettingsSheet+Sections.swift"; sourceTree = "<group>"; };
@@ -473,6 +475,7 @@
 				E2C607250000000000000002 /* SettingsComponents.swift */,
 				E2C607250000000000000004 /* SettingsSubpages.swift */,
 				E2C607250000000000000006 /* WorkspaceGroupHeaderRow.swift */,
+				E2C607250000000000000008 /* MessageLinkActionModifier.swift */,
 				E2C607420000000000000002 /* MarkdownRenderCache.swift */,
 				E2C607420000000000000004 /* MarkdownBlockViews.swift */,
 				F5B2B4E6BEAD09455DF5650A /* AppSettingsSheet+Sections.swift */,
@@ -805,6 +808,7 @@
 				E2C607250000000000000001 /* SettingsComponents.swift in Sources */,
 				E2C607250000000000000003 /* SettingsSubpages.swift in Sources */,
 				E2C607250000000000000005 /* WorkspaceGroupHeaderRow.swift in Sources */,
+				E2C607250000000000000007 /* MessageLinkActionModifier.swift in Sources */,
 				E2C607420000000000000001 /* MarkdownRenderCache.swift in Sources */,
 				E2C607420000000000000003 /* MarkdownBlockViews.swift in Sources */,
 				2C5BD6E0D3DAB65835DB1453 /* AppSettingsSheet+Sections.swift in Sources */,

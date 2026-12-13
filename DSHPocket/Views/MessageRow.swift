@@ -23,6 +23,8 @@ struct MessageRow: View {
     var isCompact: Bool = false
     /// 列表容器宽度：用户气泡与助手无框通栏阅读宽度均由 `DSHKit.BubbleWidthPolicy` 计算。
     var containerWidth: CGFloat = 393
+    /// 点击正文内链接的回调（由外层弹出打开/复制菜单）。
+    var onLinkTap: ((URL) -> Void)? = nil
     private var maxBubbleWidth: CGFloat { BubbleWidthPolicy.maxBubbleWidth(containerWidth: containerWidth) }
     private var assistantContentWidth: CGFloat { BubbleWidthPolicy.assistantContentWidth(containerWidth: containerWidth) }
     @State private var previewItem: PreviewImageItem?
@@ -76,7 +78,8 @@ struct MessageRow: View {
                                   isUser: message.isUser,
                                   initialSelectionPoint: model.messagePressPoint,
                                   renderedHeight: model.messageRenderedHeight,
-                                  initialSelectionOffset: model.messageSelectionRawOffset)
+                                  initialSelectionOffset: model.messageSelectionRawOffset,
+                                  onLinkTap: onLinkTap)
         } else if isCompact {
             compactContent
         } else if message.isUser, let quoted = leadingQuote {
@@ -133,9 +136,8 @@ struct MessageRow: View {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .text(let text):
-                    Text(text)
+                    Text(MarkdownRenderCache.autoLinkedPlainText(text, foreground: message.isUser ? .white : .primary))
                         .font(.body)
-                        .foregroundStyle(message.isUser ? .white : .primary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 case .table(let header, let rows):
                     CompactTable(header: header, rows: rows,

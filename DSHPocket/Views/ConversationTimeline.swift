@@ -22,7 +22,15 @@ extension ConversationView {
     func timelineRowView(item: TimelineRowItem, containerWidth: CGFloat) -> some View {
         switch item.kind {
         case .message(let message, let isCompact):
-            MessageRow(message: message, model: model, isCompact: isCompact, containerWidth: containerWidth)
+            MessageRow(message: message,
+                       model: model,
+                       isCompact: isCompact,
+                       containerWidth: containerWidth,
+                       onLinkTap: { activeLinkURL = $0 })
+                .environment(\.openURL, OpenURLAction { url in
+                    activeLinkURL = url
+                    return .handled
+                })
         case .group(let group, let expanded, let loading):
             ProcessRow(group: group, expanded: expanded, loading: loading, model: model) {
                 handleProcessToggle(group)

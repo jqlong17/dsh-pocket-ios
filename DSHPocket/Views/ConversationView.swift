@@ -51,6 +51,7 @@ struct ConversationView: View {
     @State private var photoItems: [PhotosPickerItem] = []
     @FocusState private var composerFocused: Bool
     @State private var copiedToast: String?
+    @State var activeLinkURL: URL?
     @State private var showingModelPicker = false
 
     private var unreadReplies: Int {
@@ -61,10 +62,10 @@ struct ConversationView: View {
         })
     }
 
-    private func showCopied() {
+    private func showCopied(_ message: String = L10n.t("已复制")) {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         withAnimation(PocketMotion.animation(.easeOut(duration: 0.2))) {
-            copiedToast = L10n.t("已复制")
+            copiedToast = message
         }
     }
 
@@ -231,6 +232,9 @@ struct ConversationView: View {
         )
         .sheet(isPresented: $showingModelPicker) {
             ModelPickerSheet(model: model)
+        }
+        .messageLinkActions(activeURL: $activeLinkURL) { toast in
+            showCopied(toast)
         }
         .task {
             if model.modelGroups.isEmpty { await model.loadModelCatalog() }

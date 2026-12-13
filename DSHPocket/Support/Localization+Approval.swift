@@ -134,5 +134,11 @@ extension L10n {
         "新建对话时默认使用所选模式，与电脑端 DSH 同步生效。已有对话保持创建时的模式。": "New conversations use this mode by default and stay in sync with desktop DSH. Existing conversations keep the mode they started with.",
         "加载失败": "Failed to load",
         "切换对话模式失败": "Couldn't switch conversation mode",
+        "打开链接": "Open Link",
+        "复制链接": "Copy Link",
+        "复制文件路径": "Copy File Path",
+        "复制完整链接": "Copy Full Link",
+        "已复制链接": "Link Copied",
+        "已复制路径": "Path Copied",
     ]
 }
