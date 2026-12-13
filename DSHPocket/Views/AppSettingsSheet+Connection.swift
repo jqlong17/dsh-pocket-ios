@@ -57,7 +57,7 @@ extension AppSettingsSheet {
     /// 同机多实例时追加端口区分，其它情况直接显示主机名。
     private func hostDisplayName(_ host: DSHHost) -> String {
         guard let port = host.port else { return host.name }
-        let hasSibling = model.hosts.contains {
+        let hasSibling = model.hostStore.hosts.contains {
             $0.id != host.id && $0.machine == host.machine && $0.instanceId != host.instanceId
         }
         return hasSibling ? "\(host.name) · \(L10n.t("端口")) \(port)" : host.name

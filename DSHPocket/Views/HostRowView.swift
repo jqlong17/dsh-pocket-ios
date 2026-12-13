@@ -35,7 +35,7 @@ struct HostRowView: View {
     /// 同机多实例时名称加「· 端口 NNNN」：这是唯一能分清「哪台是刚扫的那台」的线索。
     private var displayName: String {
         guard let port = host.port else { return host.name }
-        let hasSibling = model.hosts.contains {
+        let hasSibling = model.hostStore.hosts.contains {
             $0.id != host.id && $0.machine == host.machine && $0.instanceId != host.instanceId
         }
         return hasSibling ? "\(host.name) · \(L10n.t("端口")) \(port)" : host.name

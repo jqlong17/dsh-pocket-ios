@@ -45,11 +45,11 @@ extension ConnectionModel {
         // 二维码/粘贴的地址可能携带：?token=<DSH 认证 token>（登录后浏览器地址栏），或旧版 ?connection.pin=<密码>。
         if let pairToken = components.queryItems?.first(where: { $0.name == "pair" })?.value,
         !pairToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            pendingPairToken = pairToken
+            hostStore.pendingPairToken = pairToken
             connection.pin = ""
         } else if let token = components.queryItems?.first(where: { $0.name == "token" })?.value,
         !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            pendingLoginToken = token
+            hostStore.pendingLoginToken = token
             connection.pin = ""
         } else if let scannedPin = components.queryItems?.first(where: { $0.name == "connection.pin" })?.value,
             scannedPin.range(of: #"^[A-Za-z0-9]{8,64}$"#, options: .regularExpression) != nil {
@@ -88,8 +88,8 @@ extension ConnectionModel {
 
         // 失败：回滚。pending token 属于目标机器，清掉，否则会拿去对原机器认证。
         recordDiagnostic("扫码切换失败，回滚到 \(DSHURL.redactedAddress(previous))")
-        pendingPairToken = nil
-        pendingLoginToken = nil
+        hostStore.pendingPairToken = nil
+        hostStore.pendingLoginToken = nil
         connection.serverAddress = previous
         connection.errorMessage = nil
         await connect()
@@ -110,7 +110,12 @@ extension ConnectionModel {
             connection.errorMessage = nil
             // 恢复成功后补一次机器名：分组依赖它，这条路径以前从不学习，
             // 于是「不打开设置就永远不合组」（2026-11-25 实测）。
-            Task { @MainActor in await backfillMachineNames() }
+            Task { @MainActor in
+                await self.hostStore.backfillMachineNames(
+                    currentAddress: self.connection.serverAddress,
+                    recordDiagnostic: { [weak self] in self?.recordDiagnostic($0) }
+                )
+            }
             recordDiagnostic("用已保存的登录态恢复：\(DSHURL.redactedAddress(address))")
             return true
         } catch {
@@ -135,12 +140,12 @@ extension ConnectionModel {
         connection.addressNeedsRescan = false
         // 机器名是「本次连接的目标机器」的属性，连接开始前必须清掉上一台的值，
         // 否则新地址会带着旧机器名入库，进而被误合并（2026-11-26 iPad 实测）。
-        currentMachineName = nil
-        currentInstanceId = nil
+        hostStore.currentMachineName = nil
+        hostStore.currentInstanceId = nil
         connection.currentServiceKind = nil
         // 扫码/输入地址会先把 serverAddress 改成新地址。失败时必须回滚，
         // 否则界面会出现「已连接 + 新地址」这种假状态，掩盖了没连上的事实。
-        connectRollback = (connection.serverAddress, connection.isConnected)
+        hostStore.connectRollback = (connection.serverAddress, connection.isConnected)
         let url: URL
         do {
             url = try Self.serverURL(from: connection.serverAddress)
@@ -159,31 +164,31 @@ extension ConnectionModel {
         let serviceIdentity = await fetchServiceIdentity(at: url)
         connection.currentServiceKind = serviceIdentity.kind
         if let instanceId = serviceIdentity.instanceId {
-            currentInstanceId = instanceId
+            hostStore.currentInstanceId = instanceId
             ConnectionVault.recordInstanceId(instanceId, for: connection.serverAddress)
         }
         // Pro 门禁 ①：ACP 多 Agent 桥接属于 Pro 能力。
-        if !isDemoMode, !ProEntitlementStore.shared.isPro, serviceIdentity.kind == "acp" {
+        if !demo.isDemoMode, !ProEntitlementStore.shared.isPro, serviceIdentity.kind == "acp" {
             rollbackFailedProAttempt()
             presentProPaywall(.acpBridge)
             return
         }
         // Pro 门禁 ②：第 2 台及以上主机属于 Pro 能力（同一台电脑换路由/重配对不受影响）。
-        if !isDemoMode, !ProEntitlementStore.shared.isPro,
+        if !demo.isDemoMode, !ProEntitlementStore.shared.isPro,
            wouldExceedFreeHostLimit(targetAddress: connection.serverAddress, targetInstanceId: serviceIdentity.instanceId) {
             rollbackFailedProAttempt()
             presentProPaywall(.multiHost)
             return
         }
         // 一次性配对：扫码即登录，不需要密码。
-        var pairToken = pendingPairToken
+        var pairToken = hostStore.pendingPairToken
         if pairToken == nil,
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
         let scanned = components.queryItems?.first(where: { $0.name == "pair" })?.value {
             pairToken = scanned
         }
         if let pairToken {
-            pendingPairToken = nil
+            hostStore.pendingPairToken = nil
             do {
             var request = URLRequest(url: url.appending(path: "dsh-pocket-ios/pair"))
             request.httpMethod = "POST"
@@ -211,13 +216,13 @@ extension ConnectionModel {
             connection.isConnected = true
             connection.errorMessage = nil
             connection.addressNeedsRescan = false
-            connectRollback = nil
+            hostStore.connectRollback = nil
             PinKeychain.clear()
             // 凭证落盘统一走 persistConnectedState：地址、cookie、设备凭证一个都不能漏。
             // 之前配对分支只存了后两者，导致「扫码连上 → 重装 → 又要求扫码」。
             // 先记下机器名再落盘：分组按机器名归并，晚一步就会多建一台主机，
             // 于是同一台 DSH 的局域网与 Cloudflare 地址被拆成两台（2026-11-25 实测）。
-            captureMachineName(from: pairResponse)
+            hostStore.captureMachineName(from: pairResponse, recordDiagnostic: { [weak self] in self?.recordDiagnostic($0) })
             invalidateModelCatalog()
             persistConnectedState()
             if ConnectionVault.loadDeviceToken(for: connection.serverAddress) != nil {
@@ -237,8 +242,8 @@ extension ConnectionModel {
             return
             }
         }
-        if let token = pendingLoginToken {
-            pendingLoginToken = nil
+        if let token = hostStore.pendingLoginToken {
+            hostStore.pendingLoginToken = nil
             recordDiagnostic("使用认证 URL 登录（token 长度 \(token.count)）")
             do {
             var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
@@ -329,7 +334,7 @@ extension ConnectionModel {
             connection.isConnected = true
             connection.addressNeedsRescan = false
             // 同配对路径：先抓机器名，避免同一台机器被拆成两台主机。
-            captureMachineName(from: pluginHTTP)
+            hostStore.captureMachineName(from: pluginHTTP, recordDiagnostic: { [weak self] in self?.recordDiagnostic($0) })
             persistConnectedState()
             connection.pin = ""
             // 只用一次：登录成功即丢弃密码，不再写 Keychain。
@@ -337,7 +342,7 @@ extension ConnectionModel {
             recordDiagnostic("连接成功：会话 \(sessionStore.sessions.count) 个")
             // 连上就开探测：设置页只是「查看」，不该是探测的前置条件。
             // 否则用户不开设置页时遥测里的 probes 永远是 pending，服务端也没法分析。
-            probeRunner.start(addresses: savedEndpoints.map(\.address))
+            hostStore.probeRunner.start(addresses: hostStore.savedEndpoints.map(\.address))
         } catch {
             // 密码登录分支：invalidPin 是密码问题，URLError 是网络问题，由分型决定说什么。
             applyConnectError(error, context: .password)
@@ -358,11 +363,11 @@ extension ConnectionModel {
         connection.addressNeedsRescan = failure.needsRescan
         // 明确回滚：不静默切到别的地址，也不假装还连在新地址上。
         // 之前有旧连接就说明白「仍连着哪台」，没有就置为未连接——两种都必须让用户看见。
-        if let rollback = connectRollback {
+        if let rollback = hostStore.connectRollback {
             let failedAddress = connection.serverAddress
             connection.serverAddress = rollback.address
             connection.isConnected = rollback.wasConnected
-            connectRollback = nil
+            hostStore.connectRollback = nil
             if rollback.wasConnected {
                 connection.errorMessage = failure.text + "\n（未切换：仍在 " + DSHURL.redactedAddress(rollback.address) + "）"
             } else {
@@ -407,26 +412,24 @@ extension ConnectionModel {
         let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         withAnimation(PocketMotion.animation(.easeInOut(duration: 0.18))) {
-            pendingQuote = PendingQuote(
-            id: message.id,
-            sequence: message.sequence,
-            sender: message.isUser ? L10n.t("你") : "DSH",
-            text: text
+            outbox.pendingQuote = PendingQuote(
+                id: message.id,
+                sequence: message.sequence,
+                sender: message.isUser ? L10n.t("你") : "DSH",
+                text: text
             )
         }
-        focusComposerTick += 1
+        outbox.focusComposerTick += 1
     }
 
     @MainActor
     func cancelQuote() {
-        withAnimation(PocketMotion.animation(.easeInOut(duration: 0.18))) { pendingQuote = nil }
+        withAnimation(PocketMotion.animation(.easeInOut(duration: 0.18))) { outbox.pendingQuote = nil }
     }
 
     /// 把待引用内容转成 Markdown 引用块（DSH 协议只认文本，不携带消息 ID）。
     func quotedPrefix(for quote: PendingQuote) -> String {
-        let lines = quote.text.split(separator: "\n", omittingEmptySubsequences: false)
-        let quoted = lines.map { "> \($0)" }.joined(separator: "\n")
-        return quoted + "\n\n"
+        SendTransitionPolicy.quotedPrefix(for: quote.text)
     }
     /// 商店截图的连接页：示例地址，不生成、不展示二维码。
     func seedStoreShotHome() {
@@ -436,7 +439,7 @@ extension ConnectionModel {
         connection.serverAddress = "https://studio.example.ts.net"
         UserDefaults.standard.set(connection.serverAddress, forKey: "dsh-pocket.store-shot-address")
         let now = Date().timeIntervalSince1970
-        hosts = [
+        hostStore.hosts = [
             DSHHost(id: "demo-home", name: en ? "Home" : "家",
                     endpoints: [SavedEndpoint(address: "https://studio.example.ts.net", kind: .publicNetwork, lastUsedAt: now)],
                     lastUsedAt: now, machine: nil),
@@ -444,8 +447,8 @@ extension ConnectionModel {
                     endpoints: [SavedEndpoint(address: "http://192.0.2.20:3091", kind: .lan, lastUsedAt: now - 3600)],
                     lastUsedAt: now - 3600, machine: nil)
         ]
-        currentHostId = "demo-home"
-        persistHosts()
+        hostStore.currentHostId = "demo-home"
+        hostStore.persistHosts()
     }
 
     /// 连接成功后统一落盘。地址、登录 cookie、设备凭证三者缺一都会导致「重装后又要求扫码」，
@@ -462,9 +465,9 @@ extension ConnectionModel {
             ConnectionVault.saveAuthCookies(from: url, address: connection.serverAddress)
             ConnectionVault.saveDeviceToken(from: url, address: connection.serverAddress)
         }
-        recordEndpoint(connection.serverAddress)
+        hostStore.recordEndpoint(connection.serverAddress, connection: connection, recordDiagnostic: { [weak self] in self?.recordDiagnostic($0) })
         // 偏好跟随现实：连上谁，谁就是「上次选中的主机」。
-        syncCurrentHostIdWithConnection()
+        hostStore.syncCurrentHostId(for: connection.serverAddress)
     }
 
     /// 自动选路：探测所有已保存地址，按策略挑一条并切换过去。
@@ -475,7 +478,7 @@ extension ConnectionModel {
     /// - **失败静默**：选路失败就保持现状，不影响用户当前使用。
     @MainActor
     func autoRouteIfEnabled() async {
-        guard autoRouteEnabled, !isDemoMode, connection.isConnected else { return }
+        guard autoRouteEnabled, !demo.isDemoMode, connection.isConnected else { return }
         // 只在「正在补发」时推迟。
         //
         // 之前用「发件箱非空」当守卫是错的：pending 里可能有历史遗留条目（服务端已确认
@@ -486,12 +489,12 @@ extension ConnectionModel {
             return
         }
         // 只在当前主机的地址里挑：跨主机跳转在主机模型下是错的
-        let addresses = currentHostEndpoints.map(\.address)
+        let addresses = hostStore.currentHostEndpoints.map(\.address)
         guard addresses.count > 1 else { return }   // 只有一条路没有选择余地
 
-        await probeRunner.probeRound(addresses: addresses)
-        let candidates = currentHostEndpoints.compactMap { endpoint -> RouteCandidate? in
-            switch probeRunner.results[endpoint.address] {
+        await hostStore.probeRunner.probeRound(addresses: addresses)
+        let candidates = hostStore.currentHostEndpoints.compactMap { endpoint -> RouteCandidate? in
+            switch hostStore.probeRunner.results[endpoint.address] {
             case .reachable(let value):
                 return RouteCandidate(
                     address: endpoint.address,

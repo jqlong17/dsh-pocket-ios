@@ -18,7 +18,7 @@ struct ConversationStatusBanner: View {
     }
 
     private var connectionKind: BannerConnectionKind {
-        if model.isDemoMode { return .demo }
+        if model.demo.isDemoMode { return .demo }
         switch model.liveConnection {
         case .idle: return .idle
         case .demo: return .demo

@@ -8,6 +8,9 @@ public enum DSHDecoding {
         guard let sessionId = json["sessionId"] as? String else { return nil }
         let projections = (json["projections"] as? [String: Any])?["values"] as? [String: Any]
         let title = projections?["title"] as? String
+        let archived = (json["archived"] as? Bool)
+            ?? (json["isArchived"] as? Bool)
+            ?? (json["archivedAt"] != nil && !(json["archivedAt"] is NSNull))
         return DSHSession(
             sessionId: sessionId,
             updatedAt: (json["updatedAt"] as? NSNumber)?.doubleValue ?? 0,
@@ -17,7 +20,8 @@ public enum DSHDecoding {
             cwd: json["cwd"] as? String,
             origin: json["origin"] as? String,
             parentSessionId: json["parentSessionId"] as? String,
-            logPath: json["logPath"] as? String
+            logPath: json["logPath"] as? String,
+            archived: archived
         )
     }
 

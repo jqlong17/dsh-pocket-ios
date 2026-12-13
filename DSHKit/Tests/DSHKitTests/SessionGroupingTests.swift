@@ -97,4 +97,28 @@ final class SessionGroupingDirectoryOrderTests: XCTestCase {
         XCTAssertEqual(groups.first?.id, SessionGrouping.pinnedGroupId)
         XCTAssertTrue(groups.first?.isPinned == true)
     }
+
+    func testGroupsSortSessionsWithinEachWorkspaceByUpdatedAtDescending() {
+        let items: [SessionGrouping.Item] = [
+            .init(sessionId: "old-a", cwd: "/p/alpha", updatedAt: 1_790_000_001_000),
+            .init(sessionId: "mid-b", cwd: "/p/beta", updatedAt: 1_790_000_005_000),
+            .init(sessionId: "new-a", cwd: "/p/alpha", updatedAt: 1_790_000_010_000),
+            .init(sessionId: "mid-a", cwd: "/p/alpha", updatedAt: 1_790_000_003_000)
+        ]
+        let groups = SessionGrouping.groups(items: items, pinnedIds: [])
+        // alpha 有最新活跃（10s），排在 beta（5s）之前；组内严格降序 new → mid → old
+        XCTAssertEqual(groups.map(\.id), ["/p/alpha", "/p/beta"])
+        XCTAssertEqual(groups[0].sessionIds, ["new-a", "mid-a", "old-a"])
+        XCTAssertEqual(groups[1].sessionIds, ["mid-b"])
+    }
+
+    func testDisplayOrderSortsByUpdatedAtDescendingEvenWithoutPins() {
+        let items: [SessionGrouping.Item] = [
+            .init(sessionId: "s1", cwd: "/p/a", updatedAt: 1_790_000_001),       // 秒级
+            .init(sessionId: "s2", cwd: "/p/a", updatedAt: 1_790_000_009_000),   // 毫秒级（最新）
+            .init(sessionId: "s3", cwd: "/p/b", updatedAt: 1_790_000_005_000)    // 毫秒级（次新）
+        ]
+        XCTAssertEqual(SessionGrouping.displayOrder(items: items, pinnedIds: []), ["s2", "s3", "s1"])
+        XCTAssertEqual(SessionGrouping.displayOrder(items: items, pinnedIds: ["s1"]), ["s1", "s2", "s3"])
+    }
 }

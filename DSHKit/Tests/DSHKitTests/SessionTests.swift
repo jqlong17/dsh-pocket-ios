@@ -37,4 +37,29 @@ final class SessionTests: XCTestCase {
         XCTAssertFalse(normal.isSubagent)
         XCTAssertTrue(normal.isVisibleInList)
     }
+
+    func testInlineArchivedFlagHidesSession() throws {
+        let archivedFlag = try XCTUnwrap(DSHDecoding.session(fromJSON: [
+            "sessionId": "s-inline-archived",
+            "updatedAt": 1794177753606,
+            "running": false,
+            "blank": false,
+            "archived": true,
+            "projections": ["values": ["title": "归档项"]]
+        ]))
+        XCTAssertTrue(archivedFlag.archived)
+        XCTAssertFalse(archivedFlag.isVisibleInList)
+        XCTAssertTrue(DSHSession.visible(in: [archivedFlag], archivedSessionIds: []).isEmpty)
+
+        let archivedAtItem = try XCTUnwrap(DSHDecoding.session(fromJSON: [
+            "sessionId": "s-archived-at",
+            "updatedAt": 1794177753606,
+            "running": false,
+            "blank": false,
+            "archivedAt": 1794177800000,
+            "projections": ["values": ["title": "带时间戳归档项"]]
+        ]))
+        XCTAssertTrue(archivedAtItem.archived)
+        XCTAssertFalse(archivedAtItem.isVisibleInList)
+    }
 }

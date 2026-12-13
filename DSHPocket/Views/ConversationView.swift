@@ -78,15 +78,17 @@ struct ConversationView: View {
 
         ZStack {
             InvertedTimelineView(
-                sessionId: session.sessionId,
+                contextId: session.sessionId,
                 rows: rows,
-                model: model,
                 scrollToBottomTick: localScrollToBottomTick,
                 scrollToTopTick: localScrollToTopTick,
                 scrollTargetRowID: scrollTargetRowID,
                 scrollTargetTick: scrollTargetTick,
+                bottomThreshold: ScrollFollowPolicy.bottomThreshold,
                 callbacks: timelineCallbacks
-            )
+            ) { row, containerWidth in
+                timelineRowView(item: row, containerWidth: containerWidth)
+            }
             .ignoresSafeArea(.container, edges: [])
 
             // 独立加载/空态浮层：仅对浮层本身淡出，绝不对时间线做过渡动画（同 fish-pocket）。
@@ -157,7 +159,7 @@ struct ConversationView: View {
                 copiedToast = nil
             }
         }
-        .onChange(of: model.focusComposerTick) { _, _ in
+        .onChange(of: model.outbox.focusComposerTick) { _, _ in
 #if DEBUG
             if DebugLaunch.noFocus { return }
 #endif
@@ -236,7 +238,7 @@ struct ConversationView: View {
         }
         .onAppear {
             olderCooldownUntil = Date().addingTimeInterval(1.2)
-            model.frameMonitor.start()
+            model.diagnostics.frameMonitor.start()
             boundConversation?.openTrace?.markFirstAppear()
             if hasMessages {
                 boundConversation?.openTrace?.markFirstContent()
@@ -246,7 +248,7 @@ struct ConversationView: View {
 #endif
         }
         .onDisappear {
-            model.frameMonitor.stop()
+            model.diagnostics.frameMonitor.stop()
             scrollButtonTask?.cancel()
             composerFocused = false
             TextSelectionDismisser.clear()
@@ -272,12 +274,6 @@ struct ConversationView: View {
 
     private var timelineCallbacks: InvertedTimelineCallbacks {
         InvertedTimelineCallbacks(
-            onToggleProcess: { group in
-                handleProcessToggle(group)
-            },
-            onRetryHistory: {
-                model.retryHistoryLoad()
-            },
             onLongPress: { windowPoint in
                 model.handleMessageLongPress(at: windowPoint)
             },
@@ -346,7 +342,7 @@ struct ConversationView: View {
         )
     }
 
-    private func handleProcessToggle(_ group: PocketStepGroup) {
+    func handleProcessToggle(_ group: PocketStepGroup) {
         let plan = ProcessTogglePlan.make(
             isExpanded: expandedGroupIDs.contains(group.id),
             needsDetails: group.steps.contains { !$0.detailsLoaded }
@@ -433,7 +429,7 @@ struct ConversationView: View {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(600))
                 for index in 0..<DebugLaunch.sendBurst {
-                    while self.model.isSending {
+                    while self.model.outbox.isSending {
                         try? await Task.sleep(for: .milliseconds(50))
                     }
                     self.model.draft = "连发测试 #\(index + 1)"

@@ -71,7 +71,7 @@ struct RootView: View {
                 // 只有「从没配过任何机器」才走连接页（首次使用）。
                 if !model.connection.hasFinishedRestore {
                     LaunchPlaceholder()
-                } else if model.connection.isConnected || !model.hosts.isEmpty {
+                } else if model.connection.isConnected || !model.hostStore.hosts.isEmpty {
                     ConnectedView(model: model)
                         .safeAreaInset(edge: .top, spacing: 0) {
                             VStack(spacing: 0) {
@@ -128,7 +128,7 @@ struct RootView: View {
             .onAppear {
                 PocketMotion.reduceMotion = reduceMotion
                 // 诊断数据源装配一次（幂等）：诊断不反向依赖模型，只能由入口注入。
-                model.installDiagnosticsProviders()
+                model.diagnostics.installProviders(for: model)
                 model.installQuestionProviders()
                 model.installApprovalProviders()
                 model.installSessionAPIProviders()
@@ -151,7 +151,7 @@ struct RootView: View {
                 OnboardingView { demo in
                     OnboardingStore.hasSeen = true
                     showingOnboarding = false
-                    if demo { model.startDemoMode() }
+                    if demo { model.demo.start(in: model) }
                 }
             }
             .id(languageRevision)
@@ -195,11 +195,11 @@ struct RootView: View {
             model.isAppActive = (phase == .active)
             // 探测随前后台起停：后台跑定时器和网络请求既费电又没意义。
             if phase == .active {
-                model.probeRunner.start(addresses: model.savedEndpoints.map(\.address))
+                model.hostStore.probeRunner.start(addresses: model.hostStore.savedEndpoints.map(\.address))
                 // 回到前台时网络可能已经变了（从公司回到家/离家），重新选一次路。
                 Task { await model.autoRouteIfEnabled() }
             } else {
-                model.probeRunner.stop()
+                model.hostStore.probeRunner.stop()
             }
             // 回到前台只静默刷新列表，不自动切换网络，避免打断当前会话。
             guard phase == .active, model.connection.isConnected else { return }
@@ -208,7 +208,7 @@ struct RootView: View {
         .task(id: "\(model.connection.isConnected)|\(model.connection.serverAddress)") {
             // 切换主机、切换局域网/Tailscale 或重新连上时，必须把 `$events` 切到当前目标服务器；
             // 否则 `$events` 会一直滞留在启动时的旧主机上（2026-12-05 真机实测踩坑）。
-            guard model.connection.isConnected, !model.isDemoMode else {
+            guard model.connection.isConnected, !model.demo.isDemoMode else {
                 model.stopRemoteEvents()
                 return
             }
@@ -216,11 +216,11 @@ struct RootView: View {
         }
         .task(id: model.connection.isConnected) {
             // 周期刷新会话列表，识别"其他会话跑完了"（完成提醒的红点/通知）。
-            guard model.connection.isConnected, !model.isDemoMode else { return }
+            guard model.connection.isConnected, !model.demo.isDemoMode else { return }
             // 已连接即启动健康探测。
             // 不能只靠 onChange(of: scenePhase)：App 冷启动时 phase 本来就是 active，
             // onChange 不触发，探测会一直 pending（实测踩过）。
-            model.probeRunner.start(addresses: model.savedEndpoints.map(\.address))
+            model.hostStore.probeRunner.start(addresses: model.hostStore.savedEndpoints.map(\.address))
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(10))
                 if Task.isCancelled { break }

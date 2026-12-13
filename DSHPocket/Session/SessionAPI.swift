@@ -19,11 +19,11 @@ final class SessionAPI {
 
     var providers: Providers?
 
-    /// 列表结果：可见会话 + 需要写回的归档/置顶标记。
+    /// 列表结果：可见会话 + 需要写回的归档/置顶标记（为 nil 时表示本次未取到权威标记，调用方保留已有值）。
     struct Listing {
         let sessions: [PocketSession]
-        let archived: Set<String>
-        let pinned: [String]
+        let archived: Set<String>?
+        let pinned: [String]?
     }
 
     /// 拉取会话摘要。**不写状态**，由调用方决定怎么落库。
@@ -34,14 +34,43 @@ final class SessionAPI {
         let value = try await providers.client()
             .rpcAdapted("session/list", args: ["_request": ["excludeArchived": true]], timeout: 20)
         let items = value["items"] as? [[String: Any]] ?? []
-        let sessions = items.compactMap(PocketSession.init(json:))
-        // 服务端已排除归档时不必再拉工作区标记。
-        guard value["archivedSessionsExcluded"] as? Bool != true else {
-            return Listing(sessions: sessions.filter(visible), archived: [], pinned: [])
+        let sessions = items.compactMap(PocketSession.init(json:)).sorted {
+            SessionGrouping.normalizedTimestampMs($0.updatedAt) > SessionGrouping.normalizedTimestampMs($1.updatedAt)
+        }
+        let inlineArchived = (value["archivedSessionIds"] as? [String]).map(Set.init)
+        let inlinePinned = value["pinnedSessionIds"] as? [String]
+        let excludedByServer = value["archivedSessionsExcluded"] as? Bool == true
+
+        if excludedByServer, let inlinePinned {
+            let archived = inlineArchived ?? []
+            return Listing(
+                sessions: sessions.filter { !archived.contains($0.sessionId) && visible($0) },
+                archived: archived,
+                pinned: inlinePinned
+            )
+        }
+        if excludedByServer {
+            // 服务端声称已排除归档但未随响应附带置顶/归档标记：尽力补拉 workspace/follow 基线，
+            // 既保留置顶列表，也对漏网的归档会话做二次兜底过滤；基线暂不可达时不清空已有置顶/归档集。
+            if let flags = try? await fetchWorkspaceFlags() {
+                let archived = flags.archived.union(inlineArchived ?? [])
+                return Listing(
+                    sessions: sessions.filter { !archived.contains($0.sessionId) && visible($0) },
+                    archived: archived,
+                    pinned: flags.pinned
+                )
+            }
+            let archived = inlineArchived ?? []
+            return Listing(
+                sessions: sessions.filter { !archived.contains($0.sessionId) && visible($0) },
+                archived: inlineArchived,
+                pinned: nil
+            )
         }
         let flags = try await fetchWorkspaceFlags()
-        return Listing(sessions: sessions.filter { !flags.archived.contains($0.sessionId) && visible($0) },
-                       archived: flags.archived,
+        let archived = flags.archived.union(inlineArchived ?? [])
+        return Listing(sessions: sessions.filter { !archived.contains($0.sessionId) && visible($0) },
+                       archived: archived,
                        pinned: flags.pinned)
     }
 

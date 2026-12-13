@@ -17,21 +17,12 @@ import UserNotifications
 
 @Observable
 final class ConnectionModel {
-    static let savedServerAddressKey = "dsh-pocket.server-address"
-    static let savedEndpointsKey = "dsh-pocket.saved-endpoints"
-    /// 主机列表（新真源）。旧键保留，迁移失败时可回退。
-    static let hostsKey = "dsh-pocket.hosts"
-    /// 「上次选中的主机」。注意它和 `savedServerAddressKey`（上次**连成功**的地址）是两件事：
-    /// 用户在列表里点了阿里云、但当时没连上，下次启动仍应先试阿里云，而不是悄悄退回 Mac。
-    static let currentHostIdKey = "dsh-pocket.current-host-id"
+    static let savedServerAddressKey = HostConnectionStore.savedServerAddressKey
     static let finishedAwaitingKey = "dsh-pocket.finished-awaiting"
     static let completionAlertKey = "dsh-pocket.completion-alert"
     static let runningSnapshotKey = "dsh-pocket.session-running"
-    /// 主机列表：用户概念上的「那台机器」。
-    /// 一台主机可以有多个地址（家里局域网 / 公司局域网 / Tailscale），切换时自动挑。
-    var hosts: [DSHHost] = []
-    /// 当前连的是哪台主机。
-    var currentHostId: String?
+    /// 主机注册表、端点路由、探针与设备凭证换票状态（独立有状态 Store）。
+    let hostStore = HostConnectionStore()
     var finishedAwaitingSessionIds: Set<String> = Set(
         UserDefaults.standard.stringArray(forKey: ConnectionModel.finishedAwaitingKey) ?? []
     )
@@ -39,41 +30,13 @@ final class ConnectionModel {
     var completionAlertsEnabled: Bool = (UserDefaults.standard.object(forKey: ConnectionModel.completionAlertKey) as? Bool) ?? true
     /// App 是否在前台；后台期间的完成只在回前台时提醒。
     var isAppActive = true
-    /// 当前渲染模式标识（遥测用）。精简已转正，固定为 compact。
     /// 遥测里的渲染模式标识。
-    ///
-    /// 之前写死 "compact"：精简模式转正后没回来改，导致遥测里永远看不出
-    /// 用户到底用的哪种模式（排查「卡不卡」时这条本来该是最有用的信号）。
-    var renderModeLabel: String { showToolProcess ? "full" : "compact" }
+    var renderModeLabel: String { DiagnosticsMetricsPolicy.renderModeLabel(showToolProcess: showToolProcess) }
 
-    /// 最近一次消息列表重排（`entries`）的耗时与规模。
-    ///
-    /// `@ObservationIgnored`：这些是纯粹的性能样本，写它不该触发界面刷新，
-    /// 否则会形成「统计 → 刷新 → 再统计」的自激循环。
-    /// 滚动帧率监控（绘制层指标，与数据层的 renderMs 互补）。
-    @ObservationIgnored let frameMonitor = RenderFrameMonitor()
-    @ObservationIgnored var lastRenderMs: Double = 0
-    /// 当前连的那台 DSH 的机器名（插件报的 hostname）。
-    /// 用来把「同一台机器的多个地址」在设置里归成一组；取不到就是 nil。
-    @ObservationIgnored var currentMachineName: String?
-    /// 本次连接目标的实例 id（插件 x-dsh-instance 头）。
-    /// 与机器名同生命周期：连接开始前清空，只有本次响应能写入。
-    @ObservationIgnored var currentInstanceId: String?
-
-    /// 单地址删除的撤销快照（3 秒后自动清空）。
-    @ObservationIgnored var endpointUndo: EndpointUndoSnapshot?
     /// 设置里点了「重新查看功能介绍」：由根视图关掉设置后统一弹引导。
     /// 不在设置页里直接弹 fullScreenCover —— 那个 sheet 一收起，cover 会被立刻带走
     /// （2026-11-27 真机实测：弹起来马上就关）。
     var replayOnboardingRequested = false
-    /// 连接失败时要回滚到的地址与连接状态。
-    /// 扫码/输入地址会先把 serverAddress 改成新地址，失败不回滚就会出现
-    /// 「已连接 + 新地址」的假状态（2026-11-25 用户要求：失败必须可见，不许静默降级）。
-    @ObservationIgnored var connectRollback: (address: String, wasConnected: Bool)?
-    @ObservationIgnored var lastRenderEntryCount: Int = 0
-    /// 合并前 / 合并后的消息条数（诊断「按 turn 合并」是否生效）。
-    @ObservationIgnored var lastRawMessageCount: Int = 0
-    @ObservationIgnored var lastMergedMessageCount: Int = 0
     /// 是否显示工具过程（「过程 · N 步」）。
     ///
     /// 关（默认）= 精简模式：不显示过程、最近 10 条完整 Markdown、更早的纯文本、
@@ -82,11 +45,6 @@ final class ConnectionModel {
     var showToolProcess: Bool = UserDefaults.standard.bool(forKey: "dsh-pocket.show-tool-process") {
         didSet { UserDefaults.standard.set(showToolProcess, forKey: "dsh-pocket.show-tool-process") }
     }
-
-    /// 有几条消息解析出了 turn（诊断 turn 解析是否成功）。
-    @ObservationIgnored var lastTurnParsedCount: Int = 0
-    @ObservationIgnored var lastRenderMessageCount: Int = 0
-    @ObservationIgnored var lastRenderStepGroupCount: Int = 0
 
     /// 自动切换连接（局域网优先）。
     ///
@@ -196,10 +154,10 @@ final class ConnectionModel {
         return nil
 #endif
     }
-    var isDemoMode = false
+    /// 演示模式独立控制器（拥有 isDemoMode 状态与本地模拟会话流程）。
+    let demo = DemoSessionController()
     /// 会话列表与缓存的唯一真相（spec/12 第五个对象）。调用点走转发。
     let sessionStore = SessionStore()
-    var isSending = false
 
     /// 输入框草稿按会话隔离（转发到 activeConversation，并持久化到本地）。
     var draft: String {
@@ -232,15 +190,13 @@ final class ConnectionModel {
             if liveConnection != oldValue {
                 liveConnectionEnteredAt = Date()
             }
-            noteNetworkEdgeForDiagnostics()
+            diagnostics.noteNetworkEdge(for: liveConnection)
         }
     }
     /// 当前 liveConnection 状态进入时刻，供 BannerPresentationPolicy 计算静默重连期。
     @ObservationIgnored var liveConnectionEnteredAt = Date()
     @ObservationIgnored private var memoryWarningObserver: NSObjectProtocol?
-    /// 进入断开或重连的时刻。用来在诊断行里写「断了多久」。
-    var networkDownSince: Date?
-    /// 诊断数据由 Diagnostics 持有（见 spec/12 第一批）。这里保留只读转发，避免一次性改所有调用点。
+    /// 诊断记录器与报告生成器（DiagnosticsRecorder）。
     let diagnostics = Diagnostics()
     /// 任务名单订阅器（服务，不持有业务数据；名单在 ConversationState.jobs）。
     let jobRoster = JobRoster()
@@ -257,31 +213,9 @@ final class ConnectionModel {
     /// 单条会话操作（spec/12）。
     /// 网络恢复监听：从断网恢复时立刻补发，不等列表轮询或 WS 重连。
     let networkWatcher = NetworkWatcher()
-    /// 连接健康探测（哪条地址能用、多快）。放在模型上而不是视图里，
-    /// 是为了让遥测上报也能带上它——否则「不可达」只能靠用户截图。
-    ///
-    /// 用 `lazy` 而不是 `let x = EndpointProbeRunner()`：后者会在 `ConnectionModel`
-    /// 的非隔离初始化上下文里调用 @MainActor 的 init，Swift 6 直接报错。
-    @ObservationIgnored
-    lazy var probeRunner = EndpointProbeRunner()
-
-    /// 探测结果镜像。放在这里而不是只放在 `probeRunner` 里：
-    /// `@ObservationIgnored` 的嵌套对象改动不会触发设置页刷新（实测：遥测有 26ms，
-    /// 界面却一直写「检测中」）。由 probeRound 回来时同步一份，UI 直接读它。
-    var probeResults: [String: HealthState] = [:]
-    /// 每个地址的时延曲线（最近若干次探测）。UI 直接读它画 sparkline。
-    var probeLatency: [String: LatencySeries] = [:]
     /// 监听只启动一次。
     var networkWatcherStarted = false
-    /// 本轮启动是否已尝试用设备凭证换票，避免 401 循环。
-    var authRefreshAttempted = false
-    /// 同一地址的换票任务（串行化）。并发换票会互相把对方刚拿到的 cookie 作废，
-    /// 表现为服务端一直 `refresh ok`、客户端一直 401（2026-11-26 阿里云上实测）。
-    var refreshTasksByAddress: [String: Task<Bool, Never>] = [:]
-    var sendTask: Task<Void, Never>?
-    var pendingSendID: String?
-    var pendingSendRpcId: String?
-    /// 发件箱唯一真相（spec/12 第四个对象）。调用点仍走下面的转发。
+    /// 发件箱与发送态唯一真相（含发送任务、待发跟踪、引用与离线队列）。
     let outbox = OutboxCoordinator()
     static let outboxDefaultsKey = OutboxCoordinator.defaultsKey
     /// 每次切换会话递增；异步请求返回后用它校验，避免旧会话数据写进新会话。
@@ -298,21 +232,6 @@ final class ConnectionModel {
         get { activeConversation?.turnEnds ?? [] }
         set { activeConversation?.turnEnds = newValue }
     }
-    var cancelledDraft = ""
-    var cancelledImages: [PocketDraftImage] = []
-
-    /// 带 `?token=` 的 DSH 认证 URL（浏览器复制出来的地址）：直接用 GET 换 cookie，无需密码。
-    var pendingLoginToken: String?
-    /// 扫码得到的一次性配对 token（免密码登录）。
-    var pendingPairToken: String?
-
-    /// 引用一条消息后递增，用于让输入框自动聚焦。
-    var focusComposerTick = 0
-
-
-    /// 输入框上方显示的"正在引用"状态；发送时转成 DSH 原生 Markdown 引用块。
-    var pendingQuote: PendingQuote?
-
 
     init() {
 #if DEBUG
@@ -331,7 +250,7 @@ final class ConnectionModel {
             UserDefaults.standard.set(SessionListMode.grouped.rawValue, forKey: "dsh-pocket.session-list-mode")
             UserDefaults.standard.set(true, forKey: groupedDefaultKey)
         }
-        loadSavedEndpoints()
+        hostStore.loadSavedEndpoints(connection: connection, recordDiagnostic: { [weak self] in self?.recordDiagnostic($0) })
 #if DEBUG
         if ProcessInfo.processInfo.environment["DSH_STORE_SHOTS"] == "1" {
             UserDefaults.standard.set("timeline", forKey: "dsh-pocket.session-list-mode")
@@ -372,134 +291,9 @@ final class ConnectionModel {
         case image(URL, caption: String?)
     }
 
-    // MARK: - 演示模式（App Store 审核 / 没有电脑时体验）
-
-    /// 演示会话列表。标题走 L10n——英文界面的 App Store 截图不能出现中文标题。
-    static var demoSessionList: [PocketSession] {
-        let now = Date().timeIntervalSince1970
-        // 压测：sessions:N 生成 N 个虚构会话，用来测列表规模与分组计算。
-        #if DEBUG
-        if let scaled = DebugLaunch.stressScenarios.first(where: {
-            if case .sessions = $0 { return true }
-            return false
-        }), case .sessions(let count) = scaled {
-            return (0..<count).map { index in
-                PocketSession(sessionId: "stress-session-\(index)",
-                              updatedAt: now - Double(index * 60),
-                              running: false, blank: false,
-                              title: "压测会话 \(index + 1)",
-                              cwd: index % 7 == 0 ? "~/projects/stress" : "~/projects/other")
-            }
-        }
-        #endif
-        return [
-            PocketSession(sessionId: "demo-1", updatedAt: now - 60, running: false, blank: false,
-                          title: L10n.t("做一个 iOS 版 DSH"), cwd: "~/projects/ios-client"),
-            PocketSession(sessionId: "demo-2", updatedAt: now - 3600, running: false, blank: false,
-                          title: L10n.t("插件市场里有什么好玩的"), cwd: "~/projects/dsh"),
-            PocketSession(sessionId: "demo-3", updatedAt: now - 7200, running: false, blank: false,
-                          title: L10n.t("规划东京 5 天行程"), cwd: "~/Documents/trip"),
-            PocketSession(sessionId: "demo-4", updatedAt: now - 86400, running: false, blank: false,
-                          title: L10n.t("这份体检报告怎么看"), cwd: "~/Documents/health"),
-            PocketSession(sessionId: "demo-5", updatedAt: now - 172800, running: false, blank: false,
-                          title: L10n.t("把会议记录变成行动项"), cwd: "~/Documents/work")
-        ]
+    func recordDiagnostic(_ message: String) {
+        diagnostics.record(message)
     }
-
-    static let demoPicture: UIImage = {
-        if let cover = UIImage(named: "DemoHarnessCover") { return cover }
-        let size = CGSize(width: 640, height: 420)
-        return UIGraphicsImageRenderer(size: size).image { context in
-            let colors = [UIColor(red: 0.12, green: 0.30, blue: 0.82, alpha: 1).cgColor,
-                          UIColor(red: 0.06, green: 0.14, blue: 0.42, alpha: 1).cgColor] as CFArray
-            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
-                context.cgContext.drawLinearGradient(gradient, start: .zero,
-                                                     end: CGPoint(x: size.width, y: size.height), options: [])
-            }
-            UIColor.white.setFill()
-            UIBezierPath(ovalIn: CGRect(x: 205, y: 105, width: 230, height: 210)).fill()
-        }
-    }()
-
-    /// 商店截图用的插件设置卡片。程序绘制，不放二维码，也不打进额外图片资源。
-    static var storeShotPicture: UIImage {
-        let en = LanguageStore.shared.isEnglish
-        let size = CGSize(width: 900, height: 900)
-        let brand = UIColor(red: 0.08, green: 0.48, blue: 0.37, alpha: 1)
-        return UIGraphicsImageRenderer(size: size).image { _ in
-            UIColor(red: 0.95, green: 0.95, blue: 0.97, alpha: 1).setFill()
-            UIBezierPath(rect: CGRect(origin: .zero, size: size)).fill()
-            UIColor.white.setFill()
-            UIBezierPath(roundedRect: CGRect(x: 48, y: 64, width: 804, height: 772), cornerRadius: 36).fill()
-            brand.setFill()
-            UIBezierPath(roundedRect: CGRect(x: 88, y: 108, width: 84, height: 84), cornerRadius: 20).fill()
-            let title = en ? "Phone access" : "手机访问"
-            title.draw(at: CGPoint(x: 196, y: 118), withAttributes: [
-                .font: UIFont.systemFont(ofSize: 48, weight: .semibold),
-                .foregroundColor: UIColor.black
-            ])
-            (en ? "iOS connector" : "iOS 连接器").draw(at: CGPoint(x: 196, y: 176), withAttributes: [
-                .font: UIFont.systemFont(ofSize: 28, weight: .medium),
-                .foregroundColor: brand
-            ])
-            UIColor(red: 0.96, green: 0.96, blue: 0.97, alpha: 1).setFill()
-            UIBezierPath(roundedRect: CGRect(x: 88, y: 236, width: 724, height: 132), cornerRadius: 22).fill()
-            (en ? "Fixed address" : "固定地址").draw(at: CGPoint(x: 116, y: 256), withAttributes: [
-                .font: UIFont.systemFont(ofSize: 24, weight: .medium),
-                .foregroundColor: UIColor.secondaryLabel
-            ])
-            "studio.example.ts.net".draw(at: CGPoint(x: 116, y: 300), withAttributes: [
-                .font: UIFont.monospacedSystemFont(ofSize: 30, weight: .medium),
-                .foregroundColor: UIColor.black
-            ])
-            let note = en
-                ? "Pairing code rotates every 60 seconds and works once."
-                : "配对码每 60 秒轮换，用一次即失效。"
-            note.draw(in: CGRect(x: 88, y: 400, width: 724, height: 150), withAttributes: [
-                .font: UIFont.systemFont(ofSize: 34, weight: .regular),
-                .foregroundColor: UIColor.darkGray
-            ])
-            brand.setFill()
-            UIBezierPath(roundedRect: CGRect(x: 88, y: 640, width: 724, height: 104), cornerRadius: 26).fill()
-            let button = en ? "Copy address" : "复制地址"
-            let buttonAttr: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 36, weight: .semibold),
-                .foregroundColor: UIColor.white
-            ]
-            let buttonSize = button.size(withAttributes: buttonAttr)
-            button.draw(at: CGPoint(x: 88 + (724 - buttonSize.width) / 2, y: 668), withAttributes: buttonAttr)
-        }
-    }
-
-    static var storeShotSessions: [PocketSession] {
-        let en = LanguageStore.shared.isEnglish
-        let now = Date().timeIntervalSince1970
-        let rows: [(String, String, String, TimeInterval)] = en ? [
-            ("shot-chat", "Build an iOS client for DSH", "~/projects/ios-client", 180),
-            ("shot-media", "Tighten the Phone access card", "~/projects/dsh-pocket-ios", 2400),
-            ("shot-3", "What can I reuse from the plugin market", "~/projects/dsh", 7200),
-            ("shot-4", "Fix the sent-image thumbnail", "~/projects/ios-client", 20000),
-            ("shot-5", "Fill in the missing English strings", "~/projects/ios-client", 40000),
-            ("shot-6", "Why did this plugin fail to install", "~/projects/dsh", 80000),
-            ("shot-7", "Show a rescan hint when login expires", "~/projects/dsh-pocket-ios", 140000),
-            ("shot-8", "Add a badge when a session finishes", "~/projects/ios-client", 200000),
-            ("shot-9", "Switch the session list to a timeline", "~/projects/ios-client", 260000)
-        ] : [
-            ("shot-chat", "做一个 iOS 版 DSH", "~/projects/ios-client", 180),
-            ("shot-media", "把手机访问卡片收紧", "~/projects/dsh-pocket-ios", 2400),
-            ("shot-3", "插件市场里有什么能复用", "~/projects/dsh", 7200),
-            ("shot-4", "修一下发送图片的缩略图", "~/projects/ios-client", 20000),
-            ("shot-5", "补齐缺的英文文案", "~/projects/ios-client", 40000),
-            ("shot-6", "看看这个插件为什么装失败", "~/projects/dsh", 80000),
-            ("shot-7", "登录过期时提示重新扫码", "~/projects/dsh-pocket-ios", 140000),
-            ("shot-8", "会话跑完后在列表上标红点", "~/projects/ios-client", 200000),
-            ("shot-9", "会话列表改成时间线", "~/projects/ios-client", 260000)
-        ]
-        return rows.map { id, title, cwd, age in
-            PocketSession(sessionId: id, updatedAt: now - age, running: false, blank: false, title: title, cwd: cwd)
-        }
-    }
-
 
     // MARK: - 完成提醒（红点 / 声音 / 通知）
 
@@ -514,7 +308,7 @@ final class ConnectionModel {
     /// 组顺序按最近活跃出现顺序。
     var sessionGroups: [SessionGroup] {
         // 分组规则在 DSHKit（可测）；这里只做类型映射与文案。
-        let items = sessionStore.sessions.map { SessionGrouping.Item(sessionId: $0.sessionId, cwd: $0.cwd) }
+        let items = sessionStore.sessions.map { SessionGrouping.Item(sessionId: $0.sessionId, cwd: $0.cwd, updatedAt: $0.updatedAt) }
         let byId = Dictionary(sessionStore.sessions.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
         return SessionGrouping.groups(items: items, pinnedIds: sessionStore.pinnedSessionIds,
                                       directoryOrder: workspaceOrder).compactMap { group in
@@ -534,12 +328,11 @@ final class ConnectionModel {
         }
     }
 
-    /// 列表展示顺序：置顶在前（最近置顶优先），其余保持服务端顺序。
+    /// 列表展示顺序：置顶在前（最近置顶优先），其余严格按最后活跃时间降序排列。
     var displaySessions: [PocketSession] {
-        guard !sessionStore.pinnedSessionIds.isEmpty else { return sessionStore.sessions }
         let byId = Dictionary(sessionStore.sessions.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
         return SessionGrouping.displayOrder(
-            items: sessionStore.sessions.map { SessionGrouping.Item(sessionId: $0.sessionId, cwd: $0.cwd) },
+            items: sessionStore.sessions.map { SessionGrouping.Item(sessionId: $0.sessionId, cwd: $0.cwd, updatedAt: $0.updatedAt) },
             pinnedIds: sessionStore.pinnedSessionIds
         ).compactMap { byId[$0] }
     }

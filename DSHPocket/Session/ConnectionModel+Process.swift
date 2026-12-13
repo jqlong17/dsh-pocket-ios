@@ -16,85 +16,16 @@ import UserNotifications
 
 extension ConnectionModel {
 
-    /// 菜单里选「选择文本」：把该条切成可选中文本（偏移由长按时记录的触点算出）。
+    /// 菜单里选「选择文本」：委托给当前会话自治实例处理。
     @MainActor
     func beginMessageSelection(_ messageId: String) {
-        // 长按命中的不是这条（正常的菜单不会出现），退回比例映射，别用错位置的偏移。
-        if pendingPressMessageId != messageId {
-            messageSelectionRawOffset = nil
-            messagePressWindowPoint = nil
-        }
-        selectingMessageId = messageId
+        activeConversation?.beginMessageSelection(messageId)
     }
 
-    /// 触点 → 原文偏移：命中旧渲染的文本 run，用同宽度测量出字符索引，
-    /// 再按「该行文字」回原文定位。失败返回 nil（调用方退回比例映射）。
-    func rawOffset(forMessage id: String, windowPoint: CGPoint) -> Int? {
-        guard let message = messages.first(where: { $0.id == id }),
-              let frames = messageRunFrames[id], !frames.isEmpty else {
-            recordDiagnostic("定位失败：没有 run frame")
-            return nil
-        }
-        guard let run = frames.first(where: { $0.frame.contains(windowPoint) }), run.frame.width > 1 else {
-            let rects = frames.map { "(\(Int($0.frame.minX)),\(Int($0.frame.minY)),\(Int($0.frame.width))x\(Int($0.frame.height)))" }
-            recordDiagnostic("定位失败：点 \(Int(windowPoint.x)),\(Int(windowPoint.y)) 不在 run 内 \(rects)")
-            return nil
-        }
-        let local = CGPoint(x: windowPoint.x - run.frame.minX, y: windowPoint.y - run.frame.minY)
-
-        let probe = UITextView()
-        probe.font = UIFont.preferredFont(forTextStyle: .body)
-        probe.textContainerInset = .zero
-        probe.textContainer.lineFragmentPadding = 0
-        probe.isScrollEnabled = false
-        probe.text = run.plainText
-        probe.frame = CGRect(origin: .zero, size: CGSize(width: run.frame.width, height: 20000))
-        probe.layoutIfNeeded()
-        guard let position = probe.closestPosition(to: local) else { return nil }
-        let index = probe.offset(from: probe.beginningOfDocument, to: position)
-
-        var offset = 0
-        for line in run.plainText.components(separatedBy: "\n") {
-            if index <= offset + line.count {
-                var candidate = line.trimmingCharacters(in: .whitespaces)
-                // 渲染时加的装饰字符（列表 •、引用 ▍、引用/列表的 - * >）在原文里没有，先剥掉。
-                while let first = candidate.first, "•▍-*> \t".contains(first) {
-                    candidate.removeFirst()
-                }
-                candidate = candidate.trimmingCharacters(in: .whitespaces)
-                guard candidate.count >= 3 else { return nil }
-                guard let range = message.text.range(of: String(candidate.prefix(12))) else {
-                    recordDiagnostic("定位失败：行首在原文找不到「\(candidate.prefix(16))」")
-                    return nil
-                }
-                return message.text.distance(from: message.text.startIndex, to: range.lowerBound)
-            }
-            offset += line.count + 1
-        }
-        return nil
-    }
-
-    /// 滚动视图上的长按：按窗口坐标命中消息，进入该条的选择模式并记住触点。
+    /// 滚动视图上的长按：委托给当前会话自治实例定位并进入选择态。
     @MainActor
     func handleMessageLongPress(at windowPoint: CGPoint) {
-        guard let hit = messageFrames.first(where: { $0.value.contains(windowPoint) }) else { return }
-        // 长按**当前正在选择的那一条**时，把长按让给文本框（再次选词 / 拖把手），
-        // 我们不要重新定位。长按**另一条**则切换选择到那条（2026-12-02 用户反馈「点第二条没反应」：
-        // 之前这里是「只要在选择模式就一律 return」，把切换也挡掉了）。
-        guard selectingMessageId != hit.key else { return }
-        messagePressPoint = CGPoint(x: windowPoint.x - hit.value.minX,
-                                    y: windowPoint.y - hit.value.minY)
-        messagePressWindowPoint = windowPoint
-        messageRenderedHeight = hit.value.height
-        // 先算好原文偏移再切换：否则视图先按「无偏移」渲染一次，就再也不会更新了。
-        messageSelectionRawOffset = rawOffset(forMessage: hit.key, windowPoint: windowPoint)
-        // A 方案：长按直接进入选择态，不再弹菜单等用户点「选择文本」。
-        pendingPressMessageId = hit.key
-        beginMessageSelection(hit.key)
-        let offsetText = messageSelectionRawOffset.map { "\($0)" } ?? "nil"
-        let total = messages.first(where: { $0.id == hit.key })?.text.count ?? 0
-        let runs = messageRunFrames[hit.key]?.count ?? -1
-        recordDiagnostic("长按消息进入选择：y=\(Int(messagePressPoint?.y ?? 0))/h\(Int(messageRenderedHeight)) offset=\(offsetText)/\(total) runs=\(runs)")
+        activeConversation?.handleMessageLongPress(at: windowPoint, recordDiagnostic: { [weak self] in self?.recordDiagnostic($0) })
     }
 
     @MainActor
@@ -189,14 +120,9 @@ extension ConnectionModel {
     /// 界面会一直停在「正在等待你的选择…」。
     @MainActor
     func markUnfinishedStepsEnded(turn: Int) {
-        var changed = false
-        for index in steps.indices where !steps[index].finished {
-            // turn 为 0 表示事件没带轮次，按「全部收尾」处理。
-            guard turn == 0 || steps[index].turn == turn else { continue }
-            steps[index].finished = true
-            changed = true
+        if activeConversation?.markUnfinishedStepsEnded(turn: turn) == true {
+            recordDiagnostic("过程收尾：第 \(turn) 轮未完成的步骤已标记结束")
         }
-        if changed { recordDiagnostic("过程收尾：第 \(turn) 轮未完成的步骤已标记结束") }
     }
 
     /// 事件里带 callId 的只有 toolCall，单独取出来避免在模式匹配里塞参数。
@@ -248,7 +174,7 @@ extension ConnectionModel {
     /// 打开任务面板时才订阅。重复调用无副作用。
     @MainActor
     func ensureJobRoster() {
-        guard !isDemoMode, let session = sessionStore.selected,
+        guard !demo.isDemoMode, let session = sessionStore.selected,
               let conversation = sessionStore.conversations[session.sessionId] else { return }
         guard !jobRoster.isRunning else { return }
         guard let base = URL(string: connection.serverAddress),
@@ -279,8 +205,8 @@ extension ConnectionModel {
         conversation.fallbackTask = nil
         conversation.coordinatorTask = nil
         conversation.jobs = []
-        stopDiagnosticSampler()
-        finishDiagnosticVisit(leaveMs: Int(Date().timeIntervalSince(leaveStarted) * 1000))
+        diagnostics.stopSampler()
+        diagnostics.finishVisit(leaveMs: Int(Date().timeIntervalSince(leaveStarted) * 1000), model: self)
         conversation.coordinatorStarted = false
         conversation.isFollowing = false
         if let coordinator = conversation.coordinator {
@@ -327,12 +253,7 @@ extension ConnectionModel {
     /// 收起后丢掉正文，只留一行摘要。
     @MainActor
     func dropProcessDetails(for group: PocketStepGroup) {
-        let ids = Set(group.steps.map(\.id))
-        for index in steps.indices where ids.contains(steps[index].id) {
-            steps[index].resultText = ""
-            steps[index].images = []
-            steps[index].detailsLoaded = false
-        }
+        activeConversation?.dropProcessDetails(for: group)
     }
 
     /// 网络恢复后继续核验（最多 5 次，退避 5/10/20/40/60s）。

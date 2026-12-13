@@ -22,7 +22,7 @@ extension ConnectionModel {
     func rename(_ session: PocketSession, to rawTitle: String) async {
         let title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
-        if !isDemoMode {
+        if !demo.isDemoMode {
             do {
                 _ = try await rpcClient.rpcAdapted("session/rename", args: ["request": [
                     "sessionId": session.sessionId,
@@ -82,7 +82,7 @@ extension ConnectionModel {
     /// 这是锦上添花的偏好，缺了不影响发送。
     @MainActor
     func loadBusyEnterPreference() async {
-        guard !isDemoMode, !busyEnterLoaded else { return }
+        guard !demo.isDemoMode, !busyEnterLoaded else { return }
         do {
             let value = try await rpcClient.rpcAdapted(BusyEnterSetting.describeMethod, args: [:])
             let namespaces = value["namespaces"] as? [[String: Any]] ?? []
@@ -99,7 +99,7 @@ extension ConnectionModel {
     /// 写入偏好。乐观更新 + 失败回滚——不能让开关停在「用户以为切了」的位置。
     @MainActor
     func setBusyEnterPreference(_ mode: PromptMode) async {
-        guard !isDemoMode else {
+        guard !demo.isDemoMode else {
             busyEnterPreference = mode
             return
         }
@@ -134,7 +134,7 @@ extension ConnectionModel {
 
     @MainActor
     func loadModelCatalog() async {
-        guard !isDemoMode else { return }
+        guard !demo.isDemoMode else { return }
         do {
             let value = try await rpcClient.rpcAdapted("session/modelCatalog", args: [:])
             let groups = value["groups"] as? [[String: Any]] ?? []
@@ -177,7 +177,7 @@ extension ConnectionModel {
     /// 切换模型。`reasoningEffort` 只在模型公布强度时传；传 nil 表示「提供方默认」。
     func selectModel(_ option: ModelOption, reasoningEffort: String? = nil) async {
         guard let session = sessionStore.selected else { return }
-        if isDemoMode {
+        if demo.isDemoMode {
             selectedModelLabel = option.name
             return
         }
@@ -208,7 +208,7 @@ extension ConnectionModel {
     func undoArchive() async {
         guard let session = lastArchivedSession else { return }
         lastArchivedSession = nil
-        if isDemoMode {
+        if demo.isDemoMode {
             sessionStore.archivedSessionIds.remove(session.sessionId)
             await loadSessions()
             return
@@ -228,7 +228,7 @@ extension ConnectionModel {
         // 无前置条件
         let store = sessionStore
         let pinned = store.pinnedSessionIds.contains(session.sessionId)
-        if isDemoMode {
+        if demo.isDemoMode {
             if pinned {
                 store.pinnedSessionIds.removeAll { $0 == session.sessionId }
             } else {
@@ -257,7 +257,7 @@ extension ConnectionModel {
     func archive(_ session: PocketSession) async {
         // 无前置条件
         let store = sessionStore
-        if isDemoMode {
+        if demo.isDemoMode {
             store.sessions.removeAll { $0.sessionId == session.sessionId }
             store.archivedSessionIds.insert(session.sessionId)
             store.pinnedSessionIds.removeAll { $0 == session.sessionId }

@@ -8,7 +8,7 @@ extension ConnectionModel {
     ///
     /// 演示模式可直接体验；真实连接下仅官方 DSH 主机支持（Antigravity ACP 桥接不提供 DSH preset）。
     var canConfigureAgentPresets: Bool {
-        if isDemoMode { return true }
+        if demo.isDemoMode { return true }
         guard connection.isConnected else { return false }
         return connectedHost?.isAcp != true
     }
@@ -22,7 +22,7 @@ extension ConnectionModel {
     /// 从当前连接的 DSH 拉取全部可用对话模式及默认值（`agentPresets/list`）。
     @MainActor
     func loadAgentPresets(force: Bool = false) async {
-        if isDemoMode {
+        if demo.isDemoMode {
             if !agentPresets.hasLoaded || agentPresets.presets.isEmpty {
                 agentPresets.seedDemo()
             }
@@ -74,7 +74,7 @@ extension ConnectionModel {
         guard !preset.isBroken, !agentPresets.isSaving else { return }
         if preset.isDefault { return }
 
-        if isDemoMode {
+        if demo.isDemoMode {
             agentPresets.presets = AgentPresetSetting.applyingDefault(preset.id, to: agentPresets.presets)
             agentPresets.errorMessage = nil
             return

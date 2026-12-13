@@ -14,6 +14,7 @@ import {
   DESKTOP_WORKSPACE_TITLE,
   isDesktopDraftId,
   isDesktopSessionId,
+  isEphemeralWorkspacePath,
   normalizeToolCall,
   parseDesktopTranscript
 } from './desktop-mirror.js';
@@ -316,6 +317,7 @@ export function createAcpSessionStore(opts = {}) {
     ? resolvePath(opts.acpBrainDir)
     : joinPath(homedir(), '.gemini', 'antigravity-cli', 'brain');
   const bindingsFile = stateDir ? joinPath(stateDir, 'desktop-bindings.json') : null;
+  const workspaceStateFile = stateDir ? joinPath(stateDir, 'workspace-state.json') : null;
   const attachmentsDir = stateDir ? joinPath(stateDir, 'attachments') : null;
   const attachmentIndexFile = attachmentsDir ? joinPath(attachmentsDir, 'index.json') : null;
   const attachmentStore = new Map(); // attachmentId -> { attachmentId, mediaType, data, bytes, name }
@@ -484,6 +486,53 @@ export function createAcpSessionStore(opts = {}) {
       }
       writeFileSync(bindingsFile, JSON.stringify(payload, null, 2), 'utf8');
     } catch { /* best-effort persistence */ }
+  };
+
+  const saveWorkspaceState = () => {
+    if (!workspaceStateFile) return;
+    try {
+      mkdirSync(dirname(workspaceStateFile), { recursive: true });
+      const payload = {
+        archivedSessionIds: [...archivedSessionIds],
+        pinnedSessionIds: [...pinnedSessionIds],
+        titleOverrides: Object.fromEntries(titleOverrides.entries())
+      };
+      writeFileSync(workspaceStateFile, JSON.stringify(payload, null, 2), 'utf8');
+    } catch { /* best-effort persistence */ }
+  };
+
+  if (workspaceStateFile && existsSync(workspaceStateFile)) {
+    try {
+      const saved = JSON.parse(readFileSync(workspaceStateFile, 'utf8'));
+      if (Array.isArray(saved?.archivedSessionIds)) {
+        for (const id of saved.archivedSessionIds) {
+          if (typeof id === 'string' && id.trim()) archivedSessionIds.add(id.trim());
+        }
+      }
+      if (Array.isArray(saved?.pinnedSessionIds)) {
+        for (const id of saved.pinnedSessionIds) {
+          if (typeof id === 'string' && id.trim() && !archivedSessionIds.has(id.trim())) {
+            pinnedSessionIds.add(id.trim());
+          }
+        }
+      }
+      if (saved?.titleOverrides && typeof saved.titleOverrides === 'object') {
+        for (const [id, title] of Object.entries(saved.titleOverrides)) {
+          if (typeof id === 'string' && id.trim() && typeof title === 'string' && title.trim()) {
+            titleOverrides.set(id.trim(), title.trim());
+          }
+        }
+      }
+    } catch { /* ignore malformed workspace state file */ }
+  }
+
+  const mergedPinnedSessionIds = () => {
+    const merged = new Set([
+      ...pinnedSessionIds,
+      ...(desktopMirror?.pinnedSessionIds ?? [])
+    ]);
+    for (const id of archivedSessionIds) merged.delete(id);
+    return [...merged];
   };
 
   if (bindingsFile && existsSync(bindingsFile)) {
@@ -817,13 +866,22 @@ export function createAcpSessionStore(opts = {}) {
       const items = [];
       for (const s of raw) {
         if (!s?.sessionId || acpToUiSession.has(s.sessionId)) continue;
-        const cwd = resolvePath(s.cwd || defaultCwd);
-        const wsId = workspaceIdForPath(cwd);
-        if (!customWorkspaces.has(wsId)) {
+        const rawCwd = typeof s.cwd === 'string' && s.cwd.trim() ? resolvePath(s.cwd.trim()) : defaultCwd;
+        const candidateWsId = workspaceIdForPath(rawCwd);
+        // Filter out ephemeral OS temp / internal brain scratch sessions (e.g. /var/folders/.../notta-acp-live-*)
+        // while still allowing tests where defaultCwd or an explicit custom workspace itself lives in tmpdir().
+        if (isEphemeralWorkspacePath(rawCwd) && rawCwd !== defaultCwd && !customWorkspaces.has(candidateWsId)) {
+          continue;
+        }
+        // Historical LaunchAgent sessions created under bare root `/` fold into "Other sessions" instead of a `/` workspace.
+        const isRootOnly = rawCwd === '/';
+        const cwd = isRootOnly ? null : rawCwd;
+        const wsId = isRootOnly ? defaultWsId : candidateWsId;
+        if (!isRootOnly && !customWorkspaces.has(wsId)) {
           customWorkspaces.set(wsId, {
             workspaceId: wsId,
-            path: cwd,
-            title: basename(cwd) || cwd
+            path: rawCwd,
+            title: basename(rawCwd) || rawCwd
           });
         }
         const prev = sessions.get(s.sessionId);
@@ -1077,10 +1135,26 @@ export function createAcpSessionStore(opts = {}) {
       }
     }
 
-    let hasDesktop = false;
+    let hasDesktopFallback = false;
     for (const s of all) {
       if (isDesktopSessionId(s.sessionId) || isDesktopDraftId(s.sessionId)) {
-        hasDesktop = true;
+        const realPath = typeof s.cwd === 'string' && s.cwd.trim() && s.cwd !== '/' && !isEphemeralWorkspacePath(s.cwd)
+          ? resolvePath(s.cwd)
+          : null;
+        if (realPath) {
+          const wsId = workspaceIdForPath(realPath);
+          if (!byWs.has(wsId)) {
+            byWs.set(wsId, {
+              workspaceId: wsId,
+              path: realPath,
+              title: basename(realPath) || realPath,
+              sessionIds: []
+            });
+          }
+          byWs.get(wsId).sessionIds.push(s.sessionId);
+          continue;
+        }
+        hasDesktopFallback = true;
         if (!byWs.has(DESKTOP_WORKSPACE_ID)) {
           byWs.set(DESKTOP_WORKSPACE_ID, {
             workspaceId: DESKTOP_WORKSPACE_ID,
@@ -1101,13 +1175,10 @@ export function createAcpSessionStore(opts = {}) {
     }
 
     const items = [...byWs.values()].filter(
-      (ws) => ws.workspaceId === defaultWsId || ws.sessionIds.length > 0 || (ws.workspaceId === DESKTOP_WORKSPACE_ID && hasDesktop)
+      (ws) => ws.workspaceId === defaultWsId
+        || (ws.workspaceId === DESKTOP_WORKSPACE_ID && hasDesktopFallback)
+        || (ws.sessionIds.length > 0 && ws.path !== '/' && (!isEphemeralWorkspacePath(ws.path) || ws.path === defaultCwd))
     );
-
-    const mergedPinned = new Set([
-      ...pinnedSessionIds,
-      ...(desktopMirror?.pinnedSessionIds ?? [])
-    ]);
 
     return {
       type: 'item',
@@ -1117,7 +1188,7 @@ export function createAcpSessionStore(opts = {}) {
         value: {
           items,
           archivedSessionIds: [...archivedSessionIds],
-          pinnedSessionIds: [...mergedPinned]
+          pinnedSessionIds: mergedPinnedSessionIds()
         }
       }
     };
@@ -1149,41 +1220,46 @@ export function createAcpSessionStore(opts = {}) {
       const sid = String(request.sessionId || '');
       if (sid) {
         pinnedSessionIds.add(sid);
+        saveWorkspaceState();
         const desktopTarget = resolveDesktopTargetId(sid);
         if (desktopTarget) await desktopMirror?.updateConversation?.({ sessionId: desktopTarget, annotations: { pinned: true } });
       }
       emitWorkspaceChanged();
-      return { ok: true };
+      return { ok: true, pinnedSessionIds: mergedPinnedSessionIds() };
     }
     if (method === 'workspace/unpinSession') {
       const sid = String(request.sessionId || '');
       if (sid) {
         pinnedSessionIds.delete(sid);
+        saveWorkspaceState();
         const desktopTarget = resolveDesktopTargetId(sid);
         if (desktopTarget) await desktopMirror?.updateConversation?.({ sessionId: desktopTarget, annotations: { pinned: false } });
       }
       emitWorkspaceChanged();
-      return { ok: true };
+      return { ok: true, pinnedSessionIds: mergedPinnedSessionIds() };
     }
     if (method === 'workspace/archiveSession') {
       const sid = String(request.sessionId || '');
       if (sid) {
         archivedSessionIds.add(sid);
+        pinnedSessionIds.delete(sid);
+        saveWorkspaceState();
         const desktopTarget = resolveDesktopTargetId(sid);
         if (desktopTarget) await desktopMirror?.updateConversation?.({ sessionId: desktopTarget, annotations: { archived: true } });
       }
       emitWorkspaceChanged();
-      return { ok: true };
+      return { ok: true, archivedSessionIds: [...archivedSessionIds] };
     }
     if (method === 'workspace/unarchiveSession') {
       const sid = String(request.sessionId || '');
       if (sid) {
         archivedSessionIds.delete(sid);
+        saveWorkspaceState();
         const desktopTarget = resolveDesktopTargetId(sid);
         if (desktopTarget) await desktopMirror?.updateConversation?.({ sessionId: desktopTarget, annotations: { archived: false } });
       }
       emitWorkspaceChanged();
-      return { ok: true };
+      return { ok: true, archivedSessionIds: [...archivedSessionIds] };
     }
     return { ok: true };
   }
@@ -1268,7 +1344,12 @@ export function createAcpSessionStore(opts = {}) {
       if (method === 'session/list') {
         const excludeArchived = Boolean(args?._request?.excludeArchived ?? request.excludeArchived);
         const items = await listAllSessions({ excludeArchived });
-        return { items, archivedSessionsExcluded: excludeArchived || archivedSessionIds.size === 0 };
+        return {
+          items,
+          archivedSessionsExcluded: excludeArchived || archivedSessionIds.size === 0,
+          archivedSessionIds: [...archivedSessionIds],
+          pinnedSessionIds: mergedPinnedSessionIds()
+        };
       }
 
       if (method === 'session/create') {
@@ -1345,6 +1426,7 @@ export function createAcpSessionStore(opts = {}) {
           titleOverrides.set(desktopTarget, title);
           await desktopMirror?.updateConversation?.({ sessionId: desktopTarget, annotations: { title } });
         }
+        saveWorkspaceState();
         emitWorkspaceChanged();
         return { ok: true, sessionId, title };
       }

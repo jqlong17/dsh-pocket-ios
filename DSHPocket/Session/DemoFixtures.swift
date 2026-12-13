@@ -1,145 +1,135 @@
-// 演示数据和商店截图
+// 演示模式与 App Store 截图静态数据（从 ConnectionModel 剥离）
 
-import SwiftUI
-import Security
-import DSHKit
-import VisionKit
-import AVFoundation
-import Observation
-import PhotosUI
 import UIKit
-import Photos
-import os
-import AudioToolbox
-import ImageIO
-import UserNotifications
+import DSHKit
 
-extension ConnectionModel {
-
-    @MainActor
-    func startDemoMode() {
-        isDemoMode = true
-#if DEBUG
-        if DebugLaunch.demoHosts {
-            // 两台机器：A 有三条地址（局域网/CF/Tailscale），B 只有一条。
-            // UI 测试据此断言「删一条不影响他人」。
-            let now = Date().timeIntervalSince1970
-            let a = DSHHost(id: "demo-host-a", name: "DSH 1 Mac", endpoints: [
-                SavedEndpoint(address: "http://192.168.1.10:3093", kind: .lan, lastUsedAt: now),
-                SavedEndpoint(address: "https://demo-a.trycloudflare.com", kind: .publicNetwork, lastUsedAt: now - 1),
-                SavedEndpoint(address: "https://demo-a.ts.net", kind: .publicNetwork, lastUsedAt: now - 2),
-            ], lastUsedAt: now, machine: "demo-mac")
-            let b = DSHHost(id: "demo-host-b", name: "DSH 2 阿里云", endpoints: [
-                SavedEndpoint(address: "https://demo-b.ts.net:8443", kind: .publicNetwork, lastUsedAt: now),
-            ], lastUsedAt: now - 5, machine: "demo-aliyun")
-            hosts = [a, b]
-            currentHostId = a.id
-            connection.serverAddress = "http://192.168.1.10:3093"
+enum DemoFixtures {
+    /// 演示会话列表。标题走 L10n——英文界面的 App Store 截图不能出现中文标题。
+    static var demoSessionList: [PocketSession] {
+        let now = Date().timeIntervalSince1970
+        #if DEBUG
+        if let scaled = DebugLaunch.stressScenarios.first(where: {
+            if case .sessions = $0 { return true }
+            return false
+        }), case .sessions(let count) = scaled {
+            return (0..<count).map { index in
+                PocketSession(
+                    sessionId: "stress-session-\(index)",
+                    updatedAt: now - Double(index * 60),
+                    running: false,
+                    blank: false,
+                    title: "压测会话 \(index + 1)",
+                    cwd: DemoModePolicy.stressSessionCwd(at: index)
+                )
+            }
         }
-#endif
-        connection.isConnected = true
-        connection.isConnecting = false
-        connection.errorMessage = nil
-#if DEBUG
-        sessionStore.sessions = DebugLaunch.storeShots ? Self.storeShotSessions : Self.demoSessionList
-#else
-        sessionStore.sessions = Self.demoSessionList
-#endif
-        sessionStore.archivedSessionIds = []
-        sessionStore.selected = nil
-        sessionStore.navigationPath = []
-        messages = []
-        steps = []
-        liveConnection = .demo
-        agentPresets.seedDemo()
-#if DEBUG
-        let shotList = DebugLaunch.storeShots ? Self.storeShotSessions : Self.demoSessionList
-        if let id = DebugLaunch.sessionId, let session = shotList.first(where: { $0.sessionId == id }) {
-            sessionStore.navigationPath = [session]
-        }
-#endif
+        #endif
+        return [
+            PocketSession(sessionId: "demo-1", updatedAt: now - 60, running: false, blank: false,
+                          title: L10n.t("做一个 iOS 版 DSH"), cwd: "~/projects/ios-client"),
+            PocketSession(sessionId: "demo-2", updatedAt: now - 3600, running: false, blank: false,
+                          title: L10n.t("插件市场里有什么好玩的"), cwd: "~/projects/dsh"),
+            PocketSession(sessionId: "demo-3", updatedAt: now - 7200, running: false, blank: false,
+                          title: L10n.t("规划东京 5 天行程"), cwd: "~/Documents/trip"),
+            PocketSession(sessionId: "demo-4", updatedAt: now - 86400, running: false, blank: false,
+                          title: L10n.t("这份体检报告怎么看"), cwd: "~/Documents/health"),
+            PocketSession(sessionId: "demo-5", updatedAt: now - 172800, running: false, blank: false,
+                          title: L10n.t("把会议记录变成行动项"), cwd: "~/Documents/work")
+        ]
     }
 
-    @MainActor
-    func exitDemoMode() {
-        isDemoMode = false
-        connection.isConnected = false
-        sessionStore.selected = nil
-        sessionStore.navigationPath = []
-        sessionStore.conversations.removeAll()
-        activeConversation = nil
-        sessionStore.sessions = []
-        draftImages = []
-        liveConnection = .idle
-        invalidateAgentPresets()
+    static let demoPicture: UIImage = {
+        if let cover = UIImage(named: "DemoHarnessCover") { return cover }
+        let size = CGSize(width: 640, height: 420)
+        return UIGraphicsImageRenderer(size: size).image { context in
+            let colors = [UIColor(red: 0.12, green: 0.30, blue: 0.82, alpha: 1).cgColor,
+                          UIColor(red: 0.06, green: 0.14, blue: 0.42, alpha: 1).cgColor] as CFArray
+            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                context.cgContext.drawLinearGradient(gradient, start: .zero,
+                                                     end: CGPoint(x: size.width, y: size.height), options: [])
+            }
+            UIColor.white.setFill()
+            UIBezierPath(ovalIn: CGRect(x: 205, y: 105, width: 230, height: 210)).fill()
+        }
+    }()
+
+    /// 商店截图用的插件设置卡片。程序绘制，不放二维码，也不打进额外图片资源。
+    static var storeShotPicture: UIImage {
+        let en = LanguageStore.shared.isEnglish
+        let size = CGSize(width: 900, height: 900)
+        let brand = UIColor(red: 0.08, green: 0.48, blue: 0.37, alpha: 1)
+        return UIGraphicsImageRenderer(size: size).image { _ in
+            UIColor(red: 0.95, green: 0.95, blue: 0.97, alpha: 1).setFill()
+            UIBezierPath(rect: CGRect(origin: .zero, size: size)).fill()
+            UIColor.white.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 48, y: 64, width: 804, height: 772), cornerRadius: 36).fill()
+            brand.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 88, y: 108, width: 84, height: 84), cornerRadius: 20).fill()
+            let title = en ? "Phone access" : "手机访问"
+            title.draw(at: CGPoint(x: 196, y: 118), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 48, weight: .semibold),
+                .foregroundColor: UIColor.black
+            ])
+            (en ? "iOS connector" : "iOS 连接器").draw(at: CGPoint(x: 196, y: 176), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 28, weight: .medium),
+                .foregroundColor: brand
+            ])
+            UIColor(red: 0.96, green: 0.96, blue: 0.97, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 88, y: 236, width: 724, height: 132), cornerRadius: 22).fill()
+            (en ? "Fixed address" : "固定地址").draw(at: CGPoint(x: 116, y: 256), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 24, weight: .medium),
+                .foregroundColor: UIColor.secondaryLabel
+            ])
+            "studio.example.ts.net".draw(at: CGPoint(x: 116, y: 300), withAttributes: [
+                .font: UIFont.monospacedSystemFont(ofSize: 30, weight: .medium),
+                .foregroundColor: UIColor.black
+            ])
+            let note = en
+                ? "Pairing code rotates every 60 seconds and works once."
+                : "配对码每 60 秒轮换，用一次即失效。"
+            note.draw(in: CGRect(x: 88, y: 400, width: 724, height: 150), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 34, weight: .regular),
+                .foregroundColor: UIColor.darkGray
+            ])
+            brand.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 88, y: 640, width: 724, height: 104), cornerRadius: 26).fill()
+            let button = en ? "Copy address" : "复制地址"
+            let buttonAttr: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 36, weight: .semibold),
+                .foregroundColor: UIColor.white
+            ]
+            let buttonSize = button.size(withAttributes: buttonAttr)
+            button.draw(at: CGPoint(x: 88 + (724 - buttonSize.width) / 2, y: 668), withAttributes: buttonAttr)
+        }
     }
 
-    @MainActor
-    func openDemo(_ session: PocketSession) {
-        liveTask?.cancel()
-        let conversation = ConversationState(sessionId: session.sessionId)
-        sessionStore.conversations[session.sessionId] = conversation
-        activeConversation = conversation
-        sessionStore.selected = session
-        messages = Self.demoMessages(for: session.sessionId)
-#if DEBUG
-        if DebugLaunch.demoMarkdownAudit {
-            messages = DebugLaunch.markdownAuditMessages
+    static var storeShotSessions: [PocketSession] {
+        let en = LanguageStore.shared.isEnglish
+        let now = Date().timeIntervalSince1970
+        let rows: [(String, String, String, TimeInterval)] = en ? [
+            ("shot-chat", "Build an iOS client for DSH", "~/projects/ios-client", 180),
+            ("shot-media", "Tighten the Phone access card", "~/projects/dsh-pocket-ios", 2400),
+            ("shot-3", "What can I reuse from the plugin market", "~/projects/dsh", 7200),
+            ("shot-4", "Fix the sent-image thumbnail", "~/projects/ios-client", 20000),
+            ("shot-5", "Fill in the missing English strings", "~/projects/ios-client", 40000),
+            ("shot-6", "Why did this plugin fail to install", "~/projects/dsh", 80000),
+            ("shot-7", "Show a rescan hint when login expires", "~/projects/dsh-pocket-ios", 140000),
+            ("shot-8", "Add a badge when a session finishes", "~/projects/ios-client", 200000),
+            ("shot-9", "Switch the session list to a timeline", "~/projects/ios-client", 260000)
+        ] : [
+            ("shot-chat", "做一个 iOS 版 DSH", "~/projects/ios-client", 180),
+            ("shot-media", "把手机访问卡片收紧", "~/projects/dsh-pocket-ios", 2400),
+            ("shot-3", "插件市场里有什么能复用", "~/projects/dsh", 7200),
+            ("shot-4", "修一下发送图片的缩略图", "~/projects/ios-client", 20000),
+            ("shot-5", "补齐缺的英文文案", "~/projects/ios-client", 40000),
+            ("shot-6", "看看这个插件为什么装失败", "~/projects/dsh", 80000),
+            ("shot-7", "登录过期时提示重新扫码", "~/projects/dsh-pocket-ios", 140000),
+            ("shot-8", "会话跑完后在列表上标红点", "~/projects/ios-client", 200000),
+            ("shot-9", "会话列表改成时间线", "~/projects/ios-client", 260000)
+        ]
+        return rows.map { id, title, cwd, age in
+            PocketSession(sessionId: id, updatedAt: now - age, running: false, blank: false, title: title, cwd: cwd)
         }
-#endif
-        steps = Self.demoSteps(for: session.sessionId)
-#if DEBUG
-        // UI 测试/排查用：在演示会话里挂一条失败消息，验证删除与重发入口。
-        if DebugLaunch.demoFailedMessage {
-            let rpcId = "demo-failed-message"
-            messages.append(PocketMessage(pendingText: "这是一条发送失败的消息。",
-                                          rpcId: rpcId,
-                                          sortSequence: messages.map(\.sequence).max()))
-            conversation.failedRpcIds.insert(rpcId)
-        }
-#endif
-        // 会话内上限：允许翻历史，但不让压测数据把内存吃爆（退出时另按 24 裁）。
-        trimToInSessionLimit()
-        isTurnRunning = session.running
-        turnStartedAt = session.running ? Date().addingTimeInterval(-37) : nil
-        isLoadingConversation = false
-        conversationError = nil
-        hasMoreOlder = false
-        draftImages = []
-        liveConnection = .demo
-    }
-
-    @MainActor
-    func sendDemoMessage() async {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let images = draftImages
-        guard (!text.isEmpty || !images.isEmpty), sessionStore.selected != nil, !isSending else { return }
-        let pending = PocketMessage(pendingText: text, localImages: images.map(\.uiImage))
-        messages.append(pending)
-        pendingSendID = pending.id
-        cancelledDraft = text
-        cancelledImages = images
-        draft = ""
-        draftImages = []
-        isSending = true
-        defer {
-            isSending = false
-            pendingSendID = nil
-            cancelledDraft = ""
-            cancelledImages = []
-        }
-        recordDiagnostic("演示模式：本地模拟发送")
-        try? await Task.sleep(for: .seconds(1))
-        if Task.isCancelled { return }
-        messages.removeAll { $0.isPending }
-        // 演示模式也要保留用户消息（与真实发送一致），否则气泡会消失。
-        var nextSequence = (messages.map(\.sequence).max() ?? 0) + 1
-        messages.append(PocketMessage(demoText: text, isUser: true, sequence: nextSequence))
-        nextSequence += 1
-        messages.append(PocketMessage(
-            demoText: "（演示模式）这是内置的示例回复，不会真正调用模型。\n\n连接电脑后，消息会发给本机的 DSH，助手回复与工具过程会实时出现在这里。",
-            isUser: false, sequence: nextSequence))
-        messages.sort { $0.sequence < $1.sequence }
     }
 
     static func storeShotMessages(for sessionId: String) -> [PocketMessage] {
@@ -158,9 +148,9 @@ extension ConnectionModel {
         }
         if en {
             return [
-                PocketMessage(demoText: "Build an iOS client for DSH. It should reach the sessionStore.sessions on my Mac, and it has to be native — not a web wrapper.", isUser: true, sequence: 1),
+                PocketMessage(demoText: "Build an iOS client for DSH. It should reach the sessions on my Mac, and it has to be native — not a web wrapper.", isUser: true, sequence: 1),
                 PocketMessage(demoText: "DSH is plugins all the way down. I'll look for a connector in the plugin market, then keep the interface in the app.", isUser: false, sequence: 2),
-                PocketMessage(demoText: "Split them. The connector is a plugin. The app only renders sessionStore.sessions, live messages, and images.", isUser: true, sequence: 3),
+                PocketMessage(demoText: "Split them. The connector is a plugin. The app only renders sessions, live messages, and images.", isUser: true, sequence: 3),
                 PocketMessage(demoText: "That's the split. dsh-pocket-ios handles pairing and forwarding. The app renders the session list, the live stream, and images.", isUser: false, sequence: 4),
                 PocketMessage(demoText: "Don't make people type a password after they scan.", isUser: true, sequence: 5),
                 PocketMessage(demoText: "The pairing code rotates every 60 seconds and works once. Scan to log in. The address stays on Tailscale.", isUser: false, sequence: 6)
@@ -179,13 +169,12 @@ extension ConnectionModel {
     static func demoMessages(for sessionId: String) -> [PocketMessage] {
 #if DEBUG
         if DebugLaunch.storeShots { return storeShotMessages(for: sessionId) }
-        if !DebugLaunch.stressScenarios.isEmpty { return stressMessages(scenarios: DebugLaunch.stressScenarios) }
+        if !DebugLaunch.stressScenarios.isEmpty { return DemoStressFixtures.stressMessages(scenarios: DebugLaunch.stressScenarios) }
 #endif
         if LanguageStore.shared.isEnglish { return demoMessagesEN(for: sessionId) }
         switch sessionId {
         case "demo-1":
             return [
-                // 用户气泡是固定的深绿色（不随深浅模式），行内代码在这上面最容易糊成白块。
                 PocketMessage(demoText: "帮我做一个 iOS 版的 DSH：要能连我电脑上的 `会话`，原生客户端，不要网页套壳。",
                               isUser: true, sequence: 1),
                 PocketMessage(demoText: "可以。DSH 讲究「万物皆插件」，我先去插件市场找现成能力，再组装起来。",
@@ -281,7 +270,6 @@ extension ConnectionModel {
     static func demoSteps(for sessionId: String) -> [PocketStep] {
 #if DEBUG
         if DebugLaunch.storeShots { return [] }
-        // 压测：steps:N 生成 N 个步骤（对应 steps 场景的消息轮数）。
         if let scaled = DebugLaunch.stressScenarios.first(where: {
             if case .steps = $0 { return true }
             return false
@@ -320,8 +308,6 @@ extension ConnectionModel {
         ]
     }
 
-    /// 英文演示消息。与中文版逐条对应，只换文案不换结构——
-    /// 英文 App Store 截图里不能出现中文，但数据形状必须一致。
     static func demoMessagesEN(for sessionId: String) -> [PocketMessage] {
         switch sessionId {
         case "demo-1":
@@ -416,174 +402,4 @@ extension ConnectionModel {
             ]
         }
     }
-
-#if DEBUG
-    /// 压测数据：按场景列表生成对话。
-    ///
-    /// 场景可叠加（`messages:400,images:120`），各自贡献一组消息。
-    /// 目的是在模拟器上复现长会话 / 图片 / 步骤 / 极端 Markdown 的压力，
-    /// 不需要真机，也不需要连电脑。
-    static func stressMessages(scenarios: [StressScenario]) -> [PocketMessage] {
-        var result: [PocketMessage] = []
-        var sequence = 0
-
-        func append(user: String, assistant: String, image: Bool) {
-            sequence += 1
-            result.append(PocketMessage(demoText: user, isUser: true, sequence: sequence))
-            sequence += 1
-            result.append(PocketMessage(demoText: assistant, isUser: false, sequence: sequence,
-                                        localImages: image ? [demoPicture] : []))
-        }
-
-        for scenario in scenarios {
-            switch scenario {
-            case .messages(let rounds):
-                for index in 0..<rounds {
-                    append(user: Self.stressUserText(index),
-                           assistant: Self.stressAssistantText(index), image: false)
-                }
-            case .images(let count):
-                for index in 0..<count {
-                    append(user: "第 \(index + 1) 张图：帮我看下这张截图里的问题。",
-                           assistant: "收到，这是第 \(index + 1) 张。图里主要问题在右侧边距，其余正常。",
-                           image: true)
-                }
-            case .steps(let count):
-                for index in 0..<count {
-                    append(user: "第 \(index + 1) 步任务：跑一下构建看看。",
-                           assistant: "这一步有 \(count) 个子步骤，过程已折叠，展开可以看明细。",
-                           image: false)
-                }
-            case .markdownExtreme:
-                append(user: "给我一张大表和一段长代码。",
-                       assistant: Self.extremeMarkdown(), image: false)
-            case .markdownTable(let rows):
-                append(user: "给我一张 \(rows) 行的表。",
-                       assistant: Self.tableMarkdown(rows: rows), image: false)
-            case .markdownCodePlain(let lines):
-                append(user: "给我一段 \(lines) 行的代码，不要语言标识。",
-                       assistant: Self.codePlainMarkdown(lines: lines), image: false)
-            case .markdownCode(let lines):
-                append(user: "给我一段 \(lines) 行的代码。",
-                       assistant: Self.codeMarkdown(lines: lines), image: false)
-            case .markdownText(let paragraphs):
-                append(user: "写 \(paragraphs) 段长文字。",
-                       assistant: Self.textMarkdown(paragraphs: paragraphs), image: false)
-            case .markdownSingleLine(let lines):
-                append(user: "写 \(lines) 行、中间不空行的长文本。",
-                       assistant: Self.singleLineMarkdown(lines: lines), image: false)
-            case .sessions:
-                // 会话规模在列表层生成，不产出消息。
-                break
-            }
-        }
-        return result
-    }
-
-    private static func stressUserText(_ index: Int) -> String {
-        "第 \(index + 1) 轮提问：帮我看一下这组数据的趋势，重点说异常项。"
-    }
-
-    private static func stressAssistantText(_ index: Int) -> String {
-        """
-        ### 第 \(index + 1) 轮分析
-
-        下面按指标拆开说。整体结论是**没有严重异常**，两项需要留意。
-
-        | 指标 | 当前值 | 参考区间 | 判断 |
-        | --- | --- | --- | --- |
-        | 指标 A | \(index * 3 % 97) | 40–80 | 正常 |
-        | 指标 B | \(index * 7 % 53) | 10–45 | 略高 |
-        | 指标 C | \(index * 11 % 31) | 5–25 | 正常 |
-
-        ```swift
-        let sample = \(index)
-        let ratio = Double(sample) / 100.0
-        print(ratio)
-        ```
-
-        **需要留意的两点**
-
-        1. `指标 B` 连续三轮略高（阈值 `> 45`），建议下周复测
-        2. `指标 C` 波动较大，但仍在区间 `5–25` 内
-
-        > 行内代码在这里不该有底色：气泡本身是深色的，白底会把文字糊掉。
-
-        如果要把这组数据导成表格，告诉我，我可以直接生成 CSV。
-        """
-    }
-
-    /// 只有表格：N 行 × 8 列。
-    private static func tableMarkdown(rows: Int) -> String {
-        var table = "| 列一 | 列二 | 列三 | 列四 | 列五 | 列六 | 列七 | 列八 |\n"
-        table += "| --- | --- | --- | --- | --- | --- | --- | --- |\n"
-        for row in 0..<rows {
-            table += "| 值 \(row) | 说明 \(row) | 12345 | 中文内容 \(row) | abc | δ | 0.5 | 完成 |\n"
-        }
-        return "### 表格压测 \(rows) 行\n\n" + table
-    }
-
-    /// 单段落超长文本：N 行，**中间没有空行**，整块就是一个段落。
-    /// 用来验证「单个 Text 的长度」是不是崩溃主因。
-    private static func singleLineMarkdown(lines: Int) -> String {
-        var text = "### 单段落压测 \(lines) 行\n\n"
-        for index in 0..<lines {
-            text += "第 \(index + 1) 行内容，继续补充一些中文让每行有实际宽度。\n"
-        }
-        return text
-    }
-
-    /// 无语言代码块：N 行，``` 不带语言标识（不走语法高亮）。
-    private static func codePlainMarkdown(lines: Int) -> String {
-        var code = "```\n"
-        for line in 0..<lines {
-            code += "let value\(line) = compute(\(line))\n"
-        }
-        code += "```\n"
-        return "### 无高亮代码压测 \(lines) 行\n\n" + code
-    }
-
-    /// 只有代码块：N 行。
-    private static func codeMarkdown(lines: Int) -> String {
-        var code = "```swift\n"
-        for line in 0..<lines {
-            code += "let value\(line) = compute(\(line))\n"
-        }
-        code += "```\n"
-        return "### 代码压测 \(lines) 行\n\n" + code
-    }
-
-    /// 只有纯文本：N 个段落，每段约 120 字。
-    private static func textMarkdown(paragraphs: Int) -> String {
-        let sentence = "整体结论是没有严重异常，两项需要留意。指标 B 连续三轮略高，建议下周复测；指标 C 波动较大但仍在区间内。"
-        var text = "### 文本压测 \(paragraphs) 段\n\n"
-        for index in 0..<paragraphs {
-            text += "第 \(index + 1) 段：" + sentence + "\n\n"
-        }
-        return text
-    }
-
-    /// 极端 Markdown：超宽表格 + 超长代码块，用来压 Textual 的解析与布局。
-    private static func extremeMarkdown() -> String {
-        var table = "| 列一 | 列二 | 列三 | 列四 | 列五 | 列六 | 列七 | 列八 |\n"
-        table += "| --- | --- | --- | --- | --- | --- | --- | --- |\n"
-        for row in 0..<100 {
-            table += "| 值 \(row) | 说明 \(row) | 12345 | 中文内容 \(row) | abc | δ | 0.5 | 完成 |\n"
-        }
-        var code = "```swift\n"
-        for line in 0..<500 {
-            code += "let value\(line) = compute(\(line))\n"
-        }
-        code += "```\n"
-        return """
-        ### 极端 Markdown 压测
-
-        \(table)
-
-        \(code)
-
-        以上是 100 行 8 列表格与 500 行代码块。
-        """
-    }
-#endif
 }

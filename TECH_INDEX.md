@@ -23,6 +23,7 @@
 | 能力 | 位置 | 要点 |
 | --- | --- | --- |
 | 连接编排 | `DSHPocket/Session/ConnectionModel+Connect.swift` | 地址解析、连/断、重连 |
+| 主机注册表与换票 | `DSHPocket/Session/HostConnectionStore.swift` · `HostConnectionStore` | 主机列表、端点 CRUD/撤销、同机合并、探针镜像、设备凭证换票 |
 | 地址策略（局域网优先） | `DSHKit/Sources/DSHKit/Protocol/EndpointPolicy.swift` · `DSHEndpointPolicy` | 端点分类 + 配额（lan 3 / 公网 5 / 自定义 2） |
 | 自动选路 | `DSHPocket/Session/ConnectionModel.swift` · `autoRouteEnabled` | 默认开；用户可关 |
 | 服务器 URL 解析 | `DSHPocket/Session/ConnectionModel+Endpoints.swift` · `serverURL` | 所有相对路径都以它为 base |
@@ -42,7 +43,7 @@
 
 | 能力 | 位置 | 要点 |
 | --- | --- | --- |
-| 按 turn 合并 | `DSHPocket/Session/ConnectionModel+History.swift` · `mergeByTurn` | 相邻同 `turn` 的助手消息合成一条，`text` 用 `\n\n` 拼 |
+| 按 turn 合并与单会话自治 | `DSHPocket/Session/ConversationState+Autonomy.swift` · `mergeByTurn` | 单会话自治：合并同 turn 助手消息、步骤/回合状态、就地选字命中 |
 | `turn` 从哪来 | `DSHKit/Sources/DSHKit/Protocol/Decoding.swift` · `fromEvent` | 读 `data.turn`；`DSHMessage` 之前漏了这个字段 |
 | 精简模式判定 | `DSHPocket/Views/ConversationTimeline.swift` · `fullRenderRecentCount` | 最近 10 条完整渲染，其余纯文本 |
 | 精简文本解析 | `DSHPocket/Views/MessageRow.swift` · `compactBlocks` | 空行 = 段落分隔；表格、代码块、整行图片各自成块（代码块不再丢弃） |
@@ -51,7 +52,7 @@
 | Markdown 渲染 | `DSHPocket/Views/MarkdownRenderer.swift` · `MarkdownRenderer` | 自包含渲染器（不再依赖 Textual） |
 | 消息行 | `DSHPocket/Views/MessageRow.swift` · `MessageRow` | 文本/图片/排队态的装配 |
 | 时间线构建 | `DSHPocket/Views/ConversationTimeline.swift` · `buildTimelineRows` | 消息 + 过程 + 失败 → 带 `renderDigest` 的预派生 `[TimelineRowItem]` |
-| 倒置虚拟化时间线 | `DSHPocket/Views/InvertedTimelineView.swift` · `InvertedTimelineView` | 倒置 `UITableView` + `DiffableDataSource` + `UIHostingConfiguration`，零首帧跳动与滚动期快照守护 |
+| 倒置虚拟化时间线 | `DSHPocket/Views/InvertedTimelineView.swift` · `InvertedTimelineView` | 零业务依赖纯 UI 泛型组件（仅 `SwiftUI + UIKit`），倒置 `UITableView` + `DiffableDataSource` + `UIHostingConfiguration` |
 | 实时流式输出 | `DSHKit/Sources/DSHKit/UI/StreamingTextAccumulator.swift` · `StreamingTextAccumulator` | `assistant-stream` 增量缓冲 + 首字 0ms 直出 / 60ms 节流合并，落库无缝切换不闪烁 |
 | 重连状态条静默策略 | `DSHKit/Sources/DSHKit/UI/BannerPresentationPolicy.swift` · `BannerPresentationPolicy` | `.connecting` 4 秒静默窗口，消除切会话时顶部悬浮条闪烁 |
 | 会话行副标题 | `DSHKit/Sources/DSHKit/UI/SessionTimestampLabel.swift` · `SessionTimestampLabel` | 空闲显示「今天 12:23 / 昨天 …」；`updatedAt` 是**毫秒**；「今天/昨天」由 App 传 L10n |
@@ -111,7 +112,7 @@
 | 能力 | 位置 | 要点 |
 | --- | --- | --- |
 | 遥测上报 | `DSHPocket/Support/TelemetryReporter.swift` | 写到 `~/Library/Logs/DSHPocket/app-telemetry-*.jsonl` |
-| 遥测字段 | `DSHPocket/Session/ConnectionModel+Diagnostics.swift` | 含 `rawMsgCount` / `mergedMsgCount` / `hasMoreOlder` / `olderLoadAttempts` |
+| 遥测字段与诊断报告 | `DSHPocket/Session/DiagnosticsRecorder.swift` · `DiagnosticsRecorder` | 含 `rawMsgCount` / `mergedMsgCount` / `hasMoreOlder` / `olderLoadAttempts` 与 `[ Transition ]` 报告 |
 | 渲染模式标识 | `DSHPocket/Session/ConnectionModel.swift` · `renderModeLabel` | `showToolProcess ? "full" : "compact"` |
 | 本机诊断日志 | `DSHPocket/Support/DiagFileLog.swift` | App 沙盒内，`devicectl` 才拉得到 |
 | 会话切换事务追踪 | `DSHKit/Sources/DSHKit/Diagnostics/SessionOpenTrace.swift` · `SessionOpenTrace` | 毫秒级记录 `open → firstFrame → settled` 阶段耗时、条翻转次数与内存峰值，输出诊断 `[ Transition ]` 段 |

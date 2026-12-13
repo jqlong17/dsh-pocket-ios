@@ -43,7 +43,7 @@ struct ComposerBar: View {
                     onDelete: { model.removeQueuedMessage($0) }
                 )
             }
-            if let quote = model.pendingQuote {
+            if let quote = model.outbox.pendingQuote {
                 quoteBar(quote)
             }
             if !model.draftImages.isEmpty {

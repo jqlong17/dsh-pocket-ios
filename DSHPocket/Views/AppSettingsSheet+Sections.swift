@@ -29,7 +29,7 @@ extension AppSettingsSheet {
 
         SettingsPlainSectionHeader(title: L10n.t("DSH 电脑与连接"), topPadding: 10)
 
-        ForEach(model.hosts.filter { !$0.isAcp }) { host in
+        ForEach(model.hostStore.hosts.filter { !$0.isAcp }) { host in
             hostRow(host)
                 .settingsRowSeparatorInset()
                 .settingsPlainRowInsets()
@@ -62,7 +62,7 @@ extension AppSettingsSheet {
 
         SettingsPlainSectionHeader(title: L10n.t("Antigravity（ACP）"))
 
-        ForEach(model.hosts.filter { $0.isAcp }) { host in
+        ForEach(model.hostStore.hosts.filter { $0.isAcp }) { host in
             hostRow(host)
                 .settingsRowSeparatorInset()
                 .settingsPlainRowInsets()
@@ -152,12 +152,12 @@ extension AppSettingsSheet {
             iconColor: .teal
         ) {
             guard model.connection.isConnected,
-                  !model.isDemoMode,
+                  !model.demo.isDemoMode,
                   (try? ConnectionModel.serverURL(from: model.connection.serverAddress)) != nil else { return }
             showingPlugins = true
         }
-        .disabled(!model.connection.isConnected || model.isDemoMode)
-        .opacity((!model.connection.isConnected || model.isDemoMode) ? 0.45 : 1)
+        .disabled(!model.connection.isConnected || model.demo.isDemoMode)
+        .opacity((!model.connection.isConnected || model.demo.isDemoMode) ? 0.45 : 1)
         .settingsRowSeparatorInset()
         .settingsPlainRowInsets()
         .accessibilityIdentifier("settings-plugins-row")

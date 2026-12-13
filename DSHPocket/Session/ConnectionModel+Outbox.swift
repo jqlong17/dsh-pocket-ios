@@ -28,86 +28,33 @@ extension ConnectionModel {
     func persistOutbox() { outbox.persist() }
 
     @MainActor
-    func addOutbox(sessionId: String, rpcId: String, text: String,
-                   images: [PocketDraftImage] = []) {
-        guard !text.isEmpty || !images.isEmpty else { return }
-        // 图片一起落盘：数量与总大小按策略卡住，超了就只排文字并提示。
-        var stored: [OutboxAttachment] = []
-        if !images.isEmpty {
-            let bytes = images.reduce(0) { $0 + $1.data.count }
-            let withinMessage = OutboxAttachmentPolicy.canHold(imageCount: images.count, totalBytes: bytes)
-            let withinBudget = OutboxAttachmentPolicy.fits(currentTotalBytes: OutboxImageStore.totalBytes(),
-                                                           adding: bytes)
-            if withinMessage && withinBudget {
-                stored = OutboxImageStore.save(images, rpcId: rpcId)
-            } else {
-                recordDiagnostic("图片未排队：超出暂存上限（\(images.count) 张 / \(bytes) 字节）")
-            }
-        }
-        outbox.append(OutboxEntry(id: rpcId.lowercased(), sessionId: sessionId, text: text,
-                                  createdAt: Date().timeIntervalSince1970,
-                                  attachments: stored))
+    func addOutbox(sessionId: String, rpcId: String, text: String, images: [PocketDraftImage] = []) {
+        outbox.add(sessionId: sessionId, rpcId: rpcId, text: text, images: images, recordDiagnostic: { [weak self] in self?.recordDiagnostic($0) })
     }
 
-    /// 断网暂存写盘。正文在 `addOutbox` 时已经落盘，这里只补上「等联网一并发送」标记。
     @MainActor
     func markOutboxHeldOffline(rpcId: String) {
-        updateOutbox(rpcId: rpcId) { entry in
-            guard !entry.heldOffline || entry.sendFailed || entry.accepted else { return nil }
-            entry.heldOffline = true
-            entry.sendFailed = false
-            entry.accepted = false
-            return entry
-        }
+        outbox.applyTransition(.holdOffline, rpcId: rpcId)
     }
 
-    /// 非网络错误：正文留下，记下失败，不再当成断网暂存反复补发。
     @MainActor
     func markOutboxSendFailed(rpcId: String) {
-        updateOutbox(rpcId: rpcId) { entry in
-            guard entry.heldOffline || !entry.sendFailed || entry.accepted else { return nil }
-            entry.heldOffline = false
-            entry.sendFailed = true
-            entry.accepted = false
-            return entry
-        }
+        outbox.applyTransition(.markFailed, rpcId: rpcId)
     }
 
     @MainActor
     func markOutboxAccepted(rpcId: String) {
-        updateOutbox(rpcId: rpcId) { entry in
-            guard entry.heldOffline || entry.sendFailed || !entry.accepted else { return nil }
-            entry.heldOffline = false
-            entry.sendFailed = false
-            entry.accepted = true
-            return entry
-        }
+        outbox.applyTransition(.markAccepted, rpcId: rpcId)
     }
 
     @MainActor
     func clearOutboxHeldOffline(rpcId: String) {
-        updateOutbox(rpcId: rpcId) { entry in
-            guard entry.heldOffline else { return nil }
-            entry.heldOffline = false
-            return entry
-        }
+        outbox.applyTransition(.clearHeldOffline, rpcId: rpcId)
     }
 
-    @MainActor
-    private func updateOutbox(rpcId: String, _ change: (inout OutboxEntry) -> OutboxEntry?) {
-        outbox.update(rpcId: rpcId, change)
-    }
-
-    /// 打开会话或补回气泡时，把磁盘上的断网/失败标记灌进该会话的内存状态。
     @MainActor
     func applyOutboxFlags(to conversation: ConversationState, sessionId: String) {
-        loadOutboxIfNeeded()
-        for entry in outboxEntries where entry.sessionId == sessionId {
-            let id = entry.id.lowercased()
-            if entry.heldOffline { conversation.queuedRpcIds.insert(id) }
-            if entry.sendFailed { conversation.failedRpcIds.insert(id) }
-            if entry.accepted { conversation.ackedRpcIds.insert(id) }
-        }
+        outbox.applyFlags(to: conversation, sessionId: sessionId)
     }
 
     @MainActor
@@ -118,7 +65,7 @@ extension ConnectionModel {
     /// 发件箱里已发出、但列表里没有对应消息的条目：补成 pending 气泡，避免"发了但看不见"。
     @MainActor
     func restoreMissingOutboxMessages() {
-        guard !isDemoMode, let session = sessionStore.selected else { return }
+        guard !demo.isDemoMode, let session = sessionStore.selected else { return }
         loadOutboxIfNeeded()
         let representedRpcIds = Set(messages.compactMap(\.rpcId).map { $0.lowercased() })
         let missing = outboxEntries.filter {
@@ -212,8 +159,7 @@ extension ConnectionModel {
         queuedSendRpcIds.remove(rpcId)
         activeConversation?.acknowledgedRpcIds.remove(id)
         activeConversation?.steeredRpcIds.remove(id)
-        if pendingSendID == message.id { pendingSendID = nil }
-        if pendingSendRpcId?.lowercased() == id { pendingSendRpcId = nil }
+        outbox.clearTracking(messageId: message.id, rpcId: id)
         messages.removeAll { $0.id == message.id }
         // removeOutbox 会连带回收该 rpcId 的图片目录。
         removeOutbox(rpcIds: [rpcId])
@@ -225,7 +171,7 @@ extension ConnectionModel {
     /// 补发使用原来的 rpcId，成功前不从磁盘删除；服务端历史确认后才移除。
     @MainActor
     func flushQueuedSends() {
-        guard !isDemoMode, !outbox.flushInFlight else { return }
+        guard !demo.isDemoMode, !outbox.flushInFlight else { return }
         loadOutboxIfNeeded()
         if let conversation = activeConversation, let sessionId = sessionStore.selected?.sessionId {
             applyOutboxFlags(to: conversation, sessionId: sessionId)

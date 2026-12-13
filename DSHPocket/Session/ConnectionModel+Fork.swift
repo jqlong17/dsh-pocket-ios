@@ -11,7 +11,7 @@ extension ConnectionModel {
     @MainActor
     @discardableResult
     func forkSession(_ session: PocketSession, atSeq: Int? = nil) async -> PocketSession? {
-        if isDemoMode {
+        if demo.isDemoMode {
             let child = PocketSession(
                 sessionId: "demo-fork-\(Int(Date().timeIntervalSince1970))",
                 updatedAt: Date().timeIntervalSince1970 * 1000,

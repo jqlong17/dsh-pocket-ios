@@ -11,14 +11,15 @@ public struct DSHSession: Identifiable, Hashable, Sendable {
     public let origin: String?
     public let parentSessionId: String?
     public let logPath: String?
+    public let archived: Bool
 
     public var id: String { sessionId }
 
     public var isSubagent: Bool { origin == "subagent" || parentSessionId != nil }
 
-    /// 对齐 DSH 桌面侧边栏：隐藏归档（外部过滤）、subagent、空会话。
+    /// 对齐 DSH 桌面侧边栏：隐藏归档（外部过滤与单项标记）、subagent、空会话。
     public var isVisibleInList: Bool {
-        guard !isSubagent, !blank else { return false }
+        guard !archived, !isSubagent, !blank else { return false }
         guard let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         return true
     }
@@ -31,7 +32,7 @@ public struct DSHSession: Identifiable, Hashable, Sendable {
     public init(sessionId: String, updatedAt: Double, running: Bool, blank: Bool,
                 title: String? = nil, cwd: String? = nil,
                 origin: String? = nil, parentSessionId: String? = nil,
-                logPath: String? = nil) {
+                logPath: String? = nil, archived: Bool = false) {
         self.sessionId = sessionId
         self.updatedAt = updatedAt
         self.running = running
@@ -41,6 +42,7 @@ public struct DSHSession: Identifiable, Hashable, Sendable {
         self.origin = origin
         self.parentSessionId = parentSessionId
         self.logPath = logPath
+        self.archived = archived
     }
 }
 

@@ -1426,3 +1426,126 @@ test('ACP session store emits real-time assistant-stream start/chunk/end frames 
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('ACP session store persists archived, pinned, and renamed sessions across restarts', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'acp-workspace-state-'))
+  const stateDir = join(dir, 'state')
+  const makeAcp = () => ({
+    onSessionUpdate: () => () => {},
+    ensureReady: async () => {},
+    listSessions: async () => [
+      { sessionId: 'acp-old-1', title: '旧会话 1', updatedAt: '2026-12-13T01:00:00Z', cwd: dir },
+      { sessionId: 'acp-keep-2', title: '保留会话 2', updatedAt: '2026-12-13T02:00:00Z', cwd: dir }
+    ]
+  })
+  const makeMirror = () => createDesktopMirror({ brainDir: join(dir, 'empty'), env: {}, lsAddress: '', csrfToken: '' })
+
+  const store1 = createAcpSessionStore({ acpClient: makeAcp(), desktopMirror: makeMirror(), defaultCwd: dir, stateDir })
+  try {
+    const archiveRes = await store1.handle('workspace/archiveSession', { payload: { args: { request: { sessionId: 'acp-old-1' } } } })
+    assert.deepEqual(archiveRes.archivedSessionIds, ['acp-old-1'])
+    const pinRes = await store1.handle('workspace/pinSession', { payload: { args: { request: { sessionId: 'acp-keep-2' } } } })
+    assert.deepEqual(pinRes.pinnedSessionIds, ['acp-keep-2'])
+    await store1.handle('session/rename', { payload: { args: { request: { sessionId: 'acp-keep-2', title: '已重命名会话' } } } })
+  } finally {
+    store1.close()
+  }
+
+  // Simulate LaunchAgent restart with fresh store pointing to same stateDir
+  const store2 = createAcpSessionStore({ acpClient: makeAcp(), desktopMirror: makeMirror(), defaultCwd: dir, stateDir })
+  try {
+    const listRes = await store2.handle('session/list', { payload: { args: { _request: { excludeArchived: true } } } })
+    assert.deepEqual(listRes.items.map((s) => s.sessionId), ['acp-keep-2'])
+    assert.equal(listRes.items[0]?.projections?.values?.title, '已重命名会话')
+    assert.deepEqual(listRes.archivedSessionIds, ['acp-old-1'])
+    assert.deepEqual(listRes.pinnedSessionIds, ['acp-keep-2'])
+
+    await store2.handle('workspace/unarchiveSession', { payload: { args: { request: { sessionId: 'acp-old-1' } } } })
+  } finally {
+    store2.close()
+  }
+
+  const store3 = createAcpSessionStore({ acpClient: makeAcp(), desktopMirror: makeMirror(), defaultCwd: dir, stateDir })
+  try {
+    const listRes = await store3.handle('session/list', { payload: { args: { _request: { excludeArchived: true } } } })
+    assert.deepEqual(listRes.items.map((s) => s.sessionId), ['acp-keep-2', 'acp-old-1'])
+    assert.deepEqual(listRes.archivedSessionIds, [])
+  } finally {
+    store3.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Desktop mirror resolves real workspace_uris and ACP store filters ephemeral/root junk workspaces', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const root = await mkdtemp(join(tmpdir(), 'dsh-real-workspaces-'))
+  const brainDir = join(root, 'brain')
+  const dbPath = join(root, 'conversation_summaries.db')
+  const defaultProj = '/Users/ruska/projects/main-app'
+
+  const mkTranscript = async (id, text) => {
+    const dir = join(brainDir, id, '.system_generated', 'logs')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'transcript.jsonl'),
+      JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-13T10:00:00Z', content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` }) + '\n'
+    )
+  }
+
+  await mkTranscript('conv-onto', '本体项目任务')
+  await mkTranscript('conv-outside', '随便问个问题')
+
+  const db = new DatabaseSync(dbPath)
+  db.exec(`
+    CREATE TABLE conversation_summaries (
+      conversation_id text PRIMARY KEY,
+      title text NOT NULL DEFAULT "",
+      last_modified_time datetime NOT NULL,
+      parent_conversation_id text NOT NULL DEFAULT "",
+      workspace_uris text NOT NULL DEFAULT ""
+    );
+  `)
+  db.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?)').run(
+    'conv-onto', '本体项目', '2026-12-13 10:00:00+00:00', '', '["file:///Users/ruska/projects/10-products/ontology/onto"]'
+  )
+  db.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?)').run(
+    'conv-outside', '通用问题', '2026-12-13 09:00:00+00:00', '', ''
+  )
+  db.close()
+
+  const mirror = createDesktopMirror({ brainDir, env: {}, lsAddress: '', csrfToken: '' })
+  const store = createAcpSessionStore({
+    acpClient: {
+      onSessionUpdate: () => () => {},
+      ensureReady: async () => {},
+      listSessions: async () => [
+        { sessionId: 'acp-real', title: '真实项目', updatedAt: '2026-12-13T11:00:00Z', cwd: '/Users/ruska/projects/30-platforms/macos/notta' },
+        { sessionId: 'acp-temp', title: '临时测试', updatedAt: '2026-12-13T11:01:00Z', cwd: '/var/folders/5p/abc/T/notta-acp-live-SuCkMf' },
+        { sessionId: 'acp-scratch', title: 'Scratch', updatedAt: '2026-12-13T11:02:00Z', cwd: '/Users/ruska/.gemini/antigravity/brain/bc0e/scratch' },
+        { sessionId: 'acp-root', title: '根目录历史', updatedAt: '2026-12-13T10:30:00Z', cwd: '/' }
+      ]
+    },
+    desktopMirror: mirror,
+    defaultCwd: defaultProj
+  })
+
+  try {
+    const listRes = await store.handle('session/list', { payload: { args: { _request: { excludeArchived: true } } } })
+    const byId = new Map(listRes.items.map((s) => [s.sessionId, s]))
+
+    assert.equal(byId.get('desktop:conv-onto')?.cwd, '/Users/ruska/projects/10-products/ontology/onto', 'desktop session should use real project cwd instead of brainDir')
+    assert.equal(byId.get('desktop:conv-outside')?.cwd, null, 'outside-of-project desktop session should have null cwd instead of brainDir')
+    assert.equal(byId.has('acp-temp'), false, 'ephemeral /var/folders temp session must be filtered out')
+    assert.equal(byId.has('acp-scratch'), false, 'internal brain scratch session must be filtered out')
+    assert.equal(byId.get('acp-root')?.cwd, null, 'bare root / session should fold into null cwd instead of creating a / workspace')
+    assert.equal(byId.get('acp-real')?.cwd, '/Users/ruska/projects/30-platforms/macos/notta')
+
+    const baseline = await store.workspaceBaseline('s1')
+    const wsPaths = baseline.value.value.items.map((w) => w.path)
+    assert.ok(wsPaths.includes('/Users/ruska/projects/10-products/ontology/onto'), 'baseline should include real desktop workspace')
+    assert.ok(!wsPaths.includes('/'), 'baseline must not include bare root / workspace')
+    assert.ok(!wsPaths.some((p) => p.includes('notta-acp-live')), 'baseline must not include ephemeral temp workspace')
+  } finally {
+    store.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})

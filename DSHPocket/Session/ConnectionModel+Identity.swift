@@ -13,9 +13,9 @@ extension ConnectionModel {
     /// 让用户回到连接页重新选（绝不静默留在错误的实例上）。
     @MainActor
     func verifyInstanceIdentity() async {
-        guard !isDemoMode, connection.isConnected else { return }
+        guard !demo.isDemoMode, connection.isConnected else { return }
         let address = connection.serverAddress
-        DiagFileLog.log("identity start address=\(address) demo=\(isDemoMode)")
+        DiagFileLog.log("identity start address=\(address) demo=\(demo.isDemoMode)")
         guard let base = try? Self.serverURL(from: address) else {
             DiagFileLog.log("identity 跳过：地址无法解析 \(address)")
             return
@@ -24,7 +24,7 @@ extension ConnectionModel {
         // 而令牌是在扫码时按 LAN 地址存的）——以前这里直接 return，导致核对从未发生，
         // 局域网地址也就永远不会被纠正（2026-11-30 实测：diag 里连一行 identity 都没有）。
         let token = ConnectionVault.loadDeviceToken(for: address)
-            ?? hosts.first(where: { $0.id == currentHostId })?.endpoints
+            ?? hostStore.hosts.first(where: { $0.id == hostStore.currentHostId })?.endpoints
                 .compactMap { ConnectionVault.loadDeviceToken(for: $0.address) }.first
         guard let token else {
             DiagFileLog.log("identity 跳过：没有可用的设备令牌（地址 \(address)）")
@@ -54,19 +54,17 @@ extension ConnectionModel {
 
         let actualId = InstanceIdentity.normalize(header: value["instanceId"] as? String)
         let actualPort = value["port"] as? Int
-        let expectedId = hosts.first { $0.id == currentHostId }?.instanceId
-            ?? hosts.first { $0.endpoints.contains { $0.address == DSHURL.baseAddress(base) } }?.instanceId
+        let expectedId = hostStore.hosts.first { $0.id == hostStore.currentHostId }?.instanceId
+            ?? hostStore.hosts.first { $0.endpoints.contains { $0.address == DSHURL.baseAddress(base) } }?.instanceId
 
         if let expectedId, let actualId, expectedId != actualId {
-            // 机器名一致 = 同一台机器，只是 instanceId 变了（DSH 重启后插件换端口）。
-            // 这种情况改正记录继续用，不要吓用户「连到另一个实例」。
             let actualMachine = (value["machineName"] as? String) ?? ""
-            let storedMachine = hosts.first { $0.id == currentHostId }?.machine ?? ""
+            let storedMachine = hostStore.hosts.first { $0.id == hostStore.currentHostId }?.machine ?? ""
             if !actualMachine.isEmpty, actualMachine == storedMachine {
                 DiagFileLog.log("实例 id 已更新（端口变化）")
-                if let index = hosts.firstIndex(where: { $0.id == currentHostId }) {
-                    hosts[index].instanceId = actualId
-                    persistHosts()
+                if let index = hostStore.hosts.firstIndex(where: { $0.id == hostStore.currentHostId }) {
+                    hostStore.hosts[index].instanceId = actualId
+                    hostStore.persistHosts()
                 }
             } else {
                 DiagFileLog.log("实例不匹配，已断开")
@@ -82,13 +80,13 @@ extension ConnectionModel {
         if let lan = value["lan"] as? [String: Any],
            let ip = lan["ip"] as? String,
            let lanPort = lan["port"] as? Int,
-           let index = hosts.firstIndex(where: { $0.id == currentHostId }) {
+           let index = hostStore.hosts.firstIndex(where: { $0.id == hostStore.currentHostId }) {
             let newAddress = "http://\(ip):\(lanPort)"
-            if let ei = hosts[index].endpoints.firstIndex(where: { $0.kind == .lan || $0.address.contains("://192.168.") || $0.address.contains("://10.") }) {
-                let old = hosts[index].endpoints[ei].address
+            if let ei = hostStore.hosts[index].endpoints.firstIndex(where: { $0.kind == .lan || $0.address.contains("://192.168.") || $0.address.contains("://10.") }) {
+                let old = hostStore.hosts[index].endpoints[ei].address
                 if old != newAddress {
-                    let endpoint = hosts[index].endpoints[ei]
-                    hosts[index].endpoints[ei] = SavedEndpoint(
+                    let endpoint = hostStore.hosts[index].endpoints[ei]
+                    hostStore.hosts[index].endpoints[ei] = SavedEndpoint(
                         address: newAddress,
                         kind: .lan,
                         lastUsedAt: endpoint.lastUsedAt,
@@ -102,11 +100,11 @@ extension ConnectionModel {
         }
 
         // 回填实例 id 与端口：老数据（nil）在这里被补齐，不要求用户重扫。
-        if let index = hosts.firstIndex(where: { $0.id == currentHostId }) {
-            if hosts[index].instanceId == nil, let actualId { hosts[index].instanceId = actualId }
-            if let actualPort { hosts[index].port = actualPort }
-            hosts[index].degraded = (value["degraded"] as? Bool) ?? false
-            persistHosts()
+        if let index = hostStore.hosts.firstIndex(where: { $0.id == hostStore.currentHostId }) {
+            if hostStore.hosts[index].instanceId == nil, let actualId { hostStore.hosts[index].instanceId = actualId }
+            if let actualPort { hostStore.hosts[index].port = actualPort }
+            hostStore.hosts[index].degraded = (value["degraded"] as? Bool) ?? false
+            hostStore.persistHosts()
         }
     }
 

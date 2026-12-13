@@ -1,9 +1,42 @@
 import DSHKit
 import SwiftUI
 
+struct TimelineRowItem: TimelineRow {
+    enum Kind {
+        case message(PocketMessage, isCompact: Bool)
+        case group(PocketStepGroup, expanded: Bool, loading: Bool)
+        case failure(TurnFailureNotice)
+        case headerStatus(isLoadingOlder: Bool, historyLoadFailed: Bool)
+    }
+
+    let id: String
+    let kind: Kind
+    let topGap: CGFloat
+    let renderDigest: Int
+}
+
 /// `ConversationView` 的派生数据投影层：将单条 `ConversationState` 的消息、过程与失败记录
-/// 预投影成带 `renderDigest` 的 `[TimelineRowItem]`，供倒置虚拟化列表做 O(1) 差异更新。
+/// 预投影成带 `renderDigest` 的 `[TimelineRowItem]`，供零业务依赖的 `InvertedTimelineView` 做 O(1) 差异更新。
 extension ConversationView {
+    @ViewBuilder
+    func timelineRowView(item: TimelineRowItem, containerWidth: CGFloat) -> some View {
+        switch item.kind {
+        case .message(let message, let isCompact):
+            MessageRow(message: message, model: model, isCompact: isCompact, containerWidth: containerWidth)
+        case .group(let group, let expanded, let loading):
+            ProcessRow(group: group, expanded: expanded, loading: loading, model: model) {
+                handleProcessToggle(group)
+            }
+        case .failure(let failure):
+            TurnFailureRow(failure: failure)
+        case .headerStatus(let isLoadingOlder, let historyLoadFailed):
+            TimelineTopStatusRow(
+                isLoadingOlder: isLoadingOlder,
+                historyLoadFailed: historyLoadFailed,
+                onRetry: { model.retryHistoryLoad() }
+            )
+        }
+    }
     struct TimelineEntry: Identifiable {
         let id: String
         let sortKey: Int
@@ -30,18 +63,18 @@ extension ConversationView {
         let started = CFAbsoluteTimeGetCurrent()
         defer {
             let ms = (CFAbsoluteTimeGetCurrent() - started) * 1000
-            model.lastRenderMs = ms
-            model.lastRenderMessageCount = conversation.messages.count
-            model.lastRenderStepGroupCount = conversation.stepGroups.count
+            model.diagnostics.lastRenderMs = ms
+            model.diagnostics.lastRenderMessageCount = conversation.messages.count
+            model.diagnostics.lastRenderStepGroupCount = conversation.stepGroups.count
             conversation.openTrace?.recordProjection(ms: ms)
         }
 
         let compact = !model.showToolProcess
         let rawMessages = conversation.messages
-        let mergedMessages = compact ? ConnectionModel.mergeByTurn(rawMessages) : rawMessages
-        model.lastRawMessageCount = rawMessages.count
-        model.lastMergedMessageCount = mergedMessages.count
-        model.lastTurnParsedCount = rawMessages.filter { $0.turn != nil }.count
+        let mergedMessages = compact ? ConversationState.mergeByTurn(rawMessages) : rawMessages
+        model.diagnostics.lastRawMessageCount = rawMessages.count
+        model.diagnostics.lastMergedMessageCount = mergedMessages.count
+        model.diagnostics.lastTurnParsedCount = rawMessages.filter { $0.turn != nil }.count
 
         let recentFullIds: Set<String> = {
             guard compact else { return [] }
@@ -266,8 +299,46 @@ extension ConversationView {
     }
 
     var canSend: Bool {
-        guard !model.isSending else { return false }
+        guard !model.outbox.isSending else { return false }
         return !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !model.draftImages.isEmpty
+    }
+}
+
+private struct TimelineTopStatusRow: View {
+    let isLoadingOlder: Bool
+    let historyLoadFailed: Bool
+    let onRetry: () -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if isLoadingOlder {
+                HStack(spacing: 6) {
+                    ProgressView().scaleEffect(0.7)
+                    Text(L10n.t("加载更早消息…"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+            }
+            if historyLoadFailed {
+                HStack(spacing: 8) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .foregroundStyle(.secondary)
+                    Text(L10n.t("更早的历史没加载出来"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button(L10n.t("重试"), action: onRetry)
+                        .font(.caption.weight(.semibold))
+                        .accessibilityIdentifier("retry-history")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+        .padding(.bottom, 8)
     }
 }

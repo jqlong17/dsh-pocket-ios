@@ -60,7 +60,7 @@ struct DSHPocketApp: App {
                     OnboardingView { demo in
                         OnboardingStore.hasSeen = true
                         showingOnboarding = false
-                        if demo { model.startDemoMode() }
+                        if demo { model.demo.start(in: model) }
                     }
                 }
                 .preferredColorScheme(resolvedColorScheme)

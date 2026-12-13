@@ -1,187 +1,13 @@
-// 已保存的服务器地址
+// 连接恢复、路由切换、探针测速与 Markdown 图片地址解析（主机注册表已迁至 HostConnectionStore）
 
-import SwiftUI
-import Security
+import Foundation
 import DSHKit
-import VisionKit
-import AVFoundation
-import Observation
-import PhotosUI
-import UIKit
-import Photos
-import os
-import AudioToolbox
-import ImageIO
-import UserNotifications
 
 extension ConnectionModel {
-
     static func endpointKind(of address: String) -> SavedEndpoint.Kind {
-        SavedEndpoint.Kind(DSHEndpointPolicy.kind(of: address))
+        HostConnectionStore.endpointKind(of: address)
     }
 
-    /// 读主机列表；没有就以旧地址列表迁移一次。
-    func loadSavedEndpoints() {
-        if let data = UserDefaults.standard.data(forKey: Self.hostsKey),
-           let list = try? JSONDecoder().decode([DSHHost].self, from: data),
-           !list.isEmpty {
-            hosts = list
-            // 启动就把「同一台机器被拆成多台」的合回去（老数据也会有）
-            mergeDuplicateMachines()
-            // 老数据里已连上的 Antigravity 主机补齐 kind，并把默认占位的「DSH N」迁为「反重力 1」
-            var migratedAcp = false
-            for idx in hosts.indices where hosts[idx].isAcp {
-                if hosts[idx].kind == nil {
-                    hosts[idx].kind = "acp"
-                    migratedAcp = true
-                }
-                if hosts[idx].name.range(of: #"^DSH\s+\d+$"#, options: .regularExpression) != nil {
-                    hosts[idx].name = DSHHost.nextAcpName(existing: hosts)
-                    migratedAcp = true
-                }
-            }
-            if migratedAcp { persistHosts() }
-        } else if let data = UserDefaults.standard.data(forKey: Self.savedEndpointsKey),
-                  let list = try? JSONDecoder().decode([SavedEndpoint].self, from: data),
-                  !list.isEmpty {
-            // 迁移：有机器名的按机器名归并，没有的各成一台。
-            // 旧键不删——迁移结果不对时还能回退重跑。
-            hosts = DSHHost.migrate(from: Self.dedupEndpoints(list))
-        // 启动就把「同一台机器被拆成多台」的合回去（老数据也会有）
-        mergeDuplicateMachines()
-            persistHosts()
-            recordDiagnostic("迁移为 \(hosts.count) 台主机（原 \(list.count) 条地址）")
-        }
-        if currentHostId == nil {
-            // 先认「上次选中的主机」（显式持久化），再退回「地址反推」。
-            let persisted = UserDefaults.standard.string(forKey: Self.currentHostIdKey)
-            currentHostId = hosts.first { $0.id == persisted }?.id
-                ?? hosts.first { host in
-                    host.endpoints.contains { $0.address == connection.serverAddress }
-                }?.id
-                ?? hosts.first?.id
-        }
-        // 启动时若「上次选中的主机」不是当前地址所属的那台，先把地址挪过去。
-        // 这样 restoreConnection 会先试它；失败后仍会退回上次连成功的地址（见 restore 的错误路径）。
-        if let id = currentHostId,
-           let host = hosts.first(where: { $0.id == id }),
-           !host.endpoints.contains(where: { $0.address == connection.serverAddress }),
-           let preferred = Self.preferredEndpointIn(host) {
-            connection.serverAddress = preferred.address
-            recordDiagnostic("启动优先恢复上次选中的主机：\(host.name)")
-        }
-        seedServerEndpointIfNeeded()
-    }
-
-    /// 仅 DEBUG 下播种开发机地址，且地址来自启动环境变量（DSH_DEV_SERVER），
-    /// 代码里不留任何公网地址，正式包更不会写入 UserDefaults。
-    /// 用户已经手工保存的端点一律保留。
-    func seedServerEndpointIfNeeded() {
-#if DEBUG
-        let address = (ProcessInfo.processInfo.environment["DSH_DEV_SERVER"] ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !address.isEmpty else { return }
-        let existing = savedEndpoints.map(\.address)
-        guard DSHEndpointPolicy.shouldAutoSeedDevelopmentEndpoint(
-            isDebugBuild: true,
-            existingAddresses: existing,
-            developmentAddress: address
-        ) else { return }
-        recordEndpoint(address)
-#endif
-    }
-
-    /// 去重 + 配额交给 DSHKit；这里只做模型映射。
-    static func dedupEndpoints(_ list: [SavedEndpoint]) -> [SavedEndpoint] {
-        let records = list.map {
-            DSHSavedEndpointRecord(address: $0.address, kind: $0.kind.policyKind, lastUsedAt: $0.lastUsedAt, label: $0.label)
-        }
-        return DSHEndpointPolicy.dedup(records).map {
-            SavedEndpoint(address: $0.address, kind: SavedEndpoint.Kind($0.kind), lastUsedAt: $0.lastUsedAt, label: $0.label)
-        }
-    }
-
-    /// 连接成功后记录这条地址属于哪台主机。
-    ///
-    /// 归属顺序（先确定、后猜测）：
-    /// 1. 已有主机的某个地址就是它 → 更新使用时间；
-    /// 2. 插件报过机器名，且已有主机是同名机器 → 把这条地址挂进那台；
-    /// 3. 都不匹配 → 新建一台主机，默认名 DSH n。
-    func recordEndpoint(_ address: String) {
-        guard let url = try? Self.serverURL(from: address) else { return }
-        // 存的是去参数后的地址：配对 token 只用于当次登录，不写进地址列表。
-        let normalized = DSHURL.baseAddress(url)
-        let now = Date().timeIntervalSince1970
-        let machine = currentMachineName
-        let instanceId = currentInstanceId
-        let isAcp = (connection.currentServiceKind == "acp")
-            || (instanceId?.hasPrefix("agy-acp-") == true)
-            || (machine?.lowercased().contains("antigravity") == true)
-
-        if let hi = hosts.firstIndex(where: { $0.endpoints.contains { $0.address == normalized } }) {
-            if let ei = hosts[hi].endpoints.firstIndex(where: { $0.address == normalized }) {
-                hosts[hi].endpoints[ei].lastUsedAt = now
-            }
-            hosts[hi].lastUsedAt = now
-            if let machine, !machine.isEmpty { hosts[hi].machine = machine }
-            if let instanceId, !instanceId.isEmpty { hosts[hi].instanceId = instanceId }
-            if isAcp {
-                hosts[hi].kind = "acp"
-                if hosts[hi].name.range(of: #"^DSH\s+\d+$"#, options: .regularExpression) != nil {
-                    hosts[hi].name = DSHHost.nextAcpName(existing: hosts)
-                }
-            }
-            currentHostId = hosts[hi].id
-            persistHosts()
-            persistCurrentHostId()
-            return
-        }
-
-        if let machine, !machine.isEmpty,
-           let hi = hosts.firstIndex(where: { $0.machine == machine }) {
-            hosts[hi].endpoints.append(SavedEndpoint(address: normalized,
-                                                    kind: Self.endpointKind(of: normalized),
-                                                    lastUsedAt: now))
-            hosts[hi].lastUsedAt = now
-            if let instanceId, !instanceId.isEmpty { hosts[hi].instanceId = instanceId }
-            if isAcp { hosts[hi].kind = "acp" }
-            currentHostId = hosts[hi].id
-            persistHosts()
-            persistCurrentHostId()
-            recordDiagnostic("地址归并到已有主机：\(machine)")
-            return
-        }
-
-        let defaultName = isAcp ? DSHHost.nextAcpName(existing: hosts) : Self.nextHostName(hosts)
-        let host = DSHHost(id: UUID().uuidString,
-                           name: defaultName,
-                           endpoints: [SavedEndpoint(address: normalized,
-                                                     kind: Self.endpointKind(of: normalized),
-                                                     lastUsedAt: now)],
-                           lastUsedAt: now,
-                           machine: machine,
-                           instanceId: instanceId,
-                           kind: isAcp ? "acp" : "dsh")
-        hosts.append(host)
-        currentHostId = host.id
-        mergeDuplicateMachines()
-        persistHosts()
-        persistCurrentHostId()
-    }
-
-
-    /// 生成主机默认名：DSH 1、DSH 2……（避开已占用的名字）。
-    static func nextHostName(_ hosts: [DSHHost]) -> String {
-        // 逻辑抽到 DSHKit（有测试）：只比对完全相等的名字会漏掉「DSH 2 阿里云」，
-        // 用户改名后新机器又拿到 DSH 2，列表里出现两台同名的（2026-11-25 实测）。
-        HostNaming.nextName(existing: hosts.map(\.name))
-    }
-
-    /// 取当前这台 DSH 的机器名（插件 tailscale.status 里的 machineName）。
-    ///
-    /// 为什么要这一步：设置里的连接列表只是一串地址，而同一台机器常有多个地址
-    /// （局域网 + Tailscale）。没有机器名就只能平铺，用户看不出「这两条是同一台」。
-    /// 取不到就保持 nil——那种情况下界面按地址各自成组，不会错，只是不合并。
     @MainActor
     func refreshMachineName() async {
         guard let base = try? Self.serverURL(from: connection.serverAddress) else { return }
@@ -194,7 +20,7 @@ extension ConnectionModel {
             "type": "client-request",
             "rpcId": UUID().uuidString,
             "method": "tailscale.status",
-            "payload": ["args": [:] as [String: Any]],
+            "payload": ["args": [:] as [String: Any]]
         ]
         guard let body = try? JSONSerialization.data(withJSONObject: envelope) else { return }
         request.httpBody = body
@@ -204,17 +30,10 @@ extension ConnectionModel {
               let value = result["value"] as? [String: Any],
               let name = value["machineName"] as? String,
               !name.isEmpty else { return }
-        currentMachineName = name
-        // 回写一遍：把机器名补到刚存下的那条地址上。
-        recordEndpoint(connection.serverAddress)
+        hostStore.currentMachineName = name
+        hostStore.recordEndpoint(connection.serverAddress, connection: connection, recordDiagnostic: { [weak self] in self?.recordDiagnostic($0) })
     }
 
-    /// 给还没有名字的旧地址补上默认名（DSH 1、DSH 2…）。
-    ///
-    /// 为什么必须补：分组是按名字来的，没有名字时会退回「局域网 / 公网」这种类型名，
-    /// 于是**两条不同机器的局域网地址会被错并成一组**。补上唯一名字才不会并错。
-    /// 只在用户没改过名的地址上动手，改过的一律不碰。
-    /// 用 session/list 的最新 running 校验一次（只在没有实时 turn 事件时生效）。
     @MainActor
     func refreshRunningState(for sessionId: String) async {
         guard activeConversation?.sessionId == sessionId,
@@ -230,8 +49,6 @@ extension ConnectionModel {
         }
     }
 
-    /// 把回复切成有序片段：文本段与图片段交替，图片按 Markdown 中的原位置渲染。
-    /// 切分逻辑在 DSHKit（纯逻辑、可单测），这里只提供「怎么把地址变成 URL」。
     func markdownSegments(_ markdown: String) -> [MarkdownSegment] {
         MarkdownSegments.split(markdown) { [weak self] destination in
             self?.markdownImageURL(for: destination)
@@ -252,143 +69,41 @@ extension ConnectionModel {
         )
     }
 
-    /// 会话列表的 updatedAt 可能是毫秒或秒，统一成 Date。
     static func dateFromSessionUpdatedAt(_ value: TimeInterval) -> Date {
         let seconds = value > 10_000_000_000 ? value / 1000 : value
         return Date(timeIntervalSince1970: seconds)
     }
 
-    /// 给已保存地址设置/清除自定义标签（如「公司」「家」）。
-    /// 删除一条已保存的连接（只删记录，不影响当前正在使用的地址）。
-    @MainActor
-    /// 单地址删除的可撤销快照（3 秒内可还原）。删整台不给撤销（风险高）。
-    struct EndpointUndoSnapshot {
-        let hostId: String
-        let hostMachine: String?
-        let hostInstanceId: String?
-        let endpoint: SavedEndpoint
+    var connectedHost: DSHHost? {
+        hostStore.connectedHost(for: connection.serverAddress)
     }
 
-    /// 删除一条地址并给 3 秒撤销窗口。
     func removeEndpointWithUndo(_ address: String) {
-        if let hi = hosts.firstIndex(where: { $0.endpoints.contains { $0.address == address } }),
-           let endpoint = hosts[hi].endpoints.first(where: { $0.address == address }) {
-            endpointUndo = EndpointUndoSnapshot(hostId: hosts[hi].id,
-                                                hostMachine: hosts[hi].machine,
-                                                hostInstanceId: hosts[hi].instanceId,
-                                                endpoint: endpoint)
-            let hostId = hosts[hi].id
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(3))
-                if endpointUndo?.hostId == hostId { endpointUndo = nil }
-            }
-        }
-        removeEndpoint(address)
+        hostStore.removeEndpointWithUndo(address, connection: connection)
     }
 
-    /// 撤销上一次单地址删除：地址不在原主机时补回去（原主机可能已被清空移除）。
     func undoRemoveEndpoint() {
-        guard let snapshot = endpointUndo else { return }
-        endpointUndo = nil
-        if let hi = hosts.firstIndex(where: { $0.id == snapshot.hostId }) {
-            if !hosts[hi].endpoints.contains(where: { $0.address == snapshot.endpoint.address }) {
-                hosts[hi].endpoints.append(snapshot.endpoint)
-            }
-        } else {
-            hosts.append(DSHHost(id: snapshot.hostId,
-                                 name: Self.nextHostName(hosts),
-                                 endpoints: [snapshot.endpoint],
-                                 lastUsedAt: snapshot.endpoint.lastUsedAt,
-                                 machine: snapshot.hostMachine,
-                                 instanceId: snapshot.hostInstanceId))
-        }
-        persistHosts()
+        hostStore.undoRemoveEndpoint()
     }
 
     func removeEndpoint(_ address: String) {
-        if let hi = hosts.firstIndex(where: { $0.endpoints.contains { $0.address == address } }) {
-            hosts[hi].endpoints.removeAll { $0.address == address }
-            // 一条地址都不剩的主机就不该留在列表里。
-            if hosts[hi].endpoints.isEmpty {
-                if currentHostId == hosts[hi].id { currentHostId = nil }
-                hosts.remove(at: hi)
-            }
-            persistHosts()
-        }
-        // 删掉的正是当前这台电脑：把 Keychain 里的地址与登录 cookie 一起清掉，
-        // 否则下次启动又会凭旧凭证自动连回来——用户会以为「删了还在」。
-        if address == connection.serverAddress {
-            ConnectionVault.clear(address: connection.serverAddress)
-            UserDefaults.standard.removeObject(forKey: Self.savedServerAddressKey)
-            connection.pin = ""
-            PinKeychain.clear()
-        }
+        hostStore.removeEndpoint(address, connection: connection)
     }
 
-    /// 改的是**主机名**，不是地址标签。
-    ///
-    /// 语义修正：以前这里改 `endpoint.label`，导致「改名」实际只改了某条地址，
-    /// 同一台机器的另一条地址还是旧名字，于是分组怎么都合不上。
     func renameEndpoint(_ address: String, label: String?) {
-        guard let hi = hosts.firstIndex(where: { $0.endpoints.contains { $0.address == address } }) else { return }
-        let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let trimmed, !trimmed.isEmpty {
-            hosts[hi].name = trimmed
-            persistHosts()
-        }
+        hostStore.renameEndpoint(address, label: label)
     }
 
-    /// **实际正在连的那台主机**（由 `connection.serverAddress` 反推）。
-    ///
-    /// 为什么需要它：`currentHostId` 表示「用户上次选的主机」，是偏好；
-    /// 而实际连接可能因为回滚/兜底落到另一台（例如选中的阿里云连不上、
-    /// 自动退回 Mac）。两者一旦不一致，界面会显示「已连接 DSH 1」，
-    /// 会话列表却是 DSH 2 的内容（2026-11-24 真机反馈）。
-    /// 所以凡是「显示当前连的是谁」，一律用这个；`currentHostId` 只用于启动时优先尝试。
-    var connectedHost: DSHHost? {
-        hosts.first { host in
-            host.endpoints.contains { $0.address == connection.serverAddress }
-        }
-    }
+    // MARK: - 连接恢复与路由探测
 
-    /// 让「上次选中的主机」跟随实际连接。
-    ///
-    /// 连接成功后调用：偏好应反映现实，否则下次启动会优先去试一台并不是上次真正在用的机器。
-    func syncCurrentHostIdWithConnection() {
-        guard let host = connectedHost, currentHostId != host.id else { return }
-        currentHostId = host.id
-        persistCurrentHostId()
-    }
-
-    /// 持久化「上次选中的主机」。
-    func persistCurrentHostId() {
-        if let id = currentHostId {
-            UserDefaults.standard.set(id, forKey: Self.currentHostIdKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: Self.currentHostIdKey)
-        }
-    }
-
-    /// 主机内优先用哪条地址：局域网优先，其次最近使用。
-    /// 与 `switchHost` 的挑选规则保持一致，避免「启动选的」和「切换选的」不是同一条。
-    static func preferredEndpointIn(_ host: DSHHost) -> SavedEndpoint? {
-        host.endpoints.sorted { a, b in
-            if (a.kind == .lan) != (b.kind == .lan) { return a.kind == .lan }
-            return a.lastUsedAt > b.lastUsedAt
-        }.first
-    }
-
-    /// 改主机名（设置页的铅笔走这里）。
     @MainActor
     func restoreConnection() async {
-        // 所有退出路径都必须标记「恢复已结束」，否则视图会停在占位页（永久白屏）。
-        // 这里用 defer：本函数有 5 条提前 return，手写必然漏掉一条。
         defer { connection.hasFinishedRestore = true }
         let epoch = connection.connectionEpoch
-        if isDemoMode { return }
+        if demo.isDemoMode { return }
 #if DEBUG
         if DebugLaunch.showConnect { return }
-        if DebugLaunch.demoMode { startDemoMode(); return }
+        if DebugLaunch.demoMode { demo.start(in: self); return }
         if let server = DebugLaunch.server {
             connection.serverAddress = server
             if let pin = DebugLaunch.pin { connection.pin = pin }
@@ -397,11 +112,9 @@ extension ConnectionModel {
             return
         }
 #endif
-        // 地址可能来自 Keychain（重装后沙盒被清），所以不只看 UserDefaults。
         let hasAddress = UserDefaults.standard.string(forKey: Self.savedServerAddressKey) != nil
             || ConnectionVault.loadAddress() != nil
         guard hasAddress, let base = try? Self.serverURL(from: connection.serverAddress) else { return }
-        // 恢复登录态：沙盒被清后 cookie 会丢，从 Keychain 放回，避免重新扫码。
         ConnectionVault.restoreAuthCookies(to: base, address: connection.serverAddress)
         do {
             let sessions = try await fetchSessions()
@@ -409,11 +122,8 @@ extension ConnectionModel {
             sessionStore.sessions = sessions
             connection.isConnected = true
             connection.errorMessage = nil
-            // 普通恢复也要注册 APNs——App 正常启动走的就是这条。
         } catch {
             guard isCurrentIntent(epoch) else { return }
-            // cookie 失效（DSH 重启过、或重装后沙盒里的 cookie 被清）：
-            // 只要 Keychain 里还留着长期设备凭证，就先静默换一张新票再试。
             if ConnectionVault.loadDeviceToken(for: connection.serverAddress) != nil,
                await tryRefreshAuth(for: connection.serverAddress, timeout: 4),
                isCurrentIntent(epoch) {
@@ -424,8 +134,8 @@ extension ConnectionModel {
                     connection.isConnected = true
                     connection.errorMessage = nil
                     recordDiagnostic("恢复连接：设备凭证换票成功，免扫码")
-                    recordEndpoint(connection.serverAddress)
-                    syncCurrentHostIdWithConnection()
+                    hostStore.recordEndpoint(connection.serverAddress, connection: connection, recordDiagnostic: { [weak self] in self?.recordDiagnostic($0) })
+                    hostStore.syncCurrentHostId(for: connection.serverAddress)
                     return
                 } catch {
                     guard isCurrentIntent(epoch) else { return }
@@ -442,25 +152,6 @@ extension ConnectionModel {
         }
     }
 
-    /// 恢复失败时，换一条已保存的路再试一次。
-    ///
-    /// 与 `autoRouteIfEnabled` 的分工：
-    /// - 那个要求 `connection.isConnected`，是「连上之后优化」；
-    /// - 这个是「没连上」时用——正是它的场景，所以不能套用那个 guard。
-    ///
-    /// 只排除**当前这条**（刚试过并失败），其余仍按「局域网优先 + 延迟最低」挑，
-    /// 与手动选路的规则保持一致，避免出现两套不同的偏好。
-    /// 切换到另一台机器/另一条地址，**先验证再切**。
-    ///
-    /// 为什么不直接改地址再 `connect()`：`connect()` 会重置当前会话状态。
-    /// 一旦目标不可用（云服务器关机、换了个网络、这台没配对过），
-    /// 用户就「原来的连接没了、新的也连不上」，只能重新扫码——
-    /// 这正是「切过去失败就卡死在连接页」的由来。
-    ///
-    /// 所以先用**新地址**独立拉一次会话列表（一次请求同时验证：网络可达、
-    /// 登录态有效、DSH 在跑），全部通过才动当前连接。
-    /// cookie 由 URLSession 按 host 自动匹配（见 ConnectionVault），不需要也不该
-    /// 在这里手动搬凭证。
     @MainActor
     func switchConnection(to address: String, verified: Bool = false, epoch: UInt64? = nil) async -> Bool {
         let target = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -472,7 +163,6 @@ extension ConnectionModel {
             return false
         }
 
-        // ① 独立验证，不碰当前连接。
         ConnectionVault.restoreAuthCookies(to: url, address: target)
         if !verified {
             let probeStarted = Date()
@@ -489,7 +179,6 @@ extension ConnectionModel {
         }
         if let epoch, !isCurrentIntent(epoch) { return false }
 
-        // ② 验证通过，才切
         recordDiagnostic("切换连接：\(DSHURL.redactedAddress(connection.serverAddress)) → \(DSHURL.redactedAddress(target))")
         disconnect()
         connection.serverAddress = target
@@ -497,7 +186,6 @@ extension ConnectionModel {
         await connect()
         if let epoch, !isCurrentIntent(epoch) { return false }
         if connection.isConnected { return true }
-        // connect 失败最常见的原因：目标机器的 dsh-auth cookie 随 DSH 重启失效。
         if ConnectionVault.loadDeviceToken(for: target) != nil,
            await tryRefreshAuth(for: target, timeout: 3),
            (epoch == nil || isCurrentIntent(epoch!)) {
@@ -509,11 +197,9 @@ extension ConnectionModel {
         return connection.isConnected
     }
 
-    /// 用指定地址探一次会话列表：能拉到就说明网络、登录态、DSH 三者都正常。
     @MainActor
     func probeSessions(at url: URL, timeout: TimeInterval = 5) async -> Bool {
         if Task.isCancelled { return false }
-        // 先判「服务器有没有应答」，再判「能不能拿会话」。401/403 算服务端可达。
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         if let (_, response) = try? await URLSession.shared.data(for: request),
@@ -532,25 +218,84 @@ extension ConnectionModel {
         }
     }
 
+    func firstReachableEndpoint(among endpoints: [SavedEndpoint], timeout: TimeInterval = 3) async -> SavedEndpoint? {
+        guard !Task.isCancelled else { return nil }
+        let lan = endpoints.filter { $0.kind == .lan }
+        let others = endpoints.filter { $0.kind != .lan }
+        if let best = await fastestReachable(among: lan, timeout: min(timeout, 1.2)) {
+            return best
+        }
+        guard !Task.isCancelled else { return nil }
+        return await fastestReachable(among: others, timeout: timeout)
+    }
+
+    private func fastestReachable(among endpoints: [SavedEndpoint], timeout: TimeInterval) async -> SavedEndpoint? {
+        guard !endpoints.isEmpty, !Task.isCancelled else { return nil }
+        var candidates: [RouteCandidate] = []
+        await withTaskGroup(of: (SavedEndpoint, Bool, Int).self) { group in
+            for endpoint in endpoints {
+                group.addTask { @MainActor in
+                    guard !Task.isCancelled,
+                          let url = try? Self.serverURL(from: endpoint.address) else { return (endpoint, false, 0) }
+                    let started = Date()
+                    let ok = await self.probeSessionsFast(at: url, timeout: timeout)
+                    let ms = Int(Date().timeIntervalSince(started) * 1000)
+                    if !Task.isCancelled {
+                        DiagFileLog.log("probe \(endpoint.kind.label) ok=\(ok) \(ms)ms")
+                    }
+                    return (endpoint, ok, ms)
+                }
+            }
+            for await (endpoint, ok, ms) in group {
+                if Task.isCancelled {
+                    group.cancelAll()
+                    break
+                }
+                candidates.append(RouteCandidate(
+                    address: endpoint.address,
+                    kind: DSHEndpointKind(rawValue: endpoint.kind.rawValue) ?? .custom,
+                    reachable: ok,
+                    rttMs: ok ? ms : nil
+                ))
+            }
+        }
+        guard !Task.isCancelled else { return nil }
+        guard let address = RoutePolicy.choose(from: candidates, preference: .lanFirst) else { return nil }
+        return endpoints.first { $0.address == address }
+    }
+
+    func probeSessionsFast(at url: URL, timeout: TimeInterval) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        return await withTaskGroup(of: Bool.self) { group in
+            group.addTask { await self.probeSessions(at: url, timeout: timeout) }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return Task.isCancelled ? false : first
+        }
+    }
+
     @MainActor
     func restoreFallbackRoute(epoch: UInt64? = nil) async -> Bool {
         if let epoch, !isCurrentIntent(epoch) { return false }
-        // 只在当前主机的地址里挑：跨主机跳转在主机模型下是错的
-        let addresses = currentHostEndpoints.map(\.address)
+        let addresses = hostStore.currentHostEndpoints.map(\.address)
         guard addresses.count > 1 else { return false }
-        await probeRunner.probeRound(addresses: addresses)
+        await hostStore.probeRunner.probeRound(addresses: addresses)
         if let epoch, !isCurrentIntent(epoch) { return false }
 
-        let candidates = currentHostEndpoints.compactMap { endpoint -> RouteCandidate? in
+        let candidates = hostStore.currentHostEndpoints.compactMap { endpoint -> RouteCandidate? in
             guard endpoint.address != connection.serverAddress else { return nil }
             let kind = DSHEndpointKind(rawValue: Self.endpointKind(of: endpoint.address).rawValue) ?? .custom
-            switch probeRunner.results[endpoint.address] {
+            switch hostStore.probeRunner.results[endpoint.address] {
             case .reachable(let value):
                 return RouteCandidate(address: endpoint.address, kind: kind, reachable: true, rttMs: value)
             case .unreachable:
                 return RouteCandidate(address: endpoint.address, kind: kind, reachable: false, rttMs: nil)
             case .none:
-                return nil    // 还没探测到，不参与选择
+                return nil
             }
         }
         guard let target = RoutePolicy.choose(from: candidates, preference: .lanFirst) else { return false }
@@ -566,7 +311,7 @@ extension ConnectionModel {
 
     @MainActor
     func disconnect() {
-        if isDemoMode { exitDemoMode(); return }
+        if demo.isDemoMode { demo.exit(in: self); return }
         conversationToken = UUID()
         turnStarts.removeAll()
         turnEnds.removeAll()

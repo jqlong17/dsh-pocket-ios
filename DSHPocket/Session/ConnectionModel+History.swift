@@ -36,7 +36,7 @@ extension ConnectionModel {
                 DiagFileLog.log("open-trim-previous \(before) -> \(previous.messages.count)")
             }
         }
-        if isDemoMode { openDemo(session); return }
+        if demo.isDemoMode { demo.open(session, in: self); return }
         if sessionStore.selected?.sessionId == session.sessionId,
            activeConversation?.coordinatorStarted == true { return }
 
@@ -68,7 +68,7 @@ extension ConnectionModel {
             let restored = DraftImageStore.load(sessionId: session.sessionId)
             if !restored.isEmpty { conversation.draftImages = restored }
         }
-        beginDiagnosticVisit(reusedMessages: isNewConversation ? 0 : conversation.messages.count)
+        diagnostics.beginVisit(reusedMessages: isNewConversation ? 0 : conversation.messages.count, model: self)
         let now = Date()
         conversation.openTrace = SessionOpenTrace(
             sessionId: session.sessionId,
@@ -84,7 +84,7 @@ extension ConnectionModel {
         conversation.loadTimingPending = true
         conversation.isLoadingConversation = !openPlan.skipLoadingState
         if openPlan.skipLoadingState, let source = openPlan.loadSource {
-            noteLoadFinished(source: source, conversation: conversation)
+            diagnostics.noteLoadFinished(source: source, conversation: conversation, model: self)
         }
         requestScrollToBottom()
 
@@ -102,7 +102,7 @@ extension ConnectionModel {
         guard activeConversation === conversation else { return }
         pruneStaleOutbox()
         recordDiagnostic("打开会话：\(session.displayTitle)")
-        startDiagnosticSampler()
+        diagnostics.startSampler(for: self)
         trimRetainedConversations(keeping: session.sessionId)
         guard let client = syncClient else {
             // 地址异常时保留旧路径兜底。
@@ -184,7 +184,7 @@ extension ConnectionModel {
             confirmInboxOutbox(in: records)
             isLoadingConversation = false
             if let conversation = activeConversation {
-                noteLoadFinished(source: "session/page", conversation: conversation)
+                diagnostics.noteLoadFinished(source: "session/page", conversation: conversation, model: self)
             }
             if wasEmpty { requestScrollToBottom() }
         } catch {
@@ -319,50 +319,7 @@ extension ConnectionModel {
 }
 
 extension ConnectionModel {
-    /// 把同一个 turn 里连续的助手消息合并成一条。
-    ///
-    /// 边界规则（方案 A）：只看 turn 是否相同，不看中间有没有工具过程——
-    /// 因为过程行已经不再展示，turn 就是唯一的「一轮问答」边界。
-    /// 用户消息、待发消息永远不参与合并。
     static func mergeByTurn(_ messages: [PocketMessage]) -> [PocketMessage] {
-        var result: [PocketMessage] = []
-        var buffer: [PocketMessage] = []
-        var bufferTurn: Int?
-
-        func flush() {
-            guard let first = buffer.first else { return }
-            if buffer.count == 1 {
-                result.append(first)
-            } else {
-                let merged = PocketMessage(sequence: first.sequence,
-                                           kind: first.kind,
-                                           text: buffer.map(\.text).filter { !$0.isEmpty }
-                                               .joined(separator: "\n\n"),
-                                           isUser: false,
-                                           rpcId: nil,
-                                           images: buffer.flatMap(\.images),
-                                           turn: bufferTurn)
-                result.append(merged)
-            }
-            buffer.removeAll()
-            bufferTurn = nil
-        }
-
-        for message in messages {
-            guard !message.isUser, !message.isPending, let turn = message.turn else {
-                flush()
-                result.append(message)
-                continue
-            }
-            if bufferTurn == turn {
-                buffer.append(message)
-            } else {
-                flush()
-                buffer = [message]
-                bufferTurn = turn
-            }
-        }
-        flush()
-        return result
+        ConversationState.mergeByTurn(messages)
     }
 }

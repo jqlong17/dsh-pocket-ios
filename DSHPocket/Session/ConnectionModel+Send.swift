@@ -22,6 +22,21 @@ import UserNotifications
 /// 这里职责确实分开了：本文件只在「发消息」这条路径上被调用。
 extension ConnectionModel {
 
+    static func prepareImage(_ image: UIImage) -> PocketDraftImage? {
+        let maxSide: CGFloat = 2048
+        let size = image.size
+        let scale = min(1, maxSide / max(size.width, size.height, 1))
+        let target = CGSize(width: max(1, size.width * scale), height: max(1, size.height * scale))
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        let resized = UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+        guard let data = resized.jpegData(compressionQuality: 0.85) else { return nil }
+        return PocketDraftImage(data: data, mediaType: "image/jpeg",
+                                name: "photo-\(Int(Date().timeIntervalSince1970)).jpg", uiImage: resized)
+    }
+
     @MainActor
     func pollForReply(_ session: PocketSession, after text: String, afterSequence: Int) async {
         let started = Date()
@@ -77,13 +92,13 @@ extension ConnectionModel {
 
     @MainActor
     func sendMessage() {
-        if isSending {
+        if outbox.isSending {
             recordDiagnostic("发送被忽略：上一条仍在发送中")
             return
         }
-        if isDemoMode {
-            // sendDemoMessage 自己会清空草稿；这里不能先清，否则它读不到文本。
-            sendTask = Task { await self.sendDemoMessage() }
+        if demo.isDemoMode {
+            // send 会清空草稿；这里不能先清，否则它读不到文本。
+            outbox.sendTask = Task { await self.demo.send(in: self) }
             return
         }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -92,15 +107,13 @@ extension ConnectionModel {
             recordDiagnostic("发送被忽略：文本为空或未打开会话")
             return
         }
-        sendTask?.cancel()
-        // 有引用时把原文作为 Markdown 引用块前置（DSH 协议层只接受文本/图片块）。
+        outbox.sendTask?.cancel()
         var outgoingText = text
-        if let quote = pendingQuote {
+        if let quote = outbox.pendingQuote {
             outgoingText = quotedPrefix(for: quote) + text
             recordDiagnostic("发送带引用：引用 #\(quote.sequence)")
-            pendingQuote = nil
+            outbox.pendingQuote = nil
         }
-        // 立刻清空：不等异步 performSend 的 guard，也避免中文输入法把 marked text 留在框里。
         clearDraftImmediately()
         if LocalMessageQueue.resolveSubmitAction(isTurnRunning: isTurnRunning, preference: busyEnterPreference) == .enqueueLocally,
            let conversation = activeConversation {
@@ -109,7 +122,7 @@ extension ConnectionModel {
             recordDiagnostic("当前轮生成中，消息已加入本地排队：剩余 \(conversation.queuedMessages.count) 条")
             return
         }
-        sendTask = Task { await self.performSend(text: outgoingText, attachments: attachments) }
+        outbox.sendTask = Task { await self.performSend(text: outgoingText, attachments: attachments) }
     }
 
     /// 立即发送一条排队消息：若当前仍在生成，以 `steer` 模式立即插话引导。
@@ -119,8 +132,8 @@ extension ConnectionModel {
               let idx = conversation.queuedMessages.firstIndex(where: { $0.id == item.id }) else { return }
         let removed = conversation.queuedMessages.remove(at: idx)
         let mode: PromptMode = isTurnRunning ? .steer : .queue
-        sendTask?.cancel()
-        sendTask = Task { await self.performSend(text: removed.text, attachments: removed.attachments, forcedMode: mode) }
+        outbox.sendTask?.cancel()
+        outbox.sendTask = Task { await self.performSend(text: removed.text, attachments: removed.attachments, forcedMode: mode) }
     }
 
     /// 将排队消息放回输入框继续编辑（若框内已有草稿则合并，不丢用户输入）。
@@ -148,13 +161,13 @@ extension ConnectionModel {
     /// 当前轮次自然结束后自动弹出队首并发送。
     @MainActor
     func drainNextQueuedMessageIfNeeded(forSessionId sessionId: String) {
-        guard !isSending, !isTurnRunning,
+        guard !outbox.isSending, !isTurnRunning,
               sessionStore.selected?.sessionId == sessionId,
               let conversation = sessionStore.conversations[sessionId],
               !conversation.queuedMessages.isEmpty else { return }
         let next = conversation.queuedMessages.removeFirst()
         recordDiagnostic("轮次已结束，自动发送下一条排队消息：剩余 \(conversation.queuedMessages.count) 条")
-        sendTask = Task { await self.performSend(text: next.text, attachments: next.attachments, forcedMode: .queue) }
+        outbox.sendTask = Task { await self.performSend(text: next.text, attachments: next.attachments, forcedMode: .queue) }
     }
 
 
@@ -179,24 +192,20 @@ extension ConnectionModel {
 
     @MainActor
     func cancelSend() {
-        guard isSending else { return }
-        sendTask?.cancel()
-        sendTask = nil
-        if let id = pendingSendID { messages.removeAll { $0.id == id } }
-        if let rpcId = pendingSendRpcId {
+        guard outbox.isSending else { return }
+        outbox.sendTask?.cancel()
+        outbox.sendTask = nil
+        if let id = outbox.pendingSendID { messages.removeAll { $0.id == id } }
+        if let rpcId = outbox.pendingSendRpcId {
             removeOutbox(rpcIds: [rpcId])
             ackedSendRpcIds.remove(rpcId)
             failedSendRpcIds.remove(rpcId)
         }
-        pendingSendID = nil
-        pendingSendRpcId = nil
         if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            draft = cancelledDraft
-            draftImages = cancelledImages
+            draft = outbox.cancelledDraft
+            draftImages = outbox.cancelledImages
         }
-        cancelledDraft = ""
-        cancelledImages = []
-        isSending = false
+        outbox.finishSending(clearRpcId: true)
         conversationError = nil
         recordDiagnostic("已取消发送")
     }
@@ -204,7 +213,7 @@ extension ConnectionModel {
 
     @MainActor
     func performSend(text: String, attachments: [PocketDraftImage], forcedMode: PromptMode? = nil) async {
-        guard let session = sessionStore.selected, !isSending else { return }
+        guard let session = sessionStore.selected, !outbox.isSending else { return }
         let sendConversation = sessionStore.conversations[session.sessionId]
         let lastSequence = messages.filter { !$0.isPending }.map(\.sequence).max() ?? -1
         let requestId = UUID().uuidString.lowercased()
@@ -217,11 +226,8 @@ extension ConnectionModel {
         timingLog("send_typed chars=\(text.count) images=\(attachments.count)")
         recordDiagnostic("用户点击发送：\(text.count) 字，图片 \(attachments.count) 张")
         messages.append(pending)
-        pendingSendID = pending.id
-        pendingSendRpcId = requestId
         addOutbox(sessionId: session.sessionId, rpcId: requestId, text: text, images: attachments)
-        cancelledDraft = text
-        cancelledImages = attachments
+        outbox.beginSending(pendingId: pending.id, rpcId: requestId, draft: text, images: attachments)
         draft = ""
         draftImages = []
         if let sendConversation {
@@ -230,14 +236,7 @@ extension ConnectionModel {
         }
         DraftStore.save("", for: session.sessionId)
         DraftImageStore.clear(sessionId: session.sessionId)
-        isSending = true
-        defer {
-            isSending = false
-            pendingSendID = nil
-            pendingSendRpcId = nil
-            cancelledDraft = ""
-            cancelledImages = []
-        }
+        defer { outbox.finishSending(clearRpcId: true) }
         // 发送前预判：已知网络不可达就别白等三次重试（实测原本要 18 秒才切到「断网暂存」）。
         // 注意顺序——必须在「写入发件箱」之后，否则预判后 return 会丢掉用户输入。
         if SendPreflightPolicy.action(isReachable: networkWatcher.isReachable) == .holdOffline {
@@ -282,10 +281,7 @@ extension ConnectionModel {
             Task { await activeConversation?.coordinator?.setExpectingActivity(true) }
             conversationError = nil
             // 服务端已受理：立刻结束"发送中"状态，恢复发送按钮；若为 steer，服务端会打断当前轮。
-            isSending = false
-            pendingSendID = nil
-            cancelledDraft = ""
-            cancelledImages = []
+            outbox.finishSending(clearRpcId: false)
             // 先用服务端真实用户消息替换本地待确认消息，保证"用户消息在上、助手回复在下"的顺序；
             // 否则实时回复先到、轮询提前退出时，待确认消息会带着临时序号排在回复后面。
             await loadHistory(session)

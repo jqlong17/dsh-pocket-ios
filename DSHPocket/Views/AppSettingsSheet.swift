@@ -153,7 +153,7 @@ struct AppSettingsSheet: View {
             // 探测已由 RootView 按前后台常驻，这里只补一次立即探测，
             // 让用户打开设置页就能看到最新结果，而不是等下一个周期。
             Task {
-                await model.probeRunner.probeRound(addresses: model.savedEndpoints.map(\.address))
+                await model.hostStore.probeRunner.probeRound(addresses: model.hostStore.savedEndpoints.map(\.address))
                 syncProbeSnapshot()
             }
             Task {
@@ -178,7 +178,7 @@ struct AppSettingsSheet: View {
         .sheet(item: $reorderContext) { context in
             WorkspaceReorderSheet(
                 workspaces: context.workspaces,
-                isDemo: model.isDemoMode,
+                isDemo: model.demo.isDemoMode,
                 failureReason: context.failure,
                 onRetry: { openReorder() },
                 onMove: { fromId, beforeId in
@@ -232,7 +232,12 @@ struct AppSettingsSheet: View {
             }
             Button(L10n.t("取消"), role: .cancel) { renamingHostId = nil }
         }
-        .task { await model.backfillMachineNames() }
+        .task {
+            await model.hostStore.backfillMachineNames(
+                currentAddress: model.connection.serverAddress,
+                recordDiagnostic: { model.recordDiagnostic($0) }
+            )
+        }
         .navigationDestination(item: $inspectedHostId) { hostId in
             HostDetailSettingsView(
                 model: model,
@@ -346,7 +351,7 @@ extension AppSettingsSheet {
     /// 用户能看出「快好了」，而不是「是不是卡住了」。
     var stability: (label: String, color: Color) {
         let address = model.connection.serverAddress
-        let s = model.probeRunner.stability.stability(for: address)
+        let s = model.hostStore.probeRunner.stability.stability(for: address)
         switch s.grade {
         case .unknown:
             let need = 3
@@ -361,13 +366,13 @@ extension AppSettingsSheet {
 
     /// 把探测器的结果同步到 model（供 UI 刷新）。
     func syncProbeSnapshot() {
-        model.probeResults = model.probeRunner.results
+        model.hostStore.syncProbeMirror()
     }
 
     /// 切换列表右侧的健康标记：可达显示 RTT，不可达明确写出原因。
     @ViewBuilder
     func healthBadge(for address: String) -> some View {
-        switch model.probeResults[address] {
+        switch model.hostStore.probeResults[address] {
         case .none:
             Text(L10n.t("检测中"))
                 .font(.caption2)
@@ -382,7 +387,7 @@ extension AppSettingsSheet {
                 .foregroundStyle(.red)
                 // 把错误码也显示出来：-1001 超时 / -1004 连不上 / -1022 ATS，
                 // 三者修法完全不同，只显示「不可达」判断不了。
-                if let err = model.probeRunner.lastErrors[address] {
+                if let err = model.hostStore.probeRunner.lastErrors[address] {
                     Text(err)
                         .font(.system(size: 9))
                         .foregroundStyle(.secondary)

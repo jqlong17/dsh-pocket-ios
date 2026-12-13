@@ -16,6 +16,18 @@ final class Diagnostics {
     private(set) var visits: [DiagnosticVisit] = []
     /// 运行时最近 30 条日志（供反馈时导出）。
     private(set) var history: [String] = []
+    /// 进入断开或重连的时刻，用来在诊断行里写「断了多久」。
+    var networkDownSince: Date?
+
+    /// 滚动帧率监控与最近一次消息列表重排性能样本（不参与 UI 观察，避免自激循环）。
+    @ObservationIgnored let frameMonitor = RenderFrameMonitor()
+    @ObservationIgnored var lastRenderMs: Double = 0
+    @ObservationIgnored var lastRenderEntryCount: Int = 0
+    @ObservationIgnored var lastRawMessageCount: Int = 0
+    @ObservationIgnored var lastMergedMessageCount: Int = 0
+    @ObservationIgnored var lastTurnParsedCount: Int = 0
+    @ObservationIgnored var lastRenderMessageCount: Int = 0
+    @ObservationIgnored var lastRenderStepGroupCount: Int = 0
 
     private var sampleTask: Task<Void, Never>?
 

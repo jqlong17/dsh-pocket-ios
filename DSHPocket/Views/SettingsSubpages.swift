@@ -26,7 +26,7 @@ struct HostDetailSettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     private var host: DSHHost? {
-        model.hosts.first { $0.id == hostId }
+        model.hostStore.hosts.first { $0.id == hostId }
     }
 
     private var isCurrent: Bool {
@@ -123,7 +123,7 @@ struct HostDetailSettingsView: View {
                 }
                 LabeledContent(L10n.t("稳定性")) {
                     HStack(spacing: 6) {
-                        Sparkline(series: model.probeLatency[model.connection.serverAddress])
+                        Sparkline(series: model.hostStore.probeLatency[model.connection.serverAddress])
                             .frame(width: 46, height: 14)
                         Circle()
                             .fill(stability.color)
@@ -498,7 +498,7 @@ struct DebugSettingsView: View {
 #endif
             Section {
                 Button {
-                    UIPasteboard.general.string = model.diagnosticReport()
+                    UIPasteboard.general.string = model.diagnostics.buildReport(for: model)
                     copiedDiagnostics = true
                     Task {
                         try? await Task.sleep(for: .seconds(1.8))
@@ -538,8 +538,8 @@ struct DebugSettingsView: View {
                     }
                 }
                 Toggle(isOn: Binding(
-                    get: { model.probeRunner.testMode },
-                    set: { model.probeRunner.testMode = $0 }
+                    get: { model.hostStore.probeRunner.testMode },
+                    set: { model.hostStore.probeRunner.testMode = $0 }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.t("连接探测测试模式"))

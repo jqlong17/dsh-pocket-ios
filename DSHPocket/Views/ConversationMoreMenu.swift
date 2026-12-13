@@ -74,7 +74,7 @@ struct ConversationMoreMenu: View {
                 Label(modelMenuTitle, systemImage: "cpu")
             }
             Button {
-                let report = model.diagnosticReport()
+                let report = model.diagnostics.buildReport(for: model)
                 UIPasteboard.general.string = report
                 onCopied(report)
             } label: {

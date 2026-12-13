@@ -58,7 +58,7 @@ struct ConnectView: View {
                 // 2. 连接按钮——紧挨列表，一次点击就到；不用滚到底部找
                 // 3. 扫码（低频，加新电脑时才用）
                 // 4. 手动连接（更低频）折叠起来，默认不占首屏
-                if model.hosts.isEmpty {
+                if model.hostStore.hosts.isEmpty {
                     scanConnectCard
                     manualSectionTitle
                     inputCard
@@ -91,7 +91,7 @@ struct ConnectView: View {
                     if model.useScannedAddress(value) {
                         showingScanner = false
                         // 配对码/认证 URL/PIN 任一命中都直接连接。
-                        if !connection.pin.isEmpty || model.pendingPairToken != nil || model.pendingLoginToken != nil {
+                        if !connection.pin.isEmpty || model.hostStore.pendingPairToken != nil || model.hostStore.pendingLoginToken != nil {
                             scanHint = nil
                             Task { await model.connect() }
                         } else {
@@ -101,7 +101,7 @@ struct ConnectView: View {
                     }
                 }
                     .safeAreaInset(edge: .bottom) {
-            if model.endpointUndo != nil {
+            if model.hostStore.endpointUndo != nil {
                 HStack(spacing: 10) {
                     Image(systemName: "trash").font(.caption)
                     Text(L10n.t("已删除一条地址")).font(.footnote)
@@ -206,7 +206,7 @@ struct ConnectView: View {
 
             // 与设置页共用 HostRowView：同一个东西只有一种长相。
             // 连接页不是 List，所以不带左滑动作，改用行内按钮。
-            ForEach(Array(model.hosts.enumerated()), id: \.element.id) { index, host in
+            ForEach(Array(model.hostStore.hosts.enumerated()), id: \.element.id) { index, host in
                 if index > 0 {
                     Divider().padding(.leading, 52)
                 }
@@ -428,7 +428,7 @@ struct ConnectView: View {
     }
 
     private var demoButton: some View {
-        Button { model.startDemoMode() } label: {
+        Button { model.demo.start(in: model) } label: {
             HStack(spacing: 6) {
                 Image(systemName: "play.circle")
                 Text(L10n.t("体验演示模式"))

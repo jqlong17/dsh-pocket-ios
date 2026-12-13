@@ -15,7 +15,7 @@ import DSHKit
 extension ConnectionModel {
     @MainActor
     func runLiveStream(sessionId: String) async {
-        guard !isDemoMode else { return }
+        guard !demo.isDemoMode else { return }
         defer { activeConversation?.isFollowing = false }
         activeConversation?.isFollowing = true
         var retryDelay: Duration = LiveStreamPolicy.initialReconnectDelay

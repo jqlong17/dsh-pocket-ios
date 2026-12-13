@@ -7,11 +7,62 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const DESKTOP_PREFIX = 'desktop:';
 export const DESKTOP_DRAFT_PREFIX = 'desktop-draft:';
 export const DESKTOP_WORKSPACE_ID = 'ws-antigravity-desktop';
 export const DESKTOP_WORKSPACE_TITLE = 'Antigravity Desktop';
+
+/**
+ * Ephemeral OS temp directories and internal Antigravity brain/scratch directories
+ * should never pollute the mobile workspace list.
+ */
+export function isEphemeralWorkspacePath(rawPath) {
+  const p = String(rawPath ?? '').trim().replace(/\/+$/, '');
+  if (!p) return false;
+  if (/^\/(?:private\/)?var\/folders\//.test(p)) return true;
+  if (/^\/(?:private\/)?tmp(?:\/|$)/.test(p)) return true;
+  if (/\/\.gemini\/antigravity(?:-cli)?\/brain(?:\/|$)/.test(p)) return true;
+  return false;
+}
+
+/**
+ * Extract the primary real project path from Antigravity's `workspace_uris`
+ * (either a JSON string from sqlite or an array from ConversationService).
+ * Returns null for `outside-of-project`, root `/`, or ephemeral temp paths.
+ */
+export function parseWorkspacePath(rawUris) {
+  let list = [];
+  if (Array.isArray(rawUris)) {
+    list = rawUris;
+  } else if (typeof rawUris === 'string' && rawUris.trim()) {
+    const trimmed = rawUris.trim();
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) list = parsed;
+      } catch { /* ignore malformed json */ }
+    } else {
+      list = [trimmed];
+    }
+  }
+  for (const item of list) {
+    if (typeof item !== 'string' || !item.trim()) continue;
+    let p = item.trim();
+    if (p.startsWith('file://')) {
+      try {
+        p = fileURLToPath(p);
+      } catch {
+        p = decodeURIComponent(p.slice('file://'.length));
+      }
+    }
+    p = p.replace(/\/+$/, '') || '/';
+    if (p === '/' || isEphemeralWorkspacePath(p)) continue;
+    return p;
+  }
+  return null;
+}
 
 export function isDesktopSessionId(sessionId) {
   return typeof sessionId === 'string' && sessionId.startsWith(DESKTOP_PREFIX);
@@ -349,16 +400,24 @@ async function loadLocalSummaries(dbPath) {
   try {
     const { DatabaseSync } = await import('node:sqlite');
     db = new DatabaseSync(dbPath, { readOnly: true });
-    const rows = db.prepare(
-      'SELECT conversation_id, title, parent_conversation_id, last_modified_time FROM conversation_summaries'
-    ).all();
+    let rows;
+    try {
+      rows = db.prepare(
+        'SELECT conversation_id, title, parent_conversation_id, last_modified_time, workspace_uris FROM conversation_summaries'
+      ).all();
+    } catch {
+      rows = db.prepare(
+        'SELECT conversation_id, title, parent_conversation_id, last_modified_time FROM conversation_summaries'
+      ).all();
+    }
     for (const row of rows) {
       const id = String(row.conversation_id ?? '').trim();
       if (!id) continue;
       map.set(id, {
         title: String(row.title ?? '').trim(),
         parentId: String(row.parent_conversation_id ?? '').trim(),
-        updatedAt: parseTimestamp(String(row.last_modified_time ?? '').replace(' ', 'T'), 0)
+        updatedAt: parseTimestamp(String(row.last_modified_time ?? '').replace(' ', 'T'), 0),
+        workspacePath: parseWorkspacePath(row.workspace_uris)
       });
     }
     try {
@@ -367,7 +426,7 @@ async function loadLocalSummaries(dbPath) {
         const id = String(p.conversation_id ?? '').trim();
         const pid = String(p.parent_id ?? '').trim();
         if (!id || !pid) continue;
-        const existing = map.get(id) ?? { title: '', parentId: '', updatedAt: 0 };
+        const existing = map.get(id) ?? { title: '', parentId: '', updatedAt: 0, workspacePath: null };
         if (!existing.parentId) existing.parentId = pid;
         map.set(id, existing);
       }
@@ -435,6 +494,7 @@ export function createDesktopMirror(opts = {}) {
         fetchImpl
       });
       if (Array.isArray(remoteConvs) && remoteConvs.length > 0) {
+        const summaries = await loadLocalSummaries(summariesDbPath);
         pinnedIds.clear();
         const items = [];
         for (const conv of remoteConvs.slice(0, maxConversations)) {
@@ -449,13 +509,16 @@ export function createDesktopMirror(opts = {}) {
           const title = pickConversationTitle(conv, entry?.title || `Desktop ${convId.slice(0, 8)}`);
           const updatedAt = parseTimestamp(conv?.state?.updateTime, entry?.updatedAt || Date.now());
           const running = conv?.state?.runState === 'RUN_STATE_RUNNING';
+          const workspacePath = parseWorkspacePath(
+            conv?.metadata?.workspaceUris ?? conv?.workspaceUris ?? conv?.state?.workspaceUris
+          ) ?? summaries.get(convId)?.workspacePath ?? null;
           items.push({
             sessionId,
             updatedAt,
             running,
             blank: !entry || entry.events.length === 0,
             workspaceId: DESKTOP_WORKSPACE_ID,
-            cwd: brainDir,
+            cwd: workspacePath,
             projections: { values: { title } },
             origin: 'antigravity-desktop',
             readOnly: true,
@@ -505,7 +568,7 @@ export function createDesktopMirror(opts = {}) {
           running: entry.running,
           blank: false,
           workspaceId: DESKTOP_WORKSPACE_ID,
-          cwd: brainDir,
+          cwd: c.sum?.workspacePath ?? null,
           projections: { values: { title: resolvedTitle } },
           origin: 'antigravity-desktop',
           readOnly: true,

@@ -156,22 +156,4 @@ extension ConnectionModel {
 
     var outboxEntries: [OutboxEntry] { outbox.entries }
     var outboxLoaded: Bool { outbox.loaded }
-
-    /// 派生：所有主机的地址合集。
-    /// 保留这个名字是为了让连接/探针/自动选路这些既有代码不用一次性全改——
-    /// 它们仍然按「地址」工作，只是地址的来源变成了 hosts。
-    var savedEndpoints: [SavedEndpoint] { hosts.flatMap(\.endpoints) }
-
-    /// 当前主机自己的地址（自动选路必须限定在这里，不能跨主机跳）。
-    var currentHostEndpoints: [SavedEndpoint] {
-        hosts.first { $0.id == currentHostId }?.endpoints ?? savedEndpoints
-    }
-
-    func persistHosts() {
-        if let data = try? JSONEncoder().encode(hosts) {
-            UserDefaults.standard.set(data, forKey: Self.hostsKey)
-        }
-    }
-    /// 已完成、等待用户回复的会话（红点）。持久化，打开会话后清除。
-
 }

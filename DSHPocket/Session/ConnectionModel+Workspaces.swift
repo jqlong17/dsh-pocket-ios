@@ -31,7 +31,7 @@ extension ConnectionModel {
 
     @MainActor
     private func loadWorkspacesOnce() async -> [PocketWorkspace] {
-        guard !isDemoMode else {
+        guard !demo.isDemoMode else {
             DiagFileLog.log("ws-load skip demo")
             lastWorkspaceLoadError = "演示模式"
             return []
@@ -124,7 +124,7 @@ extension ConnectionModel {
             throw DirectoryError(message: L10n.t("还没连上电脑"))
         }
         let token = ConnectionVault.loadDeviceToken(for: connection.serverAddress)
-            ?? hosts.first(where: { $0.id == currentHostId })?.endpoints
+            ?? hostStore.hosts.first(where: { $0.id == hostStore.currentHostId })?.endpoints
                 .compactMap { ConnectionVault.loadDeviceToken(for: $0.address) }.first
         guard let token else {
             throw DirectoryError(message: L10n.t("设备凭证失效，请重新扫码"))
@@ -201,7 +201,7 @@ extension ConnectionModel {
     /// 默认工作区 id（`workspace/initializeDefault`）。
     @MainActor
     func defaultWorkspaceId() async -> String? {
-        guard !isDemoMode else { return nil }
+        guard !demo.isDemoMode else { return nil }
         guard let client = try? rpcClient,
               let value = try? await client.rpcAdapted("workspace/initializeDefault", args: [:]) else {
             return nil
@@ -213,7 +213,7 @@ extension ConnectionModel {
     /// 与 DSH 桌面端一致——顺序落库在服务端，不只是本地视图。
     @MainActor
     func moveWorkspace(_ workspaceId: String, before beforeWorkspaceId: String?) async {
-        guard !isDemoMode else { return }
+        guard !demo.isDemoMode else { return }
         // 乐观更新：先记下旧顺序，失败回滚。
         let previousOrder = workspaceOrder
         let known = workspaces

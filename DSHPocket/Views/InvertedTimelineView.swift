@@ -1,60 +1,101 @@
 // InvertedTimelineView
 //
-// 工业级倒置虚拟化聊天时间线（参考 element-x-ios TimelineTableViewController）：
+// 零业务依赖的纯 UI 倒置虚拟化聊天时间线组件（仅依赖 SwiftUI + UIKit，可直接抽为独立 Package 供多产品复用）：
 // - UITableView 仅做垂直翻转（scaleX: 1, y: -1），滚动条保留右侧、横向布局零影响；
 // - 行 0 即视觉最底部，进页 0ms 天生贴底，彻底消除默认锚点与多轮补滚竞态；
 // - DiffableDataSource + UIHostingConfiguration 真虚拟化复用 Cell，消灭长会话内存尖峰；
 // - renderDigest 差异比对，流式输出仅 reconfigure 当前 1 行，历史行零重绘；
-// - 拖动期间暂停结构变更（canApplySnapshot），上滑读历史零跳动。
+// - 拖动期间暂停结构变更，上滑读历史零跳动。
 
 import SwiftUI
 import UIKit
-import DSHKit
 
-struct TimelineRowItem: Identifiable {
-    enum Kind {
-        case message(PocketMessage, isCompact: Bool)
-        case group(PocketStepGroup, expanded: Bool, loading: Bool)
-        case failure(TurnFailureNotice)
-        case headerStatus(isLoadingOlder: Bool, historyLoadFailed: Bool)
-    }
-
-    let id: String
-    let kind: Kind
-    let topGap: CGFloat
-    let renderDigest: Int
+/// 任意业务消息行只需满足此协议即可接入 `InvertedTimelineView`。
+public protocol TimelineRow: Identifiable where ID == String {
+    var topGap: CGFloat { get }
+    var renderDigest: Int { get }
 }
 
-struct InvertedTimelineCallbacks {
-    var onToggleProcess: (PocketStepGroup) -> Void
-    var onRetryHistory: () -> Void
-    var onLongPress: (CGPoint) -> Void
-    var onTapBackground: () -> Void
-    var onScrollState: (_ isAtBottom: Bool, _ isUserInteracting: Bool) -> Void
-    var onReachOldestEdge: () -> Void
-    var onFirstAppear: () -> Void
-    var onSnapshotApplied: (_ reconfigured: Int, _ hasContent: Bool) -> Void
-    var onProgrammaticScrollToBottom: () -> Void
+/// 纯 UI 交互与生命周期回调（不携带任何业务类型）。
+public struct InvertedTimelineCallbacks {
+    public var onLongPress: (CGPoint) -> Void
+    public var onTapBackground: () -> Void
+    public var onScrollState: (_ isAtBottom: Bool, _ isUserInteracting: Bool) -> Void
+    public var onReachOldestEdge: () -> Void
+    public var onFirstAppear: () -> Void
+    public var onSnapshotApplied: (_ reconfigured: Int, _ hasContent: Bool) -> Void
+    public var onProgrammaticScrollToBottom: () -> Void
+
+    public init(
+        onLongPress: @escaping (CGPoint) -> Void = { _ in },
+        onTapBackground: @escaping () -> Void = {},
+        onScrollState: @escaping (_ isAtBottom: Bool, _ isUserInteracting: Bool) -> Void = { _, _ in },
+        onReachOldestEdge: @escaping () -> Void = {},
+        onFirstAppear: @escaping () -> Void = {},
+        onSnapshotApplied: @escaping (_ reconfigured: Int, _ hasContent: Bool) -> Void = { _, _ in },
+        onProgrammaticScrollToBottom: @escaping () -> Void = {}
+    ) {
+        self.onLongPress = onLongPress
+        self.onTapBackground = onTapBackground
+        self.onScrollState = onScrollState
+        self.onReachOldestEdge = onReachOldestEdge
+        self.onFirstAppear = onFirstAppear
+        self.onSnapshotApplied = onSnapshotApplied
+        self.onProgrammaticScrollToBottom = onProgrammaticScrollToBottom
+    }
 }
 
-struct InvertedTimelineView: UIViewControllerRepresentable {
-    let sessionId: String
-    let rows: [TimelineRowItem]
-    let model: ConnectionModel
-    let scrollToBottomTick: Int
-    let scrollToTopTick: Int
-    let scrollTargetRowID: String?
-    let scrollTargetTick: Int
-    let callbacks: InvertedTimelineCallbacks
+/// 通用泛型倒置虚拟化列表（DSH Pocket 电脑 Tab / 1.3.0 手机 Tab / PobBot iOS 可 100% 共用）。
+public struct InvertedTimelineView<Row: TimelineRow, RowContent: View>: UIViewControllerRepresentable {
+    public let contextId: String
+    public let rows: [Row]
+    public let scrollToBottomTick: Int
+    public let scrollToTopTick: Int
+    public let scrollTargetRowID: String?
+    public let scrollTargetTick: Int
+    public let bottomThreshold: CGFloat
+    public let maxContentWidth: CGFloat
+    public let callbacks: InvertedTimelineCallbacks
+    public let rowContent: (_ row: Row, _ containerWidth: CGFloat) -> RowContent
 
-    func makeUIViewController(context: Context) -> InvertedTimelineViewController {
-        InvertedTimelineViewController(model: model, callbacks: callbacks)
+    public init(
+        contextId: String,
+        rows: [Row],
+        scrollToBottomTick: Int,
+        scrollToTopTick: Int,
+        scrollTargetRowID: String?,
+        scrollTargetTick: Int,
+        bottomThreshold: CGFloat = 48,
+        maxContentWidth: CGFloat = 720,
+        callbacks: InvertedTimelineCallbacks,
+        @ViewBuilder rowContent: @escaping (_ row: Row, _ containerWidth: CGFloat) -> RowContent
+    ) {
+        self.contextId = contextId
+        self.rows = rows
+        self.scrollToBottomTick = scrollToBottomTick
+        self.scrollToTopTick = scrollToTopTick
+        self.scrollTargetRowID = scrollTargetRowID
+        self.scrollTargetTick = scrollTargetTick
+        self.bottomThreshold = bottomThreshold
+        self.maxContentWidth = maxContentWidth
+        self.callbacks = callbacks
+        self.rowContent = rowContent
     }
 
-    func updateUIViewController(_ controller: InvertedTimelineViewController, context: Context) {
+    public func makeUIViewController(context: Context) -> InvertedTimelineViewController<Row, RowContent> {
+        InvertedTimelineViewController(
+            bottomThreshold: bottomThreshold,
+            maxContentWidth: maxContentWidth,
+            callbacks: callbacks,
+            rowContent: rowContent
+        )
+    }
+
+    public func updateUIViewController(_ controller: InvertedTimelineViewController<Row, RowContent>, context: Context) {
         controller.callbacks = callbacks
+        controller.rowContent = rowContent
         controller.apply(
-            sessionId: sessionId,
+            contextId: contextId,
             rows: rows,
             scrollToBottomTick: scrollToBottomTick,
             scrollToTopTick: scrollToTopTick,
@@ -80,22 +121,24 @@ final class InvertedTimelineCell: UITableViewCell {
     }
 }
 
-final class InvertedTimelineViewController: UIViewController, UITableViewDelegate, UIGestureRecognizerDelegate {
+public final class InvertedTimelineViewController<Row: TimelineRow, RowContent: View>: UIViewController, UITableViewDelegate, UIGestureRecognizerDelegate {
     private enum Section: Hashable { case main }
 
-    private let model: ConnectionModel
+    private let bottomThreshold: CGFloat
+    private let maxContentWidth: CGFloat
     var callbacks: InvertedTimelineCallbacks
+    var rowContent: (_ row: Row, _ containerWidth: CGFloat) -> RowContent
 
     private let tableView = UITableView(frame: .zero, style: .plain)
     private var dataSource: UITableViewDiffableDataSource<Section, String>?
 
-    private var currentSessionId: String = ""
+    private var currentContextId: String = ""
     private var orderedIDs: [String] = []
-    private var rowsByID: [String: TimelineRowItem] = [:]
+    private var rowsByID: [String: Row] = [:]
 
     private var isDraggingScrollView = false
-    private var pendingRows: [TimelineRowItem]?
-    private var pendingSessionId: String?
+    private var pendingRows: [Row]?
+    private var pendingContextId: String?
 
     private var lastScrollToBottomTick: Int = -1
     private var lastScrollToTopTick: Int = -1
@@ -104,9 +147,16 @@ final class InvertedTimelineViewController: UIViewController, UITableViewDelegat
     private var lastReportedAtBottom: Bool?
     private var lastLayoutWidth: CGFloat = 0
 
-    init(model: ConnectionModel, callbacks: InvertedTimelineCallbacks) {
-        self.model = model
+    init(
+        bottomThreshold: CGFloat,
+        maxContentWidth: CGFloat,
+        callbacks: InvertedTimelineCallbacks,
+        rowContent: @escaping (_ row: Row, _ containerWidth: CGFloat) -> RowContent
+    ) {
+        self.bottomThreshold = bottomThreshold
+        self.maxContentWidth = maxContentWidth
         self.callbacks = callbacks
+        self.rowContent = rowContent
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -115,7 +165,7 @@ final class InvertedTimelineViewController: UIViewController, UITableViewDelegat
         return nil
     }
 
-    override func viewDidLoad() {
+    public override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
 
@@ -158,7 +208,7 @@ final class InvertedTimelineViewController: UIViewController, UITableViewDelegat
         configureDataSource()
     }
 
-    override func viewDidAppear(_ animated: Bool) {
+    public override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if !hasNotifiedAppear {
             hasNotifiedAppear = true
@@ -166,12 +216,11 @@ final class InvertedTimelineViewController: UIViewController, UITableViewDelegat
         }
     }
 
-    override func viewDidLayoutSubviews() {
+    public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let width = effectiveContainerWidth
         if lastLayoutWidth > 0, abs(width - lastLayoutWidth) > 1, !orderedIDs.isEmpty {
             lastLayoutWidth = width
-            // 屏幕旋转或分屏变宽时重排可见气泡最大宽度。
             if let dataSource {
                 var snap = dataSource.snapshot()
                 snap.reconfigureItems(snap.itemIdentifiers)
@@ -186,7 +235,7 @@ final class InvertedTimelineViewController: UIViewController, UITableViewDelegat
         let raw = tableView.bounds.width > 0
             ? tableView.bounds.width
             : (view.window?.windowScene?.screen.bounds.width ?? 393)
-        return min(720, max(280, raw))
+        return min(maxContentWidth, max(280, raw))
     }
 
     private func configureDataSource() {
@@ -195,65 +244,40 @@ final class InvertedTimelineViewController: UIViewController, UITableViewDelegat
             guard let self, let item = self.rowsByID[id] else { return cell }
 
             let width = self.effectiveContainerWidth
-            let model = self.model
-            let callbacks = self.callbacks
+            let maxWidth = self.maxContentWidth
+            let builder = self.rowContent
 
             cell.contentConfiguration = UIHostingConfiguration {
-                Self.makeRowView(item: item, model: model, containerWidth: width, callbacks: callbacks)
+                builder(item, width)
                     .padding(.top, item.topGap)
                     .padding(.horizontal, 16)
-                    .frame(maxWidth: 720)
+                    .frame(maxWidth: maxWidth)
                     .frame(maxWidth: .infinity)
             }
             .margins(.all, 0)
             .minSize(height: 1)
             .background(Color.clear)
 
-            // 翻转 contentView 回正，避免翻转 cell 导致自算高异常（同 element-x-ios）。
+            // 翻转 contentView 回正，避免翻转 cell 导致自算高异常。
             cell.contentView.transform = CGAffineTransform(scaleX: 1, y: -1)
             return cell
         }
         dataSource?.defaultRowAnimation = .none
     }
 
-    @ViewBuilder
-    private static func makeRowView(
-        item: TimelineRowItem,
-        model: ConnectionModel,
-        containerWidth: CGFloat,
-        callbacks: InvertedTimelineCallbacks
-    ) -> some View {
-        switch item.kind {
-        case .message(let message, let isCompact):
-            MessageRow(message: message, model: model, isCompact: isCompact, containerWidth: containerWidth)
-        case .group(let group, let expanded, let loading):
-            ProcessRow(group: group, expanded: expanded, loading: loading, model: model) {
-                callbacks.onToggleProcess(group)
-            }
-        case .failure(let failure):
-            TurnFailureRow(failure: failure)
-        case .headerStatus(let isLoadingOlder, let historyLoadFailed):
-            TimelineTopStatusRow(
-                isLoadingOlder: isLoadingOlder,
-                historyLoadFailed: historyLoadFailed,
-                onRetry: callbacks.onRetryHistory
-            )
-        }
-    }
-
     func apply(
-        sessionId: String,
-        rows: [TimelineRowItem],
+        contextId: String,
+        rows: [Row],
         scrollToBottomTick: Int,
         scrollToTopTick: Int,
         scrollTargetRowID: String?,
         scrollTargetTick: Int
     ) {
-        let sessionChanged = sessionId != currentSessionId
-        if sessionChanged {
-            currentSessionId = sessionId
+        let contextChanged = contextId != currentContextId
+        if contextChanged {
+            currentContextId = contextId
             pendingRows = nil
-            pendingSessionId = nil
+            pendingContextId = nil
             lastReportedAtBottom = nil
             lastScrollToBottomTick = scrollToBottomTick
             lastScrollToTopTick = scrollToTopTick
@@ -266,9 +290,8 @@ final class InvertedTimelineViewController: UIViewController, UITableViewDelegat
             let nextIDs = rows.reversed().map(\.id)
             if nextIDs != orderedIDs {
                 pendingRows = rows
-                pendingSessionId = sessionId
+                pendingContextId = contextId
             } else {
-                // 拖动中只允许对已有行做原地内容更新（如流式文字），绝不插删行造成跳动。
                 commitRows(rows, reload: false, pinToBottom: false)
             }
         } else {
@@ -292,14 +315,13 @@ final class InvertedTimelineViewController: UIViewController, UITableViewDelegat
         }
     }
 
-    private func commitRows(_ rows: [TimelineRowItem], reload: Bool, pinToBottom: Bool) {
+    private func commitRows(_ rows: [Row], reload: Bool, pinToBottom: Bool) {
         guard let dataSource else { return }
 
-        // 倒置表：最新消息放索引 0（视觉底部）。
         let reversedRows = Array(rows.reversed())
         let nextIDs = reversedRows.map(\.id)
 
-        var nextMap: [String: TimelineRowItem] = Dictionary(minimumCapacity: reversedRows.count)
+        var nextMap: [String: Row] = Dictionary(minimumCapacity: reversedRows.count)
         var reconfiguredIDs: [String] = []
         for row in reversedRows {
             nextMap[row.id] = row
@@ -354,18 +376,17 @@ final class InvertedTimelineViewController: UIViewController, UITableViewDelegat
 
     private func scrollToRowTop(id: String, animated: Bool) {
         guard let indexPath = dataSource?.indexPath(for: id) else { return }
-        // 翻转表里的 .bottom 对应视觉视口顶部。
         tableView.scrollToRow(at: indexPath, at: .bottom, animated: animated)
     }
 
     // MARK: - UIScrollViewDelegate
 
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+    public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         isDraggingScrollView = true
         notifyScrollState(isUserInteracting: true)
     }
 
-    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+    public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         isDraggingScrollView = false
         flushPendingIfNeeded()
         if !decelerate {
@@ -373,13 +394,13 @@ final class InvertedTimelineViewController: UIViewController, UITableViewDelegat
         }
     }
 
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+    public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         isDraggingScrollView = false
         flushPendingIfNeeded()
         notifyScrollState(isUserInteracting: false)
     }
 
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+    public func scrollViewDidScroll(_ scrollView: UIScrollView) {
         notifyScrollState(isUserInteracting: isDraggingScrollView)
         checkOldestEdge(scrollView)
     }
@@ -387,15 +408,15 @@ final class InvertedTimelineViewController: UIViewController, UITableViewDelegat
     private func flushPendingIfNeeded() {
         guard !isDraggingScrollView,
               let rows = pendingRows,
-              pendingSessionId == currentSessionId else { return }
+              pendingContextId == currentContextId else { return }
         pendingRows = nil
-        pendingSessionId = nil
+        pendingContextId = nil
         commitRows(rows, reload: false, pinToBottom: false)
     }
 
     private func notifyScrollState(isUserInteracting: Bool) {
         let distanceFromBottom = max(0, tableView.contentOffset.y + tableView.adjustedContentInset.top)
-        let atBottom = ScrollFollowPolicy.isAtBottom(distanceFromBottom: distanceFromBottom)
+        let atBottom = distanceFromBottom <= bottomThreshold
         if isUserInteracting || lastReportedAtBottom != atBottom {
             lastReportedAtBottom = atBottom
             callbacks.onScrollState(atBottom, isUserInteracting)
@@ -426,48 +447,10 @@ final class InvertedTimelineViewController: UIViewController, UITableViewDelegat
         callbacks.onLongPress(windowPoint)
     }
 
-    func gestureRecognizer(
+    public func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
         true
-    }
-}
-
-private struct TimelineTopStatusRow: View {
-    let isLoadingOlder: Bool
-    let historyLoadFailed: Bool
-    let onRetry: () -> Void
-
-    var body: some View {
-        VStack(spacing: 8) {
-            if isLoadingOlder {
-                HStack(spacing: 6) {
-                    ProgressView().scaleEffect(0.7)
-                    Text(L10n.t("加载更早消息…"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 4)
-            }
-            if historyLoadFailed {
-                HStack(spacing: 8) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .foregroundStyle(.secondary)
-                    Text(L10n.t("更早的历史没加载出来"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 8)
-                    Button(L10n.t("重试"), action: onRetry)
-                        .font(.caption.weight(.semibold))
-                        .accessibilityIdentifier("retry-history")
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-        }
-        .padding(.bottom, 8)
     }
 }

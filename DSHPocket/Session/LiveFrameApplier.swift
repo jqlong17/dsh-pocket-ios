@@ -40,7 +40,7 @@ extension ConnectionModel {
             confirmInboxOutbox(in: records)
             recordDiagnostic("收到历史快照：\(history.count) 条消息")
             isLoadingConversation = false
-            if let conversation = activeConversation { noteLoadFinished(source: "follow", conversation: conversation) }
+            if let conversation = activeConversation { diagnostics.noteLoadFinished(source: "follow", conversation: conversation, model: self) }
             if messages.isEmpty { requestScrollToBottom() }
 
         case .message:

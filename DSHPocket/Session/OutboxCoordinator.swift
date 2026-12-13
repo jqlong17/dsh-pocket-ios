@@ -31,6 +31,39 @@ final class OutboxCoordinator {
     /// 输入栏上方的进度文案；全部补完由调用方清空。
     var flushNote: String?
 
+    /// 发送中态、当前在途任务与撤销恢复缓存（原散落在 ConnectionModel 上）。
+    var isSending = false
+    @ObservationIgnored var sendTask: Task<Void, Never>?
+    var pendingSendID: String?
+    var pendingSendRpcId: String?
+    var cancelledDraft = ""
+    var cancelledImages: [PocketDraftImage] = []
+    /// 引用一条消息后递增，用于让输入框自动聚焦。
+    var focusComposerTick = 0
+    /// 输入框上方显示的"正在引用"状态；发送时转成 DSH 原生 Markdown 引用块。
+    var pendingQuote: PendingQuote?
+
+    func beginSending(pendingId: String, rpcId: String?, draft: String, images: [PocketDraftImage]) {
+        pendingSendID = pendingId
+        pendingSendRpcId = rpcId
+        cancelledDraft = draft
+        cancelledImages = images
+        isSending = true
+    }
+
+    func finishSending(clearRpcId: Bool = true) {
+        isSending = false
+        pendingSendID = nil
+        if clearRpcId { pendingSendRpcId = nil }
+        cancelledDraft = ""
+        cancelledImages = []
+    }
+
+    func clearTracking(messageId: String, rpcId: String) {
+        if pendingSendID == messageId { pendingSendID = nil }
+        if pendingSendRpcId?.lowercased() == rpcId.lowercased() { pendingSendRpcId = nil }
+    }
+
     func loadIfNeeded() {
         guard !loaded else { return }
         loaded = true
@@ -116,5 +149,61 @@ final class OutboxCoordinator {
     func entry(rpcId: String) -> OutboxEntry? {
         let id = rpcId.lowercased()
         return entries.first { $0.id.lowercased() == id }
+    }
+
+    @MainActor
+    func add(
+        sessionId: String,
+        rpcId: String,
+        text: String,
+        images: [PocketDraftImage] = [],
+        recordDiagnostic: (String) -> Void
+    ) {
+        guard !text.isEmpty || !images.isEmpty else { return }
+        var stored: [OutboxAttachment] = []
+        if !images.isEmpty {
+            let bytes = images.reduce(0) { $0 + $1.data.count }
+            let withinMessage = OutboxAttachmentPolicy.canHold(imageCount: images.count, totalBytes: bytes)
+            let withinBudget = OutboxAttachmentPolicy.fits(currentTotalBytes: OutboxImageStore.totalBytes(), adding: bytes)
+            if withinMessage && withinBudget {
+                stored = OutboxImageStore.save(images, rpcId: rpcId)
+            } else {
+                recordDiagnostic("图片未排队：超出暂存上限（\(images.count) 张 / \(bytes) 字节）")
+            }
+        }
+        append(OutboxEntry(
+            id: rpcId.lowercased(),
+            sessionId: sessionId,
+            text: text,
+            createdAt: Date().timeIntervalSince1970,
+            attachments: stored
+        ))
+    }
+
+    @MainActor
+    func applyTransition(_ event: SendTransitionPolicy.EntryTransition, rpcId: String) {
+        update(rpcId: rpcId) { entry in
+            let current = SendTransitionPolicy.EntryFlags(
+                heldOffline: entry.heldOffline,
+                sendFailed: entry.sendFailed,
+                accepted: entry.accepted
+            )
+            guard let next = SendTransitionPolicy.transition(current, event: event) else { return nil }
+            entry.heldOffline = next.heldOffline
+            entry.sendFailed = next.sendFailed
+            entry.accepted = next.accepted
+            return entry
+        }
+    }
+
+    @MainActor
+    func applyFlags(to conversation: ConversationState, sessionId: String) {
+        loadIfNeeded()
+        for entry in entries where entry.sessionId == sessionId {
+            let id = entry.id.lowercased()
+            if entry.heldOffline { conversation.queuedRpcIds.insert(id) }
+            if entry.sendFailed { conversation.failedRpcIds.insert(id) }
+            if entry.accepted { conversation.ackedRpcIds.insert(id) }
+        }
     }
 }

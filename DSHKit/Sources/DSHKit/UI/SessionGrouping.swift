@@ -10,10 +10,31 @@ public enum SessionGrouping {
     public struct Item: Equatable, Sendable {
         public let sessionId: String
         public let cwd: String?
-        public init(sessionId: String, cwd: String?) {
+        /// 最后活跃时间戳（支持毫秒或秒，默认 0 保持原序）。
+        public let updatedAt: Double
+        public init(sessionId: String, cwd: String?, updatedAt: Double = 0) {
             self.sessionId = sessionId
             self.cwd = cwd
+            self.updatedAt = updatedAt
         }
+    }
+
+    /// 统一毫秒与秒两种时间戳格式，便于排序比较。
+    public static func normalizedTimestampMs(_ value: Double) -> Double {
+        guard value > 0 else { return 0 }
+        return value > 10_000_000_000 ? value : value * 1000
+    }
+
+    /// 按最后活跃时间降序稳定排序（相同时间戳保持原序）。
+    public static func sortedByRecentActivity(_ items: [Item]) -> [Item] {
+        items.enumerated()
+            .sorted { lhs, rhs in
+                let lt = normalizedTimestampMs(lhs.element.updatedAt)
+                let rt = normalizedTimestampMs(rhs.element.updatedAt)
+                if lt != rt { return lt > rt }
+                return lhs.offset < rhs.offset
+            }
+            .map(\.element)
     }
 
     public struct Group: Equatable, Sendable {
@@ -34,8 +55,9 @@ public enum SessionGrouping {
     ///   拖动会话列表的工作区分组后，这个参数让顺序与 DSH 桌面端一致。
     public static func groups(items: [Item], pinnedIds: [String],
                               directoryOrder: [String] = []) -> [Group] {
+        let sortedItems = sortedByRecentActivity(items)
         var result: [Group] = []
-        let byId = Dictionary(items.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
+        let byId = Dictionary(sortedItems.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
         let pinned = pinnedIds.compactMap { byId[$0] }
         if !pinned.isEmpty {
             result.append(Group(id: pinnedGroupId, folder: nil,
@@ -44,7 +66,7 @@ public enum SessionGrouping {
         let pinnedSet = Set(pinnedIds)
         var order: [String] = []
         var buckets: [String: [String]] = [:]
-        for item in items where !pinnedSet.contains(item.sessionId) {
+        for item in sortedItems where !pinnedSet.contains(item.sessionId) {
             let path = item.cwd?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let key = path.isEmpty ? otherGroupId : path
             if buckets[key] == nil {
@@ -53,14 +75,16 @@ public enum SessionGrouping {
             }
             buckets[key]?.append(item.sessionId)
         }
-        // 有显式顺序时按它排（未在列表里的目录按原出现顺序排在后面）。
+        // 有显式顺序时按它排（未在列表里的目录按最近活跃出现顺序排在后面）。
         var finalOrder = order
         if !directoryOrder.isEmpty {
             let rank = Dictionary(directoryOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+            let fallbackRank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
             finalOrder = order.sorted { lhs, rhs in
                 let l = rank[lhs] ?? Int.max
                 let r = rank[rhs] ?? Int.max
-                return l == r ? lhs < rhs : l < r
+                if l != r { return l < r }
+                return (fallbackRank[lhs] ?? Int.max) < (fallbackRank[rhs] ?? Int.max)
             }
         }
         for key in finalOrder {
@@ -70,12 +94,13 @@ public enum SessionGrouping {
         return result
     }
 
-    /// 展示顺序：置顶在前（按 pinnedIds 顺序），其余保持原顺序。
+    /// 展示顺序：置顶在前（按 pinnedIds 顺序），其余按最后活跃时间降序排列。
     public static func displayOrder(items: [Item], pinnedIds: [String]) -> [String] {
-        guard !pinnedIds.isEmpty else { return items.map(\.sessionId) }
-        let byId = Dictionary(items.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
+        let sortedItems = sortedByRecentActivity(items)
+        guard !pinnedIds.isEmpty else { return sortedItems.map(\.sessionId) }
+        let byId = Dictionary(sortedItems.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
         let pinned = pinnedIds.compactMap { byId[$0]?.sessionId }
         let pinnedSet = Set(pinnedIds)
-        return pinned + items.map(\.sessionId).filter { !pinnedSet.contains($0) }
+        return pinned + sortedItems.map(\.sessionId).filter { !pinnedSet.contains($0) }
     }
 }

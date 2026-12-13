@@ -25,7 +25,7 @@ extension ConnectionModel {
         remoteEventsTask?.cancel()
         remoteEventsTask = nil
         approvalInbox.clearAll()
-        guard connection.isConnected, !isDemoMode else { return }
+        guard connection.isConnected, !demo.isDemoMode else { return }
         remoteEventsTask = Task { [weak self] in
             guard let self else { return }
             await self.runRemoteEvents()
@@ -37,7 +37,7 @@ extension ConnectionModel {
     /// 独立于 `runLiveStream`：这条流挂了不影响对话实时同步，反之亦然。
     @MainActor
     func runRemoteEvents() async {
-        guard !isDemoMode else { return }
+        guard !demo.isDemoMode else { return }
         var retryDelay: Duration = .milliseconds(300)
         while !Task.isCancelled {
             guard connection.isConnected,

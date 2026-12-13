@@ -147,7 +147,7 @@ extension ConnectionModel {
 
     @MainActor
     func loadSessions(silently: Bool = false) async {
-        if isDemoMode { return }
+        if demo.isDemoMode { return }
         guard !sessionStore.isLoadingSessions else { return }
         if !silently { sessionStore.isLoadingSessions = true }
         defer { sessionStore.isLoadingSessions = false }
@@ -223,9 +223,14 @@ extension ConnectionModel {
     /// 拉列表并把归档/置顶写回 store（只读访问与解析在 SessionAPI）。
     func fetchSessions() async throws -> [PocketSession] {
         let listing = try await sessionAPI.fetchListing()
-        sessionStore.archivedSessionIds = listing.archived
-        sessionStore.pinnedSessionIds = listing.pinned
-        return listing.sessions
+        if let archived = listing.archived {
+            sessionStore.archivedSessionIds = archived
+        }
+        if let pinned = listing.pinned {
+            sessionStore.pinnedSessionIds = pinned
+        }
+        let archivedIds = sessionStore.archivedSessionIds
+        return listing.sessions.filter { !archivedIds.contains($0.sessionId) }
     }
 
     func fetchWorkspaceSessionFlags() async throws -> (archived: Set<String>, pinned: [String]) {

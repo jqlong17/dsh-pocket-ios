@@ -185,7 +185,7 @@ struct ConnectedView: View {
     var body: some View {
         VStack(spacing: 0) {
         List {
-            if model.isDemoMode && !hideDemoBanner {
+            if model.demo.isDemoMode && !hideDemoBanner {
                 Section {
                     HStack(spacing: 8) {
                         Image(systemName: "play.circle").foregroundStyle(.secondary)
@@ -194,7 +194,7 @@ struct ConnectedView: View {
                             Text(L10n.t("示例数据，未连接电脑")).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button(L10n.t("退出")) { model.exitDemoMode() }.font(.footnote)
+                        Button(L10n.t("退出")) { model.demo.exit(in: model) }.font(.footnote)
                     }
                 }
             }
@@ -248,40 +248,26 @@ struct ConnectedView: View {
                     .listRowSeparator(.hidden)
             }
             ForEach(filteredGroups) { group in
+                let collapsed = isCollapsed(group.id)
                 if !group.title.isEmpty {
-                    // 必须用 Button：onTapGesture 会吃掉 contextMenu 的长按（实测菜单不弹）。
-                    // 拖动已改为面板方案，不需要再为 drag 让路。
-                    Button {
-                        toggleGroup(group.id)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(group.title)
-                                // 使用 .footnote（默认 .small 档位下 12pt），低于会话标题（.body 15pt），避免主次倒挂。
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .textCase(nil)
-                                .layoutDebug("S3", text: LayoutDebug.font(.footnote))
-                            if isCollapsed(group.id) {
-                                Text("\(group.sessions.count)")
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
-                                    .layoutDebug("S5", text: LayoutDebug.font(.caption2))
-                            }
-                            Spacer(minLength: 0)
-                            Image(systemName: "chevron.down")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                                .rotationEffect(.degrees(isCollapsed(group.id) ? -90 : 0))
-                                .layoutDebug("S4", text: LayoutDebug.font(.caption2))
-                        }
-                        .contentShape(Rectangle())
-                        .layoutDebug("S1", text: LayoutDebug.font(.caption))
-                    }
-                    .buttonStyle(.plain)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 2, trailing: 20))
-                    .listRowSeparator(.hidden)
+                    let groupKind: WorkspaceGroupHeaderRow.Kind = group.isPinned
+                        ? .pinned
+                        : (group.id == SessionGrouping.otherGroupId ? .other : .workspace)
+                    WorkspaceGroupHeaderRow(
+                        title: group.title,
+                        sessionCount: group.sessions.count,
+                        kind: groupKind,
+                        isCollapsed: collapsed,
+                        hasApproval: group.sessions.contains { model.approvalInbox.hasPending(forSessionId: $0.sessionId) },
+                        hasRunning: group.sessions.contains(where: \.running),
+                        hasFinishedAwaiting: group.sessions.contains { model.finishedAwaitingSessionIds.contains($0.sessionId) },
+                        onTap: { toggleGroup(group.id) }
+                    )
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                    .listRowSeparator(.hidden, edges: .top)
+                    .listRowSeparator(.visible, edges: .bottom)
+                    .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] + 52 }
                     .listRowBackground(Color.clear)
-                    // 长按分组标题拖动调整工作区顺序。置顶组与「其他会话」不是工作区，不参与。
                     // 长按分组头 → 调整顺序（不用直接拖：List 行内的 drag/drop 与 tap/滚动冲突，实测不可用）。
                     .contextMenu {
                         if isWorkspaceGroup(group) {
@@ -293,7 +279,7 @@ struct ConnectedView: View {
                         }
                     }
                 }
-                if !isCollapsed(group.id) {
+                if !collapsed {
                 ForEach(group.sessions) { session in
                 let finishedAwaiting = model.finishedAwaitingSessionIds.contains(session.sessionId)
                 let needsApproval = model.approvalInbox.hasPending(forSessionId: session.sessionId)
@@ -346,6 +332,9 @@ struct ConnectedView: View {
                 }
                 .buttonStyle(.plain)
                 .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                .listRowSeparator(.hidden, edges: .top)
+                .listRowSeparator(.visible, edges: .bottom)
+                .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] + 52 }
                 .listRowBackground(isPinned ? PocketTheme.pinnedRowBackground : Color.clear)
                 // 整行读成一句：标题 + 状态（+ 置顶）。红绿点只是视觉，状态必须有文字。
                 .accessibilityElement(children: .ignore)
@@ -439,8 +428,8 @@ struct ConnectedView: View {
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 // 截图模式不显示「退出演示」——那是调试入口，不该进宣传图。
-                if model.isDemoMode, !DebugLaunch.storeShots {
-                    Button { model.exitDemoMode() } label: {
+                if model.demo.isDemoMode, !DebugLaunch.storeShots {
+                    Button { model.demo.exit(in: model) } label: {
                         Image(systemName: "xmark")
                     }
                     .accessibilityLabel(L10n.t("退出演示模式"))
