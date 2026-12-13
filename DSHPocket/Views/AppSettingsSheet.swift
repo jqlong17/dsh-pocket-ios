@@ -156,6 +156,9 @@ struct AppSettingsSheet: View {
                 await model.probeRunner.probeRound(addresses: model.savedEndpoints.map(\.address))
                 syncProbeSnapshot()
             }
+            Task {
+                await model.loadAgentPresets()
+            }
         }
         .navigationTitle(L10n.t("设置"))
         .navigationBarTitleDisplayMode(.inline)

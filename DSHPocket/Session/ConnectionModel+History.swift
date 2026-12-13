@@ -69,10 +69,18 @@ extension ConnectionModel {
             if !restored.isEmpty { conversation.draftImages = restored }
         }
         beginDiagnosticVisit(reusedMessages: isNewConversation ? 0 : conversation.messages.count)
+        let now = Date()
+        conversation.openTrace = SessionOpenTrace(
+            sessionId: session.sessionId,
+            title: session.displayTitle,
+            startedAt: now,
+            initialMessageCount: conversation.messages.count,
+            initialMemoryMB: Int(Diagnostics.memoryFootprintMB().rounded())
+        )
         // 加载态由策略决定：有缓存就直接显示内容，不再转圈等快照。
         // 顺序很关键：先把计时起点设好，再按策略收尾，否则 noteLoadFinished 会直接返回（踩过）。
         let openPlan = ConversationOpenPlan.make(cachedMessageCount: conversation.messages.count)
-        conversation.loadStartedAt = Date()
+        conversation.loadStartedAt = now
         conversation.loadTimingPending = true
         conversation.isLoadingConversation = !openPlan.skipLoadingState
         if openPlan.skipLoadingState, let source = openPlan.loadSource {

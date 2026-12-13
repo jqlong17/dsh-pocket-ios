@@ -586,5 +586,6 @@ extension ConnectionModel {
         sessionStore.archivedSessionIds = []
         liveConnection = .idle
         connection.isConnected = false
+        invalidateAgentPresets()
     }
 }

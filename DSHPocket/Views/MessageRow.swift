@@ -463,9 +463,11 @@ struct MessageRow: View {
                 .onGeometryChange(for: CGRect.self) { proxy in
                     proxy.frame(in: .global)
                 } action: { frame in
+                    guard !message.isStreaming else { return }
                     model.messageFrames[message.id] = frame
                 }
                 .onPreferenceChange(MarkdownRunFramesKey.self) { frames in
+                    guard !message.isStreaming else { return }
                     model.messageRunFrames[message.id] = frames
                 }
                 if !message.isUser { Spacer(minLength: BubbleWidthPolicy.assistantBubbleTrailingGap) }

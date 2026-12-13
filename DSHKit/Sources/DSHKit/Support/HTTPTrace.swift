@@ -104,7 +104,7 @@ public final class HTTPTrace: @unchecked Sendable {
 
     public static let clock: DateFormatter = {
         let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
+        formatter.dateFormat = "HH:mm:ss.SSS"
         return formatter
     }()
 }

@@ -16,7 +16,7 @@ import UserNotifications
 
 
 /// 一轮失败的原因，插在对应对话后面。
-struct TurnFailureNotice: Identifiable, Equatable {
+struct TurnFailureNotice: Identifiable, Equatable, Hashable {
     let sequence: Int
     let message: String
     let code: String?

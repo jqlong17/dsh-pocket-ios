@@ -108,6 +108,22 @@ extension AppSettingsSheet {
         .settingsPlainRowInsets()
 
         NavigationLink {
+            AgentPresetSettingsView(model: model)
+        } label: {
+            SettingsNavRow(
+                title: L10n.t("对话模式"),
+                icon: "sparkles",
+                iconColor: .mint,
+                value: agentPresetSummary
+            )
+        }
+        .disabled(!model.canConfigureAgentPresets)
+        .opacity(model.canConfigureAgentPresets ? 1 : 0.45)
+        .settingsRowSeparatorInset()
+        .settingsPlainRowInsets()
+        .accessibilityIdentifier("settings-agent-preset-row")
+
+        NavigationLink {
             AlertsAndSendSettingsView(model: model)
         } label: {
             SettingsNavRow(
@@ -190,5 +206,11 @@ extension AppSettingsSheet {
 
     private var busyEnterSummary: String {
         model.busyEnterPreference == .steer ? L10n.t("插话发送") : L10n.t("排队发送")
+    }
+
+    private var agentPresetSummary: String? {
+        guard model.canConfigureAgentPresets,
+              let preset = model.agentPresets.defaultPreset else { return nil }
+        return AgentPresetCopy.title(for: preset)
     }
 }

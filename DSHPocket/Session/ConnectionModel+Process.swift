@@ -113,8 +113,8 @@ extension ConnectionModel {
         for record in records {
             switch record {
             case .step(let step):
-                // 精简模式不上屏过程；只保留问答调用（卡片需要）。
-                guard showToolProcess || step.isQuestionCall else { continue }
+                // 精简模式不上屏过程；问答调用与回合边界（turn/start, turn/end）必须保留。
+                guard showToolProcess || step.isQuestionCall || step.isTurnBoundary else { continue }
                 applyStep(step)
             case .title(_, let title):
                 if !title.isEmpty { updateSessionTitle(title) }

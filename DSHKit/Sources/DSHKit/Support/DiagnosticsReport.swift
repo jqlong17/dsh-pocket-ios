@@ -132,11 +132,11 @@ public struct DiagnosticsReport: Sendable {
         return formatter.string(from: date)
     }
 
-    /// 事件行：`HH:mm:ss  text`。时间列固定，方便扫读。
+    /// 事件行：`HH:mm:ss.SSS  text`。毫秒级时间列，便于对齐进页与重连瞬间。
     public static func eventLine(at date: Date, text: String) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "HH:mm:ss"
+        formatter.dateFormat = "HH:mm:ss.SSS"
         return "\(formatter.string(from: date))  \(text)"
     }
 

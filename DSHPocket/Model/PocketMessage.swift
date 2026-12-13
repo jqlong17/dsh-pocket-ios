@@ -25,6 +25,8 @@ struct PocketMessage: Identifiable {
     let text: String
     let isUser: Bool
     let isPending: Bool
+    /// 实时流式输出中的临时助手消息（落库后由持久化消息无缝替换）。
+    var isStreaming: Bool = false
     /// 待发消息在会话里的显示排序位置（发送时刻最后一条已确认消息的 sequence）。
     var localSortKey: Int? = nil
     /// 本地发送顺序（毫秒时间戳）。同一位置有多条待发时靠它保持先发先显，
@@ -76,6 +78,20 @@ struct PocketMessage: Identifiable {
         self.images = images
         self.localImages = []
         self.rpcId = RPCId.normalized(rpcId)
+    }
+
+    init(streamingAttemptId: String, text: String, turn: Int?) {
+        self.id = "streaming-\(streamingAttemptId)"
+        self.sequence = Int.max - 1
+        self.turn = turn
+        self.kind = "assistant/stream"
+        self.text = text
+        self.isUser = false
+        self.isPending = false
+        self.isStreaming = true
+        self.images = []
+        self.localImages = []
+        self.rpcId = nil
     }
 
     init?(record: [String: Any]) {

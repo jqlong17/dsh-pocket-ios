@@ -58,6 +58,11 @@ extension ConnectionModel {
             ("Has more", s.hasMore ? "yes" : "no"),
             ("Load", s.loadMs.map { "\($0) ms via \(s.loadSource ?? "unknown")" } ?? DiagnosticsReport.missing)
         ] : [("Title", DiagnosticsReport.missing)]))
+        if var trace = activeConversation?.openTrace {
+            trace.observeMemory(mb: breakdown.footprintMB)
+            activeConversation?.openTrace = trace
+            sections.append(.init("Transition", trace.reportRows()))
+        }
         // 最近请求：连不上时，这一节能看出 App 到底发了什么、拿到什么状态码。
         // 与服务端插件的 access 日志配合，能对齐「请求有没有到、为什么被拒」。
         let traces = HTTPTrace.shared.snapshot().suffix(10)
@@ -423,9 +428,12 @@ extension ConnectionModel {
    func noteLoadFinished(source: String, conversation: ConversationState) {
         guard conversation.loadTimingPending, let started = conversation.loadStartedAt else { return }
         conversation.loadTimingPending = false
-        let ms = Int(Date().timeIntervalSince(started) * 1000)
+        let now = Date()
+        let ms = Int(now.timeIntervalSince(started) * 1000)
         conversation.lastLoadMs = ms
         conversation.lastLoadSource = source
+        conversation.openTrace?.markSettled(source: source, at: now)
+        conversation.openTrace?.observeMemory(mb: Int(Diagnostics.memoryFootprintMB().rounded()))
         recordDiagnostic("会话加载 \(ms) ms source=\(source) 消息=\(conversation.messages.count) 过程=\(conversation.steps.count)")
         captureDiagnosticSample(enterMs: ms)
         diagnostics.setEnterMsForOpenVisit(ms)

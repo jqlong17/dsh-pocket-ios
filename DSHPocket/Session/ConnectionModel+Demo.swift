@@ -51,6 +51,7 @@ extension ConnectionModel {
         messages = []
         steps = []
         liveConnection = .demo
+        agentPresets.seedDemo()
 #if DEBUG
         let shotList = DebugLaunch.storeShots ? Self.storeShotSessions : Self.demoSessionList
         if let id = DebugLaunch.sessionId, let session = shotList.first(where: { $0.sessionId == id }) {
@@ -70,6 +71,7 @@ extension ConnectionModel {
         sessionStore.sessions = []
         draftImages = []
         liveConnection = .idle
+        invalidateAgentPresets()
     }
 
     @MainActor

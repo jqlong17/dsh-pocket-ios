@@ -298,7 +298,11 @@ struct ConnectedView: View {
                 let finishedAwaiting = model.finishedAwaitingSessionIds.contains(session.sessionId)
                 let needsApproval = model.approvalInbox.hasPending(forSessionId: session.sessionId)
                 let isPinned = model.sessionStore.pinnedSessionIds.contains(session.sessionId)
-                NavigationLink(value: session) {
+                Button {
+                    // 同步预激活会话状态再推页，确保首帧即有缓存内容、彻底消灭首帧白屏。
+                    model.open(session)
+                    model.sessionStore.navigationPath.append(session)
+                } label: {
                     HStack(spacing: 12) {
                         Image(systemName: needsApproval ? "exclamationmark.shield.fill" : (session.running ? "ellipsis.bubble.fill" : (finishedAwaiting ? "bell.badge.fill" : "bubble.left")))
                             .font(.body)
@@ -332,11 +336,16 @@ struct ConnectedView: View {
                         } else if finishedAwaiting {
                             Circle().fill(.red).frame(width: 7, height: 7)
                         }
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
                     }
+                    .contentShape(Rectangle())
                     // S6 = 会话行整体。
                     .layoutDebug("S6", gap: "上下 8pt", text: LayoutDebug.font(.body))
-                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
                 }
+                .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
                 .listRowBackground(isPinned ? PocketTheme.pinnedRowBackground : Color.clear)
                 // 整行读成一句：标题 + 状态（+ 置顶）。红绿点只是视觉，状态必须有文字。
                 .accessibilityElement(children: .ignore)
@@ -535,25 +544,22 @@ struct ConnectedView: View {
             if !didAutoOpen, let id = DebugLaunch.sessionId,
                let session = model.sessionStore.sessions.first(where: { $0.sessionId == id }) {
                 didAutoOpen = true
+                model.open(session)
                 model.sessionStore.navigationPath = [session]
             }
 #endif
         }
     }
 
-    /// 点 + ：先读工作区再弹选择器。
-    ///
-    /// 读列表失败不阻断：选择器会显示「没读到工作区」并允许直接创建（落默认工作区）。
     /// 打开排序面板：按会话列表当前的分组顺序传入，用户看到的就是现在的样子。
     private func openWorkspaceReorder() {
         let orderedPaths = filteredGroups.filter { !$0.isPinned }.map(\.id)
         let byPath = Dictionary(model.workspaces.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
-        reorderOptions = orderedPaths.compactMap { byPath[$0] } + model.workspaces.filter { w in
-            !orderedPaths.contains(w.path)
-        }
+        reorderOptions = orderedPaths.compactMap { byPath[$0] } + model.workspaces.filter { !orderedPaths.contains($0.path) }
         showsWorkspaceReorder = true
     }
 
+    /// 点 + ：先读工作区再弹选择器；读列表失败不阻断，允许直接创建到默认工作区。
     private func openWorkspacePicker() {
         showsWorkspacePicker = true
         isLoadingWorkspaces = true
@@ -569,28 +575,20 @@ struct ConnectedView: View {
         }
     }
 
-    /// 选择器默认勾选哪一项。
-    ///
-    /// 直接取排序后的第一项：`orderedForPicker` 保证默认工作区在第一位，
-    /// 所以不需要再依赖 `defaultWorkspaceId` 是否取到（它来自另一个 RPC，可能失败）。
-    /// 曾经因为 `defaultWorkspaceId` 为空而走不到「勾选默认工作区」分支，实测未勾选。
+    /// 选择器默认勾选排序后第一项（`orderedForPicker` 保证默认工作区在首位，避免依赖独立 RPC）。
     private var selectedWorkspaceIdForPicker: String? {
         WorkspaceParsing.orderedForPicker(workspaceOptions, defaultId: defaultWorkspaceId).first?.workspaceId
     }
 
     /// 该分组是不是一个真实工作区（置顶组和「其他会话」不是）。
     private func isWorkspaceGroup(_ group: ConnectionModel.SessionGroup) -> Bool {
-        !group.isPinned
-            && group.id != SessionGrouping.otherGroupId
-            && model.workspaces.contains { $0.path == group.id }
+        !group.isPinned && group.id != SessionGrouping.otherGroupId && model.workspaces.contains { $0.path == group.id }
     }
 
-    /// 把一个工作区拖到另一个工作区之前。
-    ///
-    /// 分组 id 是 cwd 路径，`workspace/insertBefore` 要的是 workspaceId，这里做一次映射。
+    /// 把一个工作区拖到另一个工作区之前（将分组 cwd 路径映射为 workspaceId）。
     private func handleWorkspaceDrop(from: String, to: String) {
-        guard from != to else { return }
-        guard let fromWorkspace = model.workspaces.first(where: { $0.path == from }),
+        guard from != to,
+              let fromWorkspace = model.workspaces.first(where: { $0.path == from }),
               let toWorkspace = model.workspaces.first(where: { $0.path == to }) else { return }
         Task { await model.moveWorkspace(fromWorkspace.workspaceId, before: toWorkspace.workspaceId) }
     }

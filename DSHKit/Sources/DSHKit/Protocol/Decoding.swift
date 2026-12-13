@@ -232,4 +232,23 @@ public enum DSHDecoding {
             return nil
         }
     }
+
+    /// 从 `session/follow` 的 `snapshot` 帧里还原重连时尚未落库的流式文本（`assistantStream.activeAttempt`）。
+    public static func activeAttemptSnapshot(fromSnapshotValue value: [String: Any]) -> (attemptId: String, turn: Int, text: String)? {
+        guard let stream = value["assistantStream"] as? [String: Any],
+              let active = stream["activeAttempt"] as? [String: Any],
+              let attemptId = active["attemptId"] as? String,
+              !attemptId.isEmpty else { return nil }
+        let turn = (active["turn"] as? NSNumber)?.intValue ?? 0
+        let records = active["stream"] as? [[String: Any]] ?? []
+        var text = ""
+        for record in records {
+            let chunk = (record["chunk"] as? [String: Any]) ?? record
+            if chunk["type"] as? String == "text-delta",
+               let piece = chunk["text"] as? String {
+                text += piece
+            }
+        }
+        return (attemptId, turn, text)
+    }
 }

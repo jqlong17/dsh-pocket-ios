@@ -127,6 +127,17 @@ public enum DSHStepEvent: Equatable, Sendable {
         return false
     }
 
+    /// 是否是回合边界事件（`turn/start` 或 `turn/end`）。
+    ///
+    /// 精简模式下绝对不能过滤回合边界，否则重连或快照回放会丢掉 `turn/end`，
+    /// 导致底部状态栏永久卡在「深度求索中」。
+    public var isTurnBoundary: Bool {
+        switch self {
+        case .turnStart, .turnEnd: return true
+        case .toolCall, .toolResult: return false
+        }
+    }
+
     /// 事件在会话里的序号。分页按序号切时用得到。
     public var sequence: Int {
         switch self {
@@ -134,6 +145,17 @@ public enum DSHStepEvent: Equatable, Sendable {
         case .toolResult(let seq, _, _, _, _, _): return seq
         case .turnStart(let seq, _): return seq
         case .turnEnd(let seq, _, _): return seq
+        }
+    }
+
+    var sortSeq: Int { sequence }
+
+    var tag: String {
+        switch self {
+        case .toolCall: return "call"
+        case .toolResult: return "result"
+        case .turnStart: return "turnStart"
+        case .turnEnd: return "turnEnd"
         }
     }
 }

@@ -128,6 +128,7 @@ extension ConnectionModel {
     func invalidateModelCatalog() {
         modelGroups = []
         selectedModelLabel = nil
+        invalidateAgentPresets()
         recordDiagnostic("模型清单已失效（切换机器）")
     }
 

@@ -261,18 +261,33 @@ public actor SessionSyncCoordinator {
 
     func handleFrame(_ data: Data) async throws {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        if let frame = DSHDecoding.streamFrame(fromJSON: json) {
-            if case .textDelta(let attemptId, _, let text) = frame {
-                emit(.assistantDelta(attemptId: attemptId, text: text))
+        let value = (json["value"] as? [String: Any]) ?? json
+        if let frame = DSHDecoding.streamFrame(fromJSON: value) {
+            switch frame {
+            case .start(let attemptId, let turn, _):
+                emit(.assistantStreamStart(attemptId: attemptId, turn: turn))
+            case .textDelta(let attemptId, _, let text):
+                if !text.isEmpty {
+                    emit(.assistantDelta(attemptId: attemptId, text: text))
+                }
+            case .end(let attemptId, _):
+                emit(.assistantStreamEnd(attemptId: attemptId))
+            case .other:
+                break
             }
             return
         }
-        let value = (json["value"] as? [String: Any]) ?? json
         if value["type"] as? String == "snapshot" {
             let records = value["records"] as? [[String: Any]] ?? []
             let page = DSHDecoding.page(fromValue: ["records": records,
                                                    "hasMore": value["hasMore"] as? Bool ?? false])
             applyPage(page, emitSnapshot: !emittedSnapshot)
+            if let active = DSHDecoding.activeAttemptSnapshot(fromSnapshotValue: value) {
+                emit(.assistantStreamStart(attemptId: active.attemptId, turn: active.turn))
+                if !active.text.isEmpty {
+                    emit(.assistantDelta(attemptId: active.attemptId, text: active.text))
+                }
+            }
             return
         }
         guard let event = value["event"] as? [String: Any] else { return }
@@ -280,22 +295,27 @@ public actor SessionSyncCoordinator {
     }
 
     /// 只合并，不发射——连续取多页时用，最后统一发一次快照，避免中途的半截列表。
-    private func mergePage(_ page: DSHSessionPage) {
+    @discardableResult
+    private func mergePage(_ page: DSHSessionPage) -> [DSHStepEvent] {
+        var addedSteps: [DSHStepEvent] = []
         for record in page.records {
             switch record {
             case .message(let message): mergeMessage(message)
             case .step(let step):
-                // 精简模式不保留过程步骤；问答调用除外（它是需要用户操作的卡片）。
-                guard config.historyIncludesSteps || step.isQuestionCall else { continue }
-                mergeStep(step)
+                // 精简模式不保留过程步骤；问答调用与回合边界（turn/start, turn/end）必须保留。
+                guard config.historyIncludesSteps || step.isQuestionCall || step.isTurnBoundary else { continue }
+                if mergeStep(step) {
+                    addedSteps.append(step)
+                }
             case .title(let seq, let title): emit(.title(seq: seq, title: title))
             case .unknown: break
             }
         }
+        return addedSteps
     }
 
     private func applyPage(_ page: DSHSessionPage, emitSnapshot: Bool) {
-        mergePage(page)
+        let addedSteps = mergePage(page)
         if emitSnapshot {
             emittedSnapshot = true
             hasMoreOlder = page.hasMore
@@ -304,6 +324,10 @@ public actor SessionSyncCoordinator {
                            hasMore: page.hasMore))
         } else {
             emit(.messages(messages.sorted { $0.sequence < $1.sequence }))
+            // 补拉历史或重连快照必须按序补发新增的回合边界/步骤，避免吞掉 turn/end 导致永久卡在生成中。
+            for step in addedSteps.sorted(by: { $0.sortSeq < $1.sortSeq }) {
+                emit(.step(step))
+            }
         }
     }
 
@@ -351,16 +375,12 @@ public actor SessionSyncCoordinator {
         }
     }
 
-    private func mergeStep(_ step: DSHStepEvent) {
-        let seq: Int
-        switch step {
-        case .toolCall(let s, _, _, _, _, _): seq = s
-        case .toolResult(let s, _, _, _, _, _): seq = s
-        case .turnStart(let s, _): seq = s
-        case .turnEnd(let s, _, _): seq = s
-        }
-        guard !steps.contains(where: { $0.sortSeq == seq && $0.tag == step.tag }) else { return }
+    @discardableResult
+    private func mergeStep(_ step: DSHStepEvent) -> Bool {
+        let seq = step.sequence
+        guard !steps.contains(where: { $0.sortSeq == seq && $0.tag == step.tag }) else { return false }
         steps.append(step)
+        return true
     }
 
     private func setState(_ newState: SyncConnectionState) {
@@ -370,24 +390,5 @@ public actor SessionSyncCoordinator {
 
     private func emit(_ update: SessionUpdate) {
         continuation.yield(update)
-    }
-}
-
-extension DSHStepEvent {
-    var sortSeq: Int {
-        switch self {
-        case .toolCall(let s, _, _, _, _, _), .toolResult(let s, _, _, _, _, _),
-             .turnStart(let s, _), .turnEnd(let s, _, _):
-            return s
-        }
-    }
-
-    var tag: String {
-        switch self {
-        case .toolCall: return "call"
-        case .toolResult: return "result"
-        case .turnStart: return "turnStart"
-        case .turnEnd: return "turnEnd"
-        }
     }
 }

@@ -300,22 +300,10 @@ extension ConnectionModel {
             liveConnection = Self.appConnectionState(from: state)
             if case .connected = state { conversationError = nil }
         case .snapshot(let dshMessages, let dshSteps, let hasMore):
-            // 快照也是一次「收到数据」，要计入实时帧信号。
-            // 否则打开会话后 Live Signal 显示 0 帧 / 83 秒，看起来像实时流断了
-            // （真机实测踩过：这个会话明明刚加载过快照）。
             recordLiveFrameArrival()
-            // 先结算「已回答」再重放步骤：否则 tool/call 会把答过的问题重新抬成卡片
-            // （2026-11-24 真机反馈：回答完退出再进，卡片又弹出来）。
+            conversation.clearStreaming()
             mergeMessages(settleQuestionReplies(in: dshMessages).map(Self.pocketMessage(from:)))
             for step in dshSteps { applyDSHStep(step, historical: true) }
-            // 快照到达时总是允许上滑试一次。
-            //
-            // 三个坑叠在一起，导致这个开关一直是 false、上滑永远不触发（2026-11-22）：
-            //   1. 这里曾写死 false（旧决策「不做上滑历史」）；
-            //   2. 服务端 hasMore 实测不可靠（10357 条的会话回 false）；
-            //   3. 「不满页就判定到底」也不成立（请求 24 条只回 13 条）。
-            // 结论：不要用任何服务端字段决定「能不能翻」，改成
-            // 「这一页有没有真的取到更早的消息」——没有才算到底（见 loadOlder）。
             _ = hasMore
             hasMoreOlder = true
             isLoadingConversation = false
@@ -324,6 +312,9 @@ extension ConnectionModel {
             requestScrollToBottom()
         case .messages(let dshMessages):
             let beforeCount = messages.count
+            if dshMessages.contains(where: { !$0.isUser }) {
+                conversation.clearStreaming()
+            }
             mergeMessages(settleQuestionReplies(in: dshMessages).map(Self.pocketMessage(from:)))
             isLoadingConversation = false
             if isLoadingOlder {
@@ -359,8 +350,16 @@ extension ConnectionModel {
             applyDSHStep(step)
         case .title(_, let title):
             updateSessionTitle(title)
-        case .assistantDelta:
-            break
+        case .assistantStreamStart(let attemptId, let turn):
+            recordLiveFrameArrival()
+            conversation.applyStreamStart(attemptId: attemptId, turn: turn)
+            isTurnRunning = true
+            if turnStartedAt == nil { turnStartedAt = Date() }
+        case .assistantDelta(let attemptId, let text):
+            recordLiveFrameArrival()
+            conversation.applyStreamDelta(attemptId: attemptId, delta: text)
+        case .assistantStreamEnd(let attemptId):
+            conversation.applyStreamEnd(attemptId: attemptId)
         case .baselineLoaded:
             conversation.historyLoadFailed = false
             recordDiagnostic("历史基线已加载（\(messages.count) 条）")
@@ -423,14 +422,21 @@ extension ConnectionModel {
             }
         case .turnStart(let sequence, let turn):
             if !turnStarts.contains(sequence) { turnStarts.append(sequence) }
-            isTurnRunning = true
-            if turnStartedAt == nil { turnStartedAt = Date() }
+            // 防止历史重放或重连快照里的旧 turn/start 把已结束的回合复活为「运行中」。
+            let alreadyEnded = (activeConversation?.endedTurnNumbers.contains(turn) == true)
+                || turnEnds.contains(where: { $0 > sequence })
+            if !alreadyEnded {
+                isTurnRunning = true
+                if turnStartedAt == nil { turnStartedAt = Date() }
+            }
             if let pendingTurn = activeConversation?.pendingQuestionTurn, turn > pendingTurn {
                 clearPendingQuestion()
             }
-            Task { await activeConversation?.coordinator?.setExpectingActivity(true) }
+            if !alreadyEnded {
+                Task { await activeConversation?.coordinator?.setExpectingActivity(true) }
+            }
         case .turnEnd(let sequence, let turn, let failure):
-            // 这一轮结束了：同轮里还没收到结果的步骤（例如被中断的提问）不能再显示进行时。
+            activeConversation?.clearStreaming()
             markUnfinishedStepsEnded(turn: turn)
             recordTurnFailure(sequence: sequence, failure: failure)
             activeConversation?.endedTurnNumbers.insert(turn)

@@ -146,7 +146,11 @@ function extractToolText(update) {
   return '';
 }
 
-export function buildDesktopContinuationContext(events = [], { title = '', maxMessages = 16, maxChars = 12000 } = {}) {
+const CONTINUATION_HEADER = '[Antigravity 桌面端会话上下文接续]';
+const DELTA_SYNC_HEADER = '[Antigravity 桌面端新增进展同步]';
+const USER_LATEST_MARKER = '\n\n[用户最新消息]\n';
+
+function formatDesktopTurns(events = [], { maxMessages = 16, maxChars = 12000 } = {}) {
   const turns = [];
   for (const evt of Array.isArray(events) ? events : []) {
     if (evt?.type !== 'user/message' && evt?.type !== 'assistant/message') continue;
@@ -158,26 +162,128 @@ export function buildDesktopContinuationContext(events = [], { title = '', maxMe
     turns.push({ role: evt.type === 'user/message' ? '用户' : '助手', text: trimmed });
   }
   const recent = turns.slice(-Math.max(1, maxMessages));
+  let budget = Math.max(1000, maxChars);
+  const chosen = [];
+  for (let i = recent.length - 1; i >= 0; i -= 1) {
+    const entry = `[${recent[i].role}] ${recent[i].text}`;
+    if (entry.length > budget && chosen.length > 0) break;
+    chosen.unshift(entry.slice(0, budget));
+    budget -= entry.length + 2;
+    if (budget <= 0) break;
+  }
+  return chosen;
+}
+
+export function stripInjectedDesktopContext(text) {
+  if (typeof text !== 'string') return '';
+  if (!text.startsWith(CONTINUATION_HEADER) && !text.startsWith(DELTA_SYNC_HEADER)) {
+    return text;
+  }
+  const idx = text.lastIndexOf(USER_LATEST_MARKER);
+  if (idx < 0) return text;
+  return text.slice(idx + USER_LATEST_MARKER.length).trim();
+}
+
+export function buildDesktopContinuationContext(events = [], { title = '', maxMessages = 16, maxChars = 12000 } = {}) {
   const lines = [
-    '[Antigravity 桌面端会话上下文接续]',
+    CONTINUATION_HEADER,
     title ? `会话标题：${title}` : '',
     '说明：用户此前在电脑端 Antigravity 进行了以下对话，现从手机端继续同一话题。请直接承接上下文回答，不要重复自我介绍或假装不记得前文。'
   ].filter(Boolean);
 
-  if (recent.length > 0) {
-    lines.push('', '<近期对话历史>');
-    let budget = Math.max(1000, maxChars - lines.join('\n').length);
-    const chosen = [];
-    for (let i = recent.length - 1; i >= 0; i -= 1) {
-      const entry = `[${recent[i].role}] ${recent[i].text}`;
-      if (entry.length > budget && chosen.length > 0) break;
-      chosen.unshift(entry.slice(0, budget));
-      budget -= entry.length + 2;
-      if (budget <= 0) break;
-    }
-    lines.push(...chosen);
+  const chosen = formatDesktopTurns(events, {
+    maxMessages,
+    maxChars: Math.max(1000, maxChars - lines.join('\n').length)
+  });
+  if (chosen.length > 0) {
+    lines.push('', '<近期对话历史>', ...chosen);
   }
   return lines.join('\n');
+}
+
+export function buildDesktopDeltaContext(newEvents = [], { title = '', maxMessages = 16, maxChars = 10000 } = {}) {
+  const headerLines = [
+    DELTA_SYNC_HEADER,
+    title ? `会话标题：${title}` : '',
+    '说明：在你上次回复之后，用户又在 Mac 桌面端继续进行了以下对话。请结合这些最新进展回答用户接下来的消息。'
+  ].filter(Boolean);
+
+  const chosen = formatDesktopTurns(newEvents, {
+    maxMessages,
+    maxChars: Math.max(1000, maxChars - headerLines.join('\n').length)
+  });
+  if (chosen.length === 0) return '';
+  return [...headerLines, '', '<桌面端新增对话>', ...chosen].join('\n');
+}
+
+function groupEventsByTurn(events = [], origin = 0) {
+  const groups = [];
+  let current = null;
+  let lastStartTime = 0;
+  for (const evt of Array.isArray(events) ? events : []) {
+    const turn = Number(evt?.data?.turn) || 0;
+    const rawTime = Number(evt?.time);
+    const time = Number.isFinite(rawTime) && rawTime > 0 ? rawTime : lastStartTime;
+    const isNewGroup = !current
+      || (turn > 0 && current.srcTurn > 0 && turn !== current.srcTurn)
+      || (evt?.type === 'user/message' && current.events.length > 0 && current.hasUser);
+    if (isNewGroup) {
+      const startTime = Math.max(lastStartTime, time);
+      lastStartTime = startTime;
+      current = {
+        origin,
+        srcTurn: turn,
+        startTime,
+        hasUser: evt?.type === 'user/message',
+        events: [evt]
+      };
+      groups.push(current);
+    } else {
+      if (evt?.type === 'user/message') current.hasUser = true;
+      current.events.push(evt);
+    }
+  }
+  return groups;
+}
+
+function mergeChronologicalEvents(desktopEvents = [], acpEvents = []) {
+  if (!Array.isArray(acpEvents) || acpEvents.length === 0) {
+    const events = [...desktopEvents];
+    const maxTurn = events.reduce((max, e) => Math.max(max, Number(e?.data?.turn) || 0), 0);
+    return { events, nextSeq: events.length, maxTurn };
+  }
+  const desktopGroups = groupEventsByTurn(desktopEvents, 0);
+  const acpGroups = groupEventsByTurn(acpEvents, 1);
+  const merged = [];
+  let i = 0;
+  let j = 0;
+  while (i < desktopGroups.length && j < acpGroups.length) {
+    if (desktopGroups[i].startTime <= acpGroups[j].startTime) {
+      merged.push(desktopGroups[i]);
+      i += 1;
+    } else {
+      merged.push(acpGroups[j]);
+      j += 1;
+    }
+  }
+  while (i < desktopGroups.length) { merged.push(desktopGroups[i]); i += 1; }
+  while (j < acpGroups.length) { merged.push(acpGroups[j]); j += 1; }
+
+  const events = [];
+  let nextSeq = 0;
+  let turnNum = 0;
+  for (const grp of merged) {
+    turnNum += 1;
+    for (const evt of grp.events) {
+      nextSeq += 1;
+      events.push({
+        ...evt,
+        seq: nextSeq,
+        data: { ...(evt.data ?? {}), turn: turnNum }
+      });
+    }
+  }
+  return { events, nextSeq, maxTurn: turnNum };
 }
 
 function mapAcpToolCall(update) {
@@ -341,24 +447,40 @@ export function createAcpSessionStore(opts = {}) {
   const desktopToAcp = new Map(); // desktop:<convId> | desktop-draft:<id> -> backing acpSessionId
   const desktopContinuationActive = new Set(); // desktop sessionIds currently being continued (before newSession returns)
   const desktopSeqFloors = new Map(); // desktop sessionId -> persisted maxSeq watermark (prevents seq reset on restart)
+  const desktopSyncedEventCounts = new Map(); // desktop sessionId -> desktop transcript event count already synced into ACP
+  const desktopMirroredEventCounts = new Map(); // desktop sessionId -> desktop transcript event count already mirrored into in-memory timeline
+  const desktopBindingUpdatedAt = new Map(); // desktop sessionId -> persisted updatedAt fallback for legacy bindings without cursor
   const loadedAcpSessions = new Set(); // ACP sessionIds already created or loadSession'd in current agy process
   const acpToUiSession = new Map(); // backing acpSessionId -> desktop:<convId> | desktop-draft:<id>
   const desktopModelOverrides = new Map(); // desktop sessionId -> modelId selected before continuation
   const sessionQueues = new Map(); // uiSessionId -> Promise<void> (serial per-session execution)
   const pendingTurnCounts = new Map(); // uiSessionId -> queued + active turn count
   const timelineListeners = new Set();
+  const streamListeners = new Set();
   const workspaceListeners = new Set();
 
-  const saveDesktopBindings = () => {
+  const saveDesktopBindings = (touchedSessionId = null) => {
     if (!bindingsFile) return;
     try {
       mkdirSync(dirname(bindingsFile), { recursive: true });
+      const now = Date.now();
+      if (touchedSessionId) {
+        desktopBindingUpdatedAt.set(touchedSessionId, now);
+      }
       const payload = {};
       for (const [deskId, acpId] of desktopToAcp.entries()) {
         const tlSeq = timelines.get(deskId)?.seq ?? 0;
         const floor = Math.max(tlSeq, desktopSeqFloors.get(deskId) ?? 0);
         desktopSeqFloors.set(deskId, floor);
-        payload[deskId] = { acpSessionId: acpId, maxSeq: floor, updatedAt: Date.now() };
+        const existingUpdatedAt = desktopBindingUpdatedAt.get(deskId);
+        const updatedAt = Number.isFinite(existingUpdatedAt) && existingUpdatedAt > 0 ? existingUpdatedAt : now;
+        desktopBindingUpdatedAt.set(deskId, updatedAt);
+        const rec = { acpSessionId: acpId, maxSeq: floor, updatedAt };
+        const syncedCount = desktopSyncedEventCounts.get(deskId);
+        if (Number.isInteger(syncedCount) && syncedCount >= 0) {
+          rec.syncedDesktopEventCount = syncedCount;
+        }
+        payload[deskId] = rec;
       }
       writeFileSync(bindingsFile, JSON.stringify(payload, null, 2), 'utf8');
     } catch { /* best-effort persistence */ }
@@ -375,6 +497,11 @@ export function createAcpSessionStore(opts = {}) {
           acpToUiSession.set(acpId, deskId);
           const savedMaxSeq = Number(rec?.maxSeq) || 0;
           if (savedMaxSeq > 0) desktopSeqFloors.set(deskId, savedMaxSeq);
+          if (Number.isInteger(rec?.syncedDesktopEventCount) && rec.syncedDesktopEventCount >= 0) {
+            desktopSyncedEventCounts.set(deskId, rec.syncedDesktopEventCount);
+          }
+          const savedUpdatedAt = Number(rec?.updatedAt) || 0;
+          if (savedUpdatedAt > 0) desktopBindingUpdatedAt.set(deskId, savedUpdatedAt);
         }
       }
     } catch { /* ignore malformed bindings file */ }
@@ -383,6 +510,48 @@ export function createAcpSessionStore(opts = {}) {
   const resolveDesktopTargetId = (sessionId) => {
     if (draftToRealDesktop.has(sessionId)) return draftToRealDesktop.get(sessionId);
     return isDesktopSessionId(sessionId) ? sessionId : null;
+  };
+
+  const resolveSyncedDesktopCount = (sessionId, desktopEvents = []) => {
+    const total = Array.isArray(desktopEvents) ? desktopEvents.length : 0;
+    if (desktopSyncedEventCounts.has(sessionId)) {
+      return Math.min(desktopSyncedEventCounts.get(sessionId), total);
+    }
+    const legacyUpdatedAt = desktopBindingUpdatedAt.get(sessionId) || 0;
+    if (legacyUpdatedAt > 0) {
+      let lastIdxBefore = -1;
+      for (let i = 0; i < total; i += 1) {
+        const t = Number(desktopEvents[i]?.time) || 0;
+        if (t > 0 && t <= legacyUpdatedAt) {
+          lastIdxBefore = i;
+        }
+      }
+      return lastIdxBefore + 1;
+    }
+    return total;
+  };
+
+  const cleanReplayedAcpUserMessages = (events = []) => {
+    for (const evt of events) {
+      if (evt?.type !== 'user/message') continue;
+      const content = evt.data?.message?.content ?? evt.data?.content;
+      if (!Array.isArray(content)) continue;
+      let changed = false;
+      const cleaned = content.map((block) => {
+        if (block?.type === 'text' && typeof block.text === 'string') {
+          const stripped = stripInjectedDesktopContext(block.text);
+          if (stripped !== block.text) {
+            changed = true;
+            return { ...block, text: stripped };
+          }
+        }
+        return block;
+      });
+      if (changed) {
+        if (evt.data?.message) evt.data.message.content = cleaned;
+        evt.data.content = cleaned;
+      }
+    }
   };
 
   let modelCatalog = { ...FALLBACK_MODEL_CATALOG };
@@ -434,6 +603,26 @@ export function createAcpSessionStore(opts = {}) {
     }
   };
 
+  const emitAssistantStream = (sessionId, frame) => {
+    for (const fn of streamListeners) {
+      try { fn(sessionId, frame); } catch { /* ignore */ }
+    }
+  };
+
+  const finishActiveStream = (sessionId, buf, outcomeKind = 'committed') => {
+    if (!buf?.streamStarted || !buf.attemptId) return;
+    emitAssistantStream(sessionId, {
+      type: 'end',
+      attemptId: buf.attemptId,
+      index: buf.streamIndex ?? 0,
+      time: Date.now(),
+      outcome: { kind: outcomeKind }
+    });
+    buf.streamStarted = false;
+    buf.attemptId = `acp-${newId(6)}`;
+    buf.streamIndex = 0;
+  };
+
   const emitWorkspaceChanged = () => {
     for (const fn of workspaceListeners) {
       try { fn(); } catch { /* ignore */ }
@@ -450,7 +639,7 @@ export function createAcpSessionStore(opts = {}) {
     if (desktopToAcp.has(sessionId) && tl.seq > floor) {
       desktopSeqFloors.set(sessionId, tl.seq);
       if (type === 'user/message' || type === 'assistant/message' || type === 'turn/end') {
-        saveDesktopBindings();
+        saveDesktopBindings(sessionId);
       }
     }
     const meta = sessions.get(sessionId);
@@ -540,6 +729,28 @@ export function createAcpSessionStore(opts = {}) {
         buf.userText = '';
       }
       buf.assistantText += chunk;
+      if (buf.live && chunk) {
+        const turn = Number.isFinite(buf.turn) && buf.turn > 0 ? buf.turn : (ensureTimeline(uiSessionId).turn || 1);
+        if (!buf.attemptId) buf.attemptId = `acp-${newId(6)}`;
+        if (!buf.streamStarted) {
+          buf.streamStarted = true;
+          buf.streamIndex = 0;
+          emitAssistantStream(uiSessionId, {
+            type: 'start',
+            attemptId: buf.attemptId,
+            turn,
+            step: 1,
+            time: Date.now()
+          });
+        }
+        emitAssistantStream(uiSessionId, {
+          type: 'chunk',
+          attemptId: buf.attemptId,
+          index: buf.streamIndex++,
+          time: Date.now(),
+          chunk: { type: 'text-delta', index: 0, text: chunk }
+        });
+      }
       return;
     }
 
@@ -559,6 +770,7 @@ export function createAcpSessionStore(opts = {}) {
       if (buf.assistantText.trim()) {
         appendAssistantMessage(uiSessionId, buf.assistantText.trim(), { broadcast: Boolean(buf.live), turn });
         buf.assistantText = '';
+        if (buf.live) finishActiveStream(uiSessionId, buf, 'committed');
       }
       const callId = String(update.toolCallId || `tc-${newId(6)}`);
       const { name, args } = mapAcpToolCall(update);
@@ -687,7 +899,48 @@ export function createAcpSessionStore(opts = {}) {
     return all;
   }
 
-  async function ensureSessionLoaded(sessionId) {
+  const syncDesktopTimelineDelta = async (sessionId, { broadcast = true } = {}) => {
+    const desktopTargetId = resolveDesktopTargetId(sessionId);
+    if (!desktopMirror || !desktopTargetId) return null;
+    const entry = await desktopMirror.readTimeline(desktopTargetId);
+    if (!entry) return null;
+    const tl = ensureTimeline(sessionId);
+    const total = entry.events.length;
+    const mirrored = desktopMirroredEventCounts.get(sessionId) ?? 0;
+    if (total <= mirrored) {
+      return { entry, addedCount: 0 };
+    }
+    const added = entry.events.slice(mirrored);
+    desktopMirroredEventCounts.set(sessionId, total);
+    const srcTurnMap = new Map();
+    for (const evt of added) {
+      const srcTurn = Number(evt?.data?.turn) || 0;
+      let mappedTurn;
+      if (srcTurn > 0 && srcTurnMap.has(srcTurn)) {
+        mappedTurn = srcTurnMap.get(srcTurn);
+      } else if (srcTurn > 0 || evt.type === 'user/message') {
+        tl.turn += 1;
+        mappedTurn = tl.turn;
+        if (srcTurn > 0) srcTurnMap.set(srcTurn, mappedTurn);
+      } else {
+        if (tl.turn === 0) tl.turn = 1;
+        mappedTurn = tl.turn;
+      }
+      const nextData = { ...(evt.data ?? {}), turn: mappedTurn };
+      if (evt.type === 'tool/result') {
+        const stored = appendEvent(sessionId, 'tool/result', nextData, { broadcast: false });
+        if (broadcast) {
+          const { message: _omit, ...liveData } = nextData;
+          emitTimelineEvent(sessionId, { ...stored, data: liveData });
+        }
+      } else {
+        appendEvent(sessionId, evt.type, nextData, { broadcast });
+      }
+    }
+    return { entry, addedCount: added.length };
+  };
+
+  async function ensureSessionLoaded(sessionId, { syncDelta = true, broadcastDelta = true } = {}) {
     if (isDesktopDraftId(sessionId)) {
       const tl = ensureTimeline(sessionId);
       tl.loaded = true;
@@ -696,36 +949,39 @@ export function createAcpSessionStore(opts = {}) {
     if (isDesktopSessionId(sessionId)) {
       const tl = ensureTimeline(sessionId);
       if (tl.loaded && (desktopToAcp.has(sessionId) || desktopContinuationActive.has(sessionId))) {
+        if (syncDelta && desktopToAcp.has(sessionId) && (pendingTurnCounts.get(sessionId) ?? 0) === 0) {
+          await syncDesktopTimelineDelta(sessionId, { broadcast: broadcastDelta });
+        }
         return tl;
       }
       const entry = await desktopMirror?.readTimeline(sessionId);
-      const events = entry ? [...entry.events] : [];
-      let nextSeq = events.length;
-      let maxTurn = events.reduce((max, e) => Math.max(max, Number(e?.data?.turn) || 0), 0);
+      const desktopEvents = entry ? [...entry.events] : [];
+      desktopMirroredEventCounts.set(sessionId, desktopEvents.length);
+
+      let merged = {
+        events: desktopEvents,
+        nextSeq: desktopEvents.length,
+        maxTurn: desktopEvents.reduce((max, e) => Math.max(max, Number(e?.data?.turn) || 0), 0)
+      };
 
       const boundAcpId = desktopToAcp.get(sessionId);
       if (boundAcpId) {
+        if (!desktopSyncedEventCounts.has(sessionId)) {
+          desktopSyncedEventCounts.set(sessionId, resolveSyncedDesktopCount(sessionId, desktopEvents));
+        }
         const acpFile = acpTranscriptPath(boundAcpId, acpBrainDir);
         const rawAcp = acpFile ? await readFile(acpFile, 'utf8').catch(() => '') : '';
         if (rawAcp) {
           const parsedAcp = parseDesktopTranscript(rawAcp);
+          cleanReplayedAcpUserMessages(parsedAcp.events);
           hydrateReplayedUserAttachments(sessionId, boundAcpId, parsedAcp.events);
-          for (const evt of parsedAcp.events) {
-            nextSeq += 1;
-            const shiftedTurn = maxTurn + (Number(evt.data?.turn) || 1);
-            events.push({
-              ...evt,
-              seq: nextSeq,
-              data: { ...(evt.data ?? {}), turn: shiftedTurn }
-            });
-          }
-          maxTurn = events.reduce((max, e) => Math.max(max, Number(e?.data?.turn) || 0), maxTurn);
+          merged = mergeChronologicalEvents(desktopEvents, parsedAcp.events);
         }
       }
 
-      tl.events = events;
-      tl.seq = Math.max(nextSeq, desktopSeqFloors.get(sessionId) ?? 0);
-      tl.turn = maxTurn;
+      tl.events = merged.events;
+      tl.seq = Math.max(merged.nextSeq, desktopSeqFloors.get(sessionId) ?? 0);
+      tl.turn = merged.maxTurn;
       tl.loaded = true;
       return tl;
     }
@@ -941,13 +1197,25 @@ export function createAcpSessionStore(opts = {}) {
       timelineListeners.add(listener);
       return () => timelineListeners.delete(listener);
     },
+    onAssistantStream(listener) {
+      if (typeof listener !== 'function') return () => {};
+      streamListeners.add(listener);
+      return () => streamListeners.delete(listener);
+    },
     onWorkspaceChanged(listener) {
       if (typeof listener !== 'function') return () => {};
       workspaceListeners.add(listener);
       return () => workspaceListeners.delete(listener);
     },
     async pollDesktopSession(sessionId) {
-      if (!desktopMirror || desktopToAcp.has(sessionId) || desktopContinuationActive.has(sessionId)) return;
+      if (!desktopMirror) return;
+      if (desktopToAcp.has(sessionId)) {
+        if ((pendingTurnCounts.get(sessionId) ?? 0) === 0) {
+          await syncDesktopTimelineDelta(sessionId, { broadcast: true });
+        }
+        return;
+      }
+      if (desktopContinuationActive.has(sessionId)) return;
       if (isDesktopDraftId(sessionId)) {
         const realId = draftToRealDesktop.get(sessionId);
         const draft = draftMeta.get(sessionId);
@@ -1180,11 +1448,16 @@ export function createAcpSessionStore(opts = {}) {
             return { ok: true, requestId, sessionId };
           }
 
-          const tl = await ensureSessionLoaded(sessionId);
+          const tl = await ensureSessionLoaded(sessionId, { syncDelta: false });
+          const desktopTargetId = resolveDesktopTargetId(sessionId);
+          const isBusy = (pendingTurnCounts.get(sessionId) ?? 0) > 0;
+          if (desktopToAcp.has(sessionId) && !isBusy) {
+            await syncDesktopTimelineDelta(sessionId, { broadcast: true });
+          }
           desktopContinuationActive.add(sessionId);
           const priorEvents = [...tl.events];
+          const initialDesktopCount = desktopMirroredEventCounts.get(sessionId) ?? 0;
           const attachmentIndexEntry = recordPromptAttachmentIndex(sessionId, desktopToAcp.get(sessionId), text, storedImages);
-          const isBusy = (pendingTurnCounts.get(sessionId) ?? 0) > 0;
           let immediateTurn = null;
           if (isBusy) {
             // A turn is already running: acknowledge receipt via `agent/inbox/spliced` so iOS marks
@@ -1204,6 +1477,9 @@ export function createAcpSessionStore(opts = {}) {
           void enqueueSessionTurn(sessionId, async () => {
             let currentTurn = immediateTurn;
             if (currentTurn == null) {
+              if (desktopToAcp.has(sessionId)) {
+                await syncDesktopTimelineDelta(sessionId, { broadcast: true });
+              }
               appendUserMessage(sessionId, text, requestId, { images: storedImages });
               currentTurn = tl.turn;
             }
@@ -1211,12 +1487,15 @@ export function createAcpSessionStore(opts = {}) {
             let turnError = null;
             let acpSessionId = desktopToAcp.get(sessionId);
             let promptText = text;
-            const buf = { replay: false, live: true, turn: currentTurn, userText: '', assistantText: '', thoughtText: '' };
+            let pendingSyncedDesktopCount = null;
+            const buf = { replay: false, live: true, turn: currentTurn, userText: '', assistantText: '', thoughtText: '', attemptId: `acp-${newId(6)}`, streamStarted: false, streamIndex: 0 };
 
             try {
               if (!acpSessionId) {
                 await acp.ensureReady?.();
-                const title = titleOverrides.get(sessionId) || meta?.projections?.values?.title || '';
+                const latestEntry = desktopTargetId ? await desktopMirror?.readTimeline(desktopTargetId) : null;
+                const baselineCount = initialDesktopCount > 0 ? initialDesktopCount : (latestEntry?.events?.length ?? 0);
+                const title = titleOverrides.get(sessionId) || meta?.projections?.values?.title || latestEntry?.title || '';
                 const continuationCtx = buildDesktopContinuationContext(priorEvents, { title });
                 const supportsAppend = Boolean(acp.supportsSystemPromptAppend);
                 const created = await acp.newSession({
@@ -1228,7 +1507,10 @@ export function createAcpSessionStore(opts = {}) {
                 desktopToAcp.set(sessionId, acpSessionId);
                 acpToUiSession.set(acpSessionId, sessionId);
                 loadedAcpSessions.add(acpSessionId);
-                saveDesktopBindings();
+                desktopSyncedEventCounts.set(sessionId, baselineCount);
+                desktopMirroredEventCounts.set(sessionId, Math.max(desktopMirroredEventCounts.get(sessionId) ?? 0, baselineCount));
+                desktopContinuationActive.delete(sessionId);
+                saveDesktopBindings(sessionId);
                 if (attachmentIndexEntry) {
                   attachmentIndexEntry.acpSessionId = acpSessionId;
                   saveAttachmentIndex();
@@ -1244,19 +1526,37 @@ export function createAcpSessionStore(opts = {}) {
                   await acp.setModel?.({ sessionId: acpSessionId, modelId: overrideModel }).catch(() => {});
                 }
                 if (!supportsAppend && continuationCtx) {
-                  promptText = `${continuationCtx}\n\n[用户最新消息]\n${promptText || '请查看附图。'}`;
+                  promptText = `${continuationCtx}${USER_LATEST_MARKER}${promptText || '请查看附图。'}`;
                 }
                 log('INFO', 'desktop_continued_to_acp', `desktop=${sessionId.slice(0, 16)} acp=${acpSessionId.slice(0, 8)} append=${supportsAppend}`);
-              } else if (!loadedAcpSessions.has(acpSessionId)) {
-                await acp.ensureReady?.();
-                await acp.loadSession?.({ sessionId: acpSessionId, cwd: defaultCwd, mcpServers: [] }).catch(() => {});
-                loadedAcpSessions.add(acpSessionId);
-                if (defaultMode) {
-                  await acp.setMode?.({ sessionId: acpSessionId, modeId: defaultMode }).catch(() => {});
+              } else {
+                desktopContinuationActive.delete(sessionId);
+                if (!loadedAcpSessions.has(acpSessionId)) {
+                  await acp.ensureReady?.();
+                  await acp.loadSession?.({ sessionId: acpSessionId, cwd: defaultCwd, mcpServers: [] }).catch(() => {});
+                  loadedAcpSessions.add(acpSessionId);
+                  if (defaultMode) {
+                    await acp.setMode?.({ sessionId: acpSessionId, modeId: defaultMode }).catch(() => {});
+                  }
+                  const overrideModel = desktopModelOverrides.get(sessionId);
+                  if (overrideModel) {
+                    await acp.setModel?.({ sessionId: acpSessionId, modelId: overrideModel }).catch(() => {});
+                  }
                 }
-                const overrideModel = desktopModelOverrides.get(sessionId);
-                if (overrideModel) {
-                  await acp.setModel?.({ sessionId: acpSessionId, modelId: overrideModel }).catch(() => {});
+                if (desktopMirror && desktopTargetId) {
+                  const latestEntry = await desktopMirror.readTimeline(desktopTargetId);
+                  const latestEvents = latestEntry?.events ?? [];
+                  const lastSyncedCount = resolveSyncedDesktopCount(sessionId, latestEvents);
+                  if (latestEvents.length > lastSyncedCount) {
+                    const unsyncedEvents = latestEvents.slice(lastSyncedCount);
+                    const title = titleOverrides.get(sessionId) || meta?.projections?.values?.title || latestEntry?.title || '';
+                    const deltaCtx = buildDesktopDeltaContext(unsyncedEvents, { title });
+                    if (deltaCtx) {
+                      promptText = `${deltaCtx}${USER_LATEST_MARKER}${promptText || '请查看附图。'}`;
+                      log('INFO', 'desktop_delta_synced', `desktop=${sessionId.slice(0, 16)} acp=${acpSessionId.slice(0, 8)} events=${unsyncedEvents.length}`);
+                    }
+                    pendingSyncedDesktopCount = latestEvents.length;
+                  }
                 }
               }
 
@@ -1265,10 +1565,17 @@ export function createAcpSessionStore(opts = {}) {
                 sessionId: acpSessionId,
                 prompt: buildAcpPromptBlocks(promptText, storedImages)
               });
+              if (pendingSyncedDesktopCount != null) {
+                desktopSyncedEventCounts.set(sessionId, pendingSyncedDesktopCount);
+                saveDesktopBindings(sessionId);
+              }
             } catch (err) {
               turnError = String(err?.message ?? err);
               log('WARN', 'desktop_continue_failed', `session=${sessionId.slice(0, 16)} err=${turnError.slice(0, 80)}`);
             } finally {
+              if (!desktopToAcp.has(sessionId)) {
+                desktopContinuationActive.delete(sessionId);
+              }
               if (acpSessionId && activeBuffers.get(acpSessionId) === buf) {
                 activeBuffers.delete(acpSessionId);
               }
@@ -1279,6 +1586,7 @@ export function createAcpSessionStore(opts = {}) {
             } else if (turnError) {
               appendAssistantMessage(sessionId, `⚠️ Antigravity ACP 接续失败：${turnError}`, { turn: currentTurn });
             }
+            finishActiveStream(sessionId, buf, turnError ? 'error' : 'committed');
 
             const endData = turnError
               ? { turn: currentTurn, reason: { kind: 'error', error: { message: turnError, code: 'ACP_ERROR' } } }
@@ -1312,7 +1620,7 @@ export function createAcpSessionStore(opts = {}) {
             currentTurn = tl.turn;
           }
           appendEvent(sessionId, 'turn/start', { turn: currentTurn });
-          const buf = { replay: false, live: true, turn: currentTurn, userText: '', assistantText: '', thoughtText: '' };
+          const buf = { replay: false, live: true, turn: currentTurn, userText: '', assistantText: '', thoughtText: '', attemptId: `acp-${newId(6)}`, streamStarted: false, streamIndex: 0 };
           activeBuffers.set(sessionId, buf);
           let turnError = null;
           try {
@@ -1334,6 +1642,7 @@ export function createAcpSessionStore(opts = {}) {
           } else if (turnError) {
             appendAssistantMessage(sessionId, `⚠️ Antigravity ACP 返回错误：${turnError}`, { turn: currentTurn });
           }
+          finishActiveStream(sessionId, buf, turnError ? 'error' : 'committed');
 
           const endData = turnError
             ? { turn: currentTurn, reason: { kind: 'error', error: { message: turnError, code: 'ACP_ERROR' } } }

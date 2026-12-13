@@ -17,7 +17,9 @@ public enum SessionUpdate: Equatable, Sendable {
     case messages([DSHMessage])
     case step(DSHStepEvent)
     case title(seq: Int, title: String)
+    case assistantStreamStart(attemptId: String, turn: Int)
     case assistantDelta(attemptId: String, text: String)
+    case assistantStreamEnd(attemptId: String)
     case connection(SyncConnectionState)
     /// 更早历史是否还有（true = 还能继续 loadOlder）。
     case hasMore(Bool)

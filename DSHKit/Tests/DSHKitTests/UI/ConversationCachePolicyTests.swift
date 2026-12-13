@@ -6,30 +6,42 @@ final class ConversationCachePolicyTests: XCTestCase {
         CachedConversationRef(id: id, lastOpenedAt: Date(timeIntervalSince1970: 1_000_000 - minutesAgo * 60))
     }
 
+    func testDefaultLimitRetainsEightSessions() {
+        XCTAssertEqual(ConversationCachePolicy.defaultLimit, 8)
+        let eight = (1...8).map { ref("s\($0)", Double($0)) }
+        XCTAssertEqual(ConversationCachePolicy.evictions(from: eight, keeping: []), [])
+        let nine = (1...9).map { ref("s\($0)", Double($0)) }
+        XCTAssertEqual(ConversationCachePolicy.evictions(from: nine, keeping: []), ["s9"])
+    }
+
     func testUnderLimitKeepsEverything() {
         let refs = [ref("a", 1), ref("b", 2)]
-        XCTAssertEqual(ConversationCachePolicy.evictions(from: refs, keeping: []), [])
+        XCTAssertEqual(ConversationCachePolicy.evictions(from: refs, keeping: [], limit: 3), [])
     }
 
     func testOverLimitEvictsOldestFirst() {
         let refs = [ref("a", 1), ref("b", 5), ref("c", 3), ref("d", 2)]
-        XCTAssertEqual(ConversationCachePolicy.evictions(from: refs, keeping: []), ["b"])
+        XCTAssertEqual(ConversationCachePolicy.evictions(from: refs, keeping: [], limit: 3), ["b"])
     }
 
     func testExactlyLimitEvictsNothing() {
         let refs = [ref("a", 1), ref("b", 2), ref("c", 3)]
-        XCTAssertEqual(ConversationCachePolicy.evictions(from: refs, keeping: []), [])
+        XCTAssertEqual(ConversationCachePolicy.evictions(from: refs, keeping: [], limit: 3), [])
     }
 
     func testPinnedNeverEvictedEvenIfOldest() {
-        // "old" 是最旧的，但被 pin 住；实际该淘汰剩下里最旧的 d。
         let refs = [ref("old", 99), ref("b", 2), ref("c", 3), ref("d", 4)]
-        XCTAssertEqual(ConversationCachePolicy.evictions(from: refs, keeping: ["old"]), ["d"])
+        XCTAssertEqual(ConversationCachePolicy.evictions(from: refs, keeping: ["old"], limit: 3), ["d"])
     }
 
     func testPinnedReducesCandidatesButStillFits() {
         let refs = [ref("a", 1), ref("b", 2), ref("c", 3), ref("d", 4)]
-        XCTAssertEqual(ConversationCachePolicy.evictions(from: refs, keeping: ["a", "b"]), ["d"])
+        XCTAssertEqual(ConversationCachePolicy.evictions(from: refs, keeping: ["a", "b"], limit: 3), ["d"])
+    }
+
+    func testMemoryWarningEvictsAllNonPinned() {
+        let refs = [ref("active", 1), ref("b", 2), ref("c", 3)]
+        XCTAssertEqual(ConversationCachePolicy.evictionsOnMemoryWarning(from: refs, keeping: ["active"]), ["b", "c"])
     }
 }
 

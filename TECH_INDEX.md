@@ -44,13 +44,16 @@
 | --- | --- | --- |
 | 按 turn 合并 | `DSHPocket/Session/ConnectionModel+History.swift` · `mergeByTurn` | 相邻同 `turn` 的助手消息合成一条，`text` 用 `\n\n` 拼 |
 | `turn` 从哪来 | `DSHKit/Sources/DSHKit/Protocol/Decoding.swift` · `fromEvent` | 读 `data.turn`；`DSHMessage` 之前漏了这个字段 |
-| 精简模式判定 | `DSHPocket/Views/ConversationTimeline.swift` · `isCompactMessage` | 最近 10 条完整渲染，其余纯文本 |
+| 精简模式判定 | `DSHPocket/Views/ConversationTimeline.swift` · `fullRenderRecentCount` | 最近 10 条完整渲染，其余纯文本 |
 | 精简文本解析 | `DSHPocket/Views/MessageRow.swift` · `compactBlocks` | 空行 = 段落分隔；表格、代码块、整行图片各自成块（代码块不再丢弃） |
 | 极简表格 | `DSHPocket/Views/MessageRow.swift` · `CompactTable` | VStack + HStack + Text，不走 Textual |
 | 完整 Markdown | `DSHPocket/Views/MarkdownBody.swift` · `MarkdownBody` | Textual `StructuredText` |
 | Markdown 渲染 | `DSHPocket/Views/MarkdownRenderer.swift` · `MarkdownRenderer` | 自包含渲染器（不再依赖 Textual） |
 | 消息行 | `DSHPocket/Views/MessageRow.swift` · `MessageRow` | 文本/图片/排队态的装配 |
-| 时间线构建 | `DSHPocket/Views/ConversationTimeline.swift` · `entries` | 消息 + 过程 + 失败 → 可渲染条目 |
+| 时间线构建 | `DSHPocket/Views/ConversationTimeline.swift` · `buildTimelineRows` | 消息 + 过程 + 失败 → 带 `renderDigest` 的预派生 `[TimelineRowItem]` |
+| 倒置虚拟化时间线 | `DSHPocket/Views/InvertedTimelineView.swift` · `InvertedTimelineView` | 倒置 `UITableView` + `DiffableDataSource` + `UIHostingConfiguration`，零首帧跳动与滚动期快照守护 |
+| 实时流式输出 | `DSHKit/Sources/DSHKit/UI/StreamingTextAccumulator.swift` · `StreamingTextAccumulator` | `assistant-stream` 增量缓冲 + 首字 0ms 直出 / 60ms 节流合并，落库无缝切换不闪烁 |
+| 重连状态条静默策略 | `DSHKit/Sources/DSHKit/UI/BannerPresentationPolicy.swift` · `BannerPresentationPolicy` | `.connecting` 4 秒静默窗口，消除切会话时顶部悬浮条闪烁 |
 | 会话行副标题 | `DSHKit/Sources/DSHKit/UI/SessionTimestampLabel.swift` · `SessionTimestampLabel` | 空闲显示「今天 12:23 / 昨天 …」；`updatedAt` 是**毫秒**；「今天/昨天」由 App 传 L10n |
 
 ## 4. 图片（三条路径，别混）
@@ -70,11 +73,11 @@
 
 | 能力 | 位置 | 要点 |
 | --- | --- | --- |
-| 触发加载 | `DSHPocket/Views/ConversationView.swift` · `pocketScrollGeometryChange`（`topOffset < 80`） | 快到位就加载，不要求滑到最顶 |
-| 发起请求 | `DSHPocket/Session/ConnectionModel+Live.swift` · `loadOlderMessages` | 记录 `olderAnchorID` 供加载后锚定 |
+| 触发加载 | `DSHPocket/Views/InvertedTimelineView.swift` · `onReachOldestEdge` | 滑到倒置列表最老端（距顶部 120pt 内）触发加载更早历史 |
+| 发起请求 | `DSHPocket/Session/ConnectionModel+Live.swift` · `loadOlderMessages` | 记录 `olderAnchorID` 供统计与回溯 |
 | 分页与判定 | `DSHKit/Sources/DSHKit/Sync/SessionSyncCoordinator.swift` · `loadOlder` | 每页 10 条；**判据只认「这页有没有新增消息」**，不信任服务端 `hasMore` |
 | 历史基线（首屏） | `DSHKit/Sources/DSHKit/Sync/SessionSyncCoordinator.swift` · `loadBaseline` / `retryBaseline` | 失败重试 1 次后发 `.baselineFailed`；APP 显示「更早的历史没加载出来 · 重试」。**不要改回 `try?` 静默吞错**（2026-12-02 真机只剩一条消息） |
-| 视口保持 | `DSHPocket/Views/ConversationView.swift` · `olderLoadTick` | `scrollTo(anchor, anchor: .top)` |
+| 视口保持 | `DSHPocket/Views/InvertedTimelineView.swift` · `InvertedTimelineViewController` | 倒置列表追加老消息在尾部，原生不跳动；用户拖拽期延迟快照应用 |
 | 保留上限 | `DSHPocket/Session/ConnectionModel.swift` · `inSessionMessageLimit`（200）/ `retainedMessageLimit`（24） | 会话内 200，切走回 24 |
 
 ## 6. 通知
@@ -97,6 +100,8 @@
 | 能力 | 位置 | 要点 |
 | --- | --- | --- |
 | 设置页 | `DSHPocket/Views/AppSettingsSheet.swift` | 开关；部分走 `didSet`，部分走专门方法 |
+| 对话模式（Agent Preset） | `DSHKit/Sources/DSHKit/Protocol/AgentPresetProtocol.swift` · `AgentPresetSetting` | `agentPresets/list` 读名单、`settings/update` 写 `agent-preset-registry.selectedDefault`、`agentPresets/select` 同步空白会话 |
+| 对话模式设置页 | `DSHPocket/Views/AgentPresetSettingsView.swift` · `AgentPresetSettingsView` | 内置（标准/聊天/PTC/极简/创造）与自定义模式切换，状态由 `AgentPresetStore` 持有 |
 | 自动持久化的开关 | `DSHPocket/Session/ConnectionModel.swift` · `showToolProcess` / `autoRouteEnabled`（`didSet`） | 直接赋值即落盘 |
 | 手动持久化的开关 | `ConnectionModel+Sessions.swift` · `toggleCompletionAlerts` | 改它**必须**走这个方法，直接赋值不落盘 |
 | 密钥/凭证 | `DSHPocket/Support/AppSupport.swift` · `PinKeychain` / `ConnectionVault` | Keychain 封装 |
@@ -109,6 +114,7 @@
 | 遥测字段 | `DSHPocket/Session/ConnectionModel+Diagnostics.swift` | 含 `rawMsgCount` / `mergedMsgCount` / `hasMoreOlder` / `olderLoadAttempts` |
 | 渲染模式标识 | `DSHPocket/Session/ConnectionModel.swift` · `renderModeLabel` | `showToolProcess ? "full" : "compact"` |
 | 本机诊断日志 | `DSHPocket/Support/DiagFileLog.swift` | App 沙盒内，`devicectl` 才拉得到 |
+| 会话切换事务追踪 | `DSHKit/Sources/DSHKit/Diagnostics/SessionOpenTrace.swift` · `SessionOpenTrace` | 毫秒级记录 `open → firstFrame → settled` 阶段耗时、条翻转次数与内存峰值，输出诊断 `[ Transition ]` 段 |
 
 ## 10. 工具与脚本
 

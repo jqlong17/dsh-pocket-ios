@@ -14,6 +14,7 @@ public enum StreamFrames {
                 "args": [
                     "request": [
                         "address": ["kind": "session", "sessionId": sessionId],
+                        "assistantStream": true,
                         "maxMessages": maxMessages
                     ]
                 ]

@@ -129,6 +129,19 @@ export function attachRemoteMux(httpServer, ctx) {
     }
   });
 
+  const unsubscribeStream = ctx.sessions?.onAssistantStream?.((sessionId, frame) => {
+    for (const [sock, streams] of sessionFollowers.entries()) {
+      if (sock.destroyed) continue;
+      for (const [streamId, watchedId] of streams.entries()) {
+        if (watchedId === sessionId) {
+          try {
+            sendJson(sock, { type: 'item', streamId, value: { type: 'assistant-stream', frame } });
+          } catch { /* ignore */ }
+        }
+      }
+    }
+  });
+
   const unsubscribeWorkspace = ctx.sessions?.onWorkspaceChanged?.(() => {
     for (const [sock, streamIds] of workspaceFollowers.entries()) {
       if (sock.destroyed) continue;
@@ -197,6 +210,7 @@ export function attachRemoteMux(httpServer, ctx) {
     clearInterval(desktopPollTimer);
     clearInterval(keepaliveTimer);
     unsubscribeTimeline?.();
+    unsubscribeStream?.();
     unsubscribeWorkspace?.();
     sessionFollowers.clear();
     workspaceFollowers.clear();

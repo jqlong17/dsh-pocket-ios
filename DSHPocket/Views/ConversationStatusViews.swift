@@ -9,13 +9,45 @@ import DSHKit
 struct ConversationStatusBanner: View {
     @Bindable var model: ConnectionModel
     @State private var inlineApproval: PendingApprovalRequest?
+    /// 静默重连期到期时钟：仅在连接持续未就绪超过静默窗口（4s）后才翻转显示。
+    @State private var quietWindowElapsed = false
+    @State private var lastShownBanner = false
 
     private var otherApproval: PendingApprovalRequest? {
         model.approvalInbox.otherSessionPending(excluding: model.sessionStore.selected?.sessionId)
     }
 
+    private var connectionKind: BannerConnectionKind {
+        if model.isDemoMode { return .demo }
+        switch model.liveConnection {
+        case .idle: return .idle
+        case .demo: return .demo
+        case .connected: return .connected
+        case .connecting: return .connecting
+        case .reconnecting: return .reconnecting
+        case .disconnected: return .disconnected
+        }
+    }
+
+    private var bannerVisibility: BannerVisibility {
+        #if DEBUG
+        let hideDemo = DebugLaunch.hideDemoBanner
+        #else
+        let hideDemo = false
+        #endif
+        let now = quietWindowElapsed
+            ? model.liveConnectionEnteredAt.addingTimeInterval(BannerPresentationPolicy.quietReconnectSeconds + 0.1)
+            : Date()
+        return BannerPresentationPolicy.visibility(
+            kind: connectionKind,
+            stateEnteredAt: model.liveConnectionEnteredAt,
+            now: now,
+            hideDemoBanner: hideDemo
+        )
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: 6) {
             if let approval = otherApproval {
                 PendingApprovalBanner(
                     request: approval,
@@ -31,27 +63,50 @@ struct ConversationStatusBanner: View {
             if let error = model.conversationError {
                 Text(error).font(.footnote).foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16).padding(.vertical, 8)
-                    .background(.red.opacity(0.06))
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.red.opacity(0.25), lineWidth: 0.5))
+                    .padding(.horizontal, 12)
             }
-            if showsBanner {
+            if bannerVisibility != .hidden {
                 HStack(spacing: 6) {
-                    if model.isDemoMode {
+                    if bannerVisibility == .demo {
                         Image(systemName: "play.circle").font(.caption2).foregroundStyle(.secondary)
                         Text(L10n.t("演示模式 · 示例数据，未连接电脑")).font(.caption).foregroundStyle(.secondary)
-                        Spacer()
                     } else {
                         Circle().fill(liveStateColor(model.liveConnection)).frame(width: 6, height: 6)
                         Text(model.liveConnection.label).font(.caption2).foregroundStyle(.secondary)
-                        if model.liveConnection.isDisconnected {
+                        if bannerVisibility == .disconnected {
                             Button(L10n.t("重连")) { model.manualReconnect() }
                                 .font(.caption2.weight(.semibold))
                         }
-                        Spacer()
                     }
                 }
-                .padding(.horizontal).padding(.vertical, 4)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(.quaternary, lineWidth: 0.5))
                 .transition(.opacity)
+            }
+        }
+        .padding(.top, 6)
+        .task(id: model.liveConnection) {
+            quietWindowElapsed = false
+            if let wait = BannerPresentationPolicy.remainingQuietDelay(
+                kind: connectionKind,
+                stateEnteredAt: model.liveConnectionEnteredAt,
+                now: Date()
+            ) {
+                try? await Task.sleep(for: .seconds(wait))
+                if !Task.isCancelled {
+                    quietWindowElapsed = true
+                }
+            }
+        }
+        .onChange(of: bannerVisibility != .hidden) { _, shown in
+            if shown != lastShownBanner {
+                lastShownBanner = shown
+                model.activeConversation?.openTrace?.recordBannerFlip()
             }
         }
         .sheet(item: $inlineApproval) { approval in
@@ -64,15 +119,6 @@ struct ConversationStatusBanner: View {
                 inlineApproval = nil
             }
         }
-    }
-
-    private var showsBanner: Bool {
-        #if DEBUG
-        let demo = model.isDemoMode && !DebugLaunch.hideDemoBanner
-        #else
-        let demo = model.isDemoMode
-        #endif
-        return demo || (!model.isDemoMode && model.liveConnection != .connected)
     }
 
     private func liveStateColor(_ state: LiveConnectionState) -> Color {

@@ -228,8 +228,16 @@ final class ConnectionModel {
     /// 当前活动会话的 id。视图用它判断「这份数据是不是我要的那条」，避免进入瞬间渲染上一条。
     /// 实时连接状态机（替代原来的字符串状态）。
     var liveConnection: LiveConnectionState = .idle {
-        didSet { noteNetworkEdgeForDiagnostics() }
+        didSet {
+            if liveConnection != oldValue {
+                liveConnectionEnteredAt = Date()
+            }
+            noteNetworkEdgeForDiagnostics()
+        }
     }
+    /// 当前 liveConnection 状态进入时刻，供 BannerPresentationPolicy 计算静默重连期。
+    @ObservationIgnored var liveConnectionEnteredAt = Date()
+    @ObservationIgnored private var memoryWarningObserver: NSObjectProtocol?
     /// 进入断开或重连的时刻。用来在诊断行里写「断了多久」。
     var networkDownSince: Date?
     /// 诊断数据由 Diagnostics 持有（见 spec/12 第一批）。这里保留只读转发，避免一次性改所有调用点。
@@ -240,6 +248,8 @@ final class ConnectionModel {
     let questionInbox = QuestionInbox()
     /// 跨端审批状态机（spec/2026-12-05-2305）。
     let approvalInbox = ApprovalInbox()
+    /// 对话模式（Agent Preset）名单与默认切换状态。
+    let agentPresets = AgentPresetStore()
     /// `$events` 通道的常驻任务（provider 路径）。连上后一直跑，断开自动重连。
     @ObservationIgnored var remoteEventsTask: Task<Void, Never>?
     /// 会话列表的只读网络访问（spec/12）。
@@ -341,6 +351,15 @@ final class ConnectionModel {
         // 不在这里请求通知授权：启动时弹系统框会打断用户，且会提前加载 UserNotifications。
         // 授权请求改到「首次真要发通知」（CompletionNotifier.notify）或用户主动开关时。
         DiagFileLog.log("model-init footprint=\(Int(Diagnostics.memoryFootprintMB()))MB")
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.shedOffscreenConversationsOnMemoryWarning()
+            }
+        }
     }
 
 #if DEBUG
@@ -580,18 +599,7 @@ final class ConnectionModel {
 
     /// 按 turn 分组的工具步骤，供会话页折叠成"过程"一行。
     var stepGroups: [PocketStepGroup] {
-        // 分组规则在 DSHKit（可测）：轮次变化与「助手文字消息」都是分隔点。
-        let source = steps.sorted { $0.sequence < $1.sequence }
-        let boundaries = messages
-            .filter { !$0.isUser && !$0.isPending && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            .map(\.sequence)
-        let groups = StepGrouping.groups(steps: source.map { StepGrouping.Step(turn: $0.turn, sequence: $0.sequence) },
-                                         textBoundaries: boundaries)
-        return groups.compactMap { indices in
-            guard let first = indices.first.map({ source[$0] }) else { return nil }
-            return PocketStepGroup(turn: first.turn, sequence: first.sequence,
-                                   steps: indices.map { source[$0] })
-        }
+        activeConversation?.stepGroups ?? []
     }
 
     /// 用 DSHKit 构建的协议客户端（共享 URLSession cookie）。

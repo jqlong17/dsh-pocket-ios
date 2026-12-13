@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { connect as netConnect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,7 +13,12 @@ import {
   normalizeToolCall,
   parseDesktopTranscript
 } from '../lib/acp/desktop-mirror.js'
-import { createAcpSessionStore, buildDesktopContinuationContext } from '../lib/acp/acp-session-store.js'
+import {
+  createAcpSessionStore,
+  buildDesktopContinuationContext,
+  buildDesktopDeltaContext,
+  stripInjectedDesktopContext
+} from '../lib/acp/acp-session-store.js'
 import { createPocketBridgeServer } from '../lib/acp/pocket-server.js'
 import { tryDecodeClientFrame, trimRecordsForWsSnapshot, MAX_WS_SNAPSHOT_BYTES } from '../lib/acp/remote-mux.js'
 import {
@@ -1070,5 +1075,354 @@ test('Desktop mirror fallback reads annotations/*.pbtxt and conversation_summari
     assert.ok(mirror.pinnedSessionIds.includes('desktop:conv-main-1'), 'pinned annotation must be preserved')
   } finally {
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('Bound desktop session syncs new Mac desktop turns to mobile timeline and injects delta context into ACP prompts', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-desktop-delta-'))
+  const brainDir = join(dir, 'desktop-brain')
+  const stateDir = join(dir, 'state')
+  const logFile = join(brainDir, 'conv-sync-1', '.system_generated', 'logs', 'transcript.jsonl')
+  await mkdir(join(brainDir, 'conv-sync-1', '.system_generated', 'logs'), { recursive: true })
+
+  const initialLines = [
+    JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-13T01:00:00Z', content: '<USER_REQUEST>\n昨晚整理完小红书小工具文档\n</USER_REQUEST>' }),
+    JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: '2026-12-13T01:01:00Z', content: '已更新2026年度人生小票档案，晚安！' })
+  ]
+  await writeFile(logFile, initialLines.join('\n') + '\n')
+
+  const listeners = new Set()
+  const promptTexts = []
+  let shouldFailNextPrompt = false
+  const mockAcp = {
+    supportsSystemPromptAppend: true,
+    ensureReady: async () => ({ name: 'MockDeltaACP' }),
+    onSessionUpdate: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
+    listSessions: async () => [],
+    newSession: async () => ({ sessionId: 'acp-delta-1', models: { currentModelId: 'gemini-4-neon-high', availableModels: [] } }),
+    loadSession: async () => ({}),
+    prompt: async (p) => {
+      const txt = p.prompt.find((b) => b.type === 'text')?.text ?? ''
+      promptTexts.push(txt)
+      if (shouldFailNextPrompt) {
+        shouldFailNextPrompt = false
+        throw new Error('temporary network drop')
+      }
+      for (const fn of listeners) {
+        fn(p.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `收到(${promptTexts.length})` } })
+      }
+      return { stopReason: 'end_turn' }
+    }
+  }
+
+  const store = createAcpSessionStore({
+    acpClient: mockAcp,
+    desktopMirror: createDesktopMirror({ brainDir, env: {}, lsAddress: '', csrfToken: '' }),
+    defaultCwd: dir,
+    stateDir
+  })
+
+  const liveEvents = []
+  const unsub = store.onTimelineEvent((sid, evt) => {
+    if (sid === 'desktop:conv-sync-1') liveEvents.push(evt)
+  })
+
+  try {
+    // 1. First mobile prompt binds desktop:conv-sync-1 -> acp-delta-1
+    await store.handle('session/prompt', {
+      payload: { args: { request: { sessionId: 'desktop:conv-sync-1', requestId: 'm1', content: [{ type: 'text', text: '准备规划 DSH Pocket 功能' }] } } }
+    })
+    await new Promise((r) => setTimeout(r, 40))
+    assert.equal(promptTexts.length, 1)
+    assert.equal(promptTexts[0], '准备规划 DSH Pocket 功能')
+
+    // 2. User returns to Mac Desktop and does new work in the original conversation
+    const addedMacLines = [
+      ...initialLines,
+      JSON.stringify({ step_index: 2, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-13T02:30:00Z', content: '<USER_REQUEST>\n帮我把 DSH Pocket 1.2.5 的同步方案写出来\n</USER_REQUEST>' }),
+      JSON.stringify({
+        step_index: 3,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: '2026-12-13T02:35:00Z',
+        content: '已在 Mac 端完成了 1.2.5 同步方案初稿与接口定义。',
+        tool_calls: [{ name: 'write_file', args: { Path: '/tmp/sync-plan.md' } }]
+      })
+    ]
+    await writeFile(logFile, addedMacLines.join('\n') + '\n')
+
+    // 3. pollDesktopSession must push new Mac turns to mobile timeline with monotonic seq
+    const seqBeforePoll = liveEvents.reduce((m, e) => Math.max(m, e.seq || 0), 0)
+    await store.pollDesktopSession('desktop:conv-sync-1')
+    const mirroredUser = liveEvents.find((e) => e.type === 'user/message' && e.data?.content?.[0]?.text === '帮我把 DSH Pocket 1.2.5 的同步方案写出来')
+    const mirroredAssistant = liveEvents.find((e) => e.type === 'assistant/message' && e.data?.content?.[0]?.text === '已在 Mac 端完成了 1.2.5 同步方案初稿与接口定义。')
+    const mirroredToolResult = liveEvents.find((e) => e.type === 'tool/result' && String(e.data?.callId || '').startsWith('desktop-tc-3-'))
+    assert.ok(mirroredUser && mirroredUser.seq > seqBeforePoll, 'new Mac user message must stream to mobile with monotonic seq')
+    assert.ok(mirroredAssistant && mirroredAssistant.seq > mirroredUser.seq, 'new Mac assistant message must stream to mobile')
+    assert.ok(mirroredToolResult && mirroredToolResult.data.message === undefined, 'live tool/result broadcast must omit data.message')
+
+    // 4. If ACP prompt fails, delta cursor must NOT advance so the retry still delivers the delta
+    shouldFailNextPrompt = true
+    await store.handle('session/prompt', {
+      payload: { args: { request: { sessionId: 'desktop:conv-sync-1', requestId: 'm2-fail', content: [{ type: 'text', text: '你的工作进度如何了？' }] } } }
+    })
+    await new Promise((r) => setTimeout(r, 40))
+    assert.equal(promptTexts.length, 2)
+    assert.ok(promptTexts[1].includes('[Antigravity 桌面端新增进展同步]'))
+    assert.ok(promptTexts[1].includes('已在 Mac 端完成了 1.2.5 同步方案初稿与接口定义。'))
+    assert.ok(promptTexts[1].endsWith('\n\n[用户最新消息]\n你的工作进度如何了？'))
+
+    // Retry succeeds -> cursor advances and persists to desktop-bindings.json
+    await store.handle('session/prompt', {
+      payload: { args: { request: { sessionId: 'desktop:conv-sync-1', requestId: 'm2-ok', content: [{ type: 'text', text: '再问一次进度' }] } } }
+    })
+    await new Promise((r) => setTimeout(r, 40))
+    assert.equal(promptTexts.length, 3)
+    assert.ok(promptTexts[2].includes('[Antigravity 桌面端新增进展同步]'), 'retry after failed prompt must re-send unsynced desktop delta')
+    assert.ok(promptTexts[2].includes('已在 Mac 端完成了 1.2.5 同步方案初稿与接口定义。'))
+
+    // Verify UI user/message stays clean (no injected delta header)
+    const page = await store.handle('session/page', { payload: { args: { request: { sessionId: 'desktop:conv-sync-1', maxMessages: 30 } } } })
+    const uiUserTexts = page.records.filter((r) => r.event.type === 'user/message').map((r) => r.event.data.content[0].text)
+    assert.ok(uiUserTexts.includes('再问一次进度'))
+    assert.ok(!uiUserTexts.some((t) => t.includes('[Antigravity 桌面端新增进展同步]')), 'UI user messages must never include injected sync header')
+
+    // 5. Next mobile prompt with no new Mac activity must NOT re-inject the same delta
+    await store.handle('session/prompt', {
+      payload: { args: { request: { sessionId: 'desktop:conv-sync-1', requestId: 'm3', content: [{ type: 'text', text: '继续下一步' }] } } }
+    })
+    await new Promise((r) => setTimeout(r, 40))
+    assert.equal(promptTexts.length, 4)
+    assert.equal(promptTexts[3], '继续下一步', 'must not repeat already-synced desktop delta')
+
+    // Verify persisted syncedDesktopEventCount in desktop-bindings.json
+    const bindings = JSON.parse(await readFile(join(stateDir, 'desktop-bindings.json'), 'utf8'))
+    assert.equal(bindings['desktop:conv-sync-1'].syncedDesktopEventCount, 6)
+  } finally {
+    unsub()
+    store.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Desktop delta sync survives restart, strips injected replay prefixes, merges interleaved timeline, and upgrades legacy bindings', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-delta-restart-'))
+  const brainDir = join(dir, 'desktop-brain')
+  const acpBrainDir = join(dir, 'acp-brain')
+  const stateDir = join(dir, 'state')
+  await mkdir(join(brainDir, 'conv-r1', '.system_generated', 'logs'), { recursive: true })
+  await mkdir(join(acpBrainDir, 'acp-r1', '.system_generated', 'logs'), { recursive: true })
+  await mkdir(stateDir, { recursive: true })
+
+  // Desktop had turn 1 at 01:00, then user returned to Mac at 03:00 AFTER binding updatedAt (02:10)
+  const t1 = '2026-12-13T01:00:00Z'
+  const t2 = '2026-12-13T02:00:00Z'
+  const tBinding = Date.parse('2026-12-13T02:10:00Z')
+  const t3 = '2026-12-13T03:00:00Z'
+  const t4 = '2026-12-13T04:00:00Z'
+
+  await writeFile(join(brainDir, 'conv-r1', '.system_generated', 'logs', 'transcript.jsonl'), [
+    JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: t1, content: '<USER_REQUEST>\n桌面第1轮\n</USER_REQUEST>' }),
+    JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: '2026-12-13T01:01:00Z', content: '桌面第1轮回复' }),
+    JSON.stringify({ step_index: 2, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: t3, content: '<USER_REQUEST>\n桌面第2轮新增工作\n</USER_REQUEST>' }),
+    JSON.stringify({ step_index: 3, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: '2026-12-13T03:05:00Z', content: '桌面第2轮已完成重构' })
+  ].join('\n') + '\n')
+
+  // ACP transcript includes a replayed prompt that had an injected delta header
+  const injectedRaw = `${buildDesktopDeltaContext([{ type: 'user/message', data: { content: [{ type: 'text', text: '旧增量' }] } }])}\n\n[用户最新消息]\n手机第2轮提问`
+  assert.equal(stripInjectedDesktopContext(injectedRaw), '手机第2轮提问')
+
+  await writeFile(join(acpBrainDir, 'acp-r1', '.system_generated', 'logs', 'transcript.jsonl'), [
+    JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: t2, content: '<USER_REQUEST>\n手机第1轮提问\n</USER_REQUEST>' }),
+    JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: '2026-12-13T02:01:00Z', content: '手机第1轮回复' }),
+    JSON.stringify({ step_index: 2, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: t4, content: `<USER_REQUEST>\n${injectedRaw}\n</USER_REQUEST>` }),
+    JSON.stringify({ step_index: 3, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: '2026-12-13T04:01:00Z', content: '手机第2轮回复' })
+  ].join('\n') + '\n')
+
+  // Legacy binding WITHOUT syncedDesktopEventCount (only updatedAt = 02:10)
+  await writeFile(join(stateDir, 'desktop-bindings.json'), JSON.stringify({
+    'desktop:conv-r1': { acpSessionId: 'acp-r1', maxSeq: 20, updatedAt: tBinding }
+  }))
+
+  const listeners = new Set()
+  const promptedTexts = []
+  const mockAcp = {
+    supportsSystemPromptAppend: true,
+    ensureReady: async () => ({ name: 'MockLegacyUpgrade' }),
+    onSessionUpdate: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
+    listSessions: async () => [],
+    loadSession: async () => ({}),
+    prompt: async (p) => {
+      promptedTexts.push(p.prompt.find((b) => b.type === 'text')?.text ?? '')
+      for (const fn of listeners) {
+        fn(p.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '已同步桌面重构进展！' } })
+      }
+      return { stopReason: 'end_turn' }
+    }
+  }
+
+  const store = createAcpSessionStore({
+    acpClient: mockAcp,
+    desktopMirror: createDesktopMirror({ brainDir, env: {}, lsAddress: '', csrfToken: '' }),
+    defaultCwd: dir,
+    stateDir,
+    acpBrainDir
+  })
+
+  try {
+    // 1. Chronological merge & prefix stripping on reload
+    const page = await store.handle('session/page', { payload: { args: { request: { sessionId: 'desktop:conv-r1', maxMessages: 30 } } } })
+    const texts = page.records
+      .filter((r) => r.event.type === 'user/message' || r.event.type === 'assistant/message')
+      .map((r) => r.event.data.content[0].text)
+    assert.deepEqual(texts, [
+      '桌面第1轮', '桌面第1轮回复',
+      '手机第1轮提问', '手机第1轮回复',
+      '桌面第2轮新增工作', '桌面第2轮已完成重构',
+      '手机第2轮提问', '手机第2轮回复'
+    ])
+
+    // 2. Prompting after upgrade from legacy binding injects ONLY events after updatedAt (turn at 03:00), not 01:00!
+    await store.handle('session/prompt', {
+      payload: { args: { request: { sessionId: 'desktop:conv-r1', requestId: 'r-legacy-1', content: [{ type: 'text', text: '重构完下一步干啥？' }] } } }
+    })
+    await new Promise((r) => setTimeout(r, 40))
+    assert.equal(promptedTexts.length, 1)
+    assert.ok(promptedTexts[0].includes('桌面第2轮已完成重构'), 'legacy binding must detect post-updatedAt desktop turns')
+    assert.ok(!promptedTexts[0].includes('桌面第1轮回复'), 'legacy binding must not re-inject pre-updatedAt desktop turns')
+  } finally {
+    store.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Regression: saving one binding preserves legacy updatedAt of other bindings AND session/prompt broadcasts unsynced desktop delta live', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-delta-regression-'))
+  const brainDir = join(dir, 'desktop-brain')
+  const acpBrainDir = join(dir, 'acp-brain')
+  const stateDir = join(dir, 'state')
+  await mkdir(join(brainDir, 'conv-a', '.system_generated', 'logs'), { recursive: true })
+  await mkdir(join(brainDir, 'conv-b', '.system_generated', 'logs'), { recursive: true })
+  await mkdir(stateDir, { recursive: true })
+
+  const legacyUpdatedAtA = Date.parse('2026-12-10T08:00:00Z')
+  const logFileB = join(brainDir, 'conv-b', '.system_generated', 'logs', 'transcript.jsonl')
+  await writeFile(logFileB, [
+    JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-13T01:00:00Z', content: '<USER_REQUEST>\nB桌面第1轮\n</USER_REQUEST>' }),
+    JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: '2026-12-13T01:01:00Z', content: 'B桌面第1轮回复' })
+  ].join('\n') + '\n')
+
+  await writeFile(join(stateDir, 'desktop-bindings.json'), JSON.stringify({
+    'desktop:conv-a': { acpSessionId: 'acp-a', maxSeq: 12, updatedAt: legacyUpdatedAtA }
+  }))
+
+  const listeners = new Set()
+  const mockAcp = {
+    supportsSystemPromptAppend: true,
+    ensureReady: async () => ({ name: 'MockRegression' }),
+    onSessionUpdate: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
+    listSessions: async () => [],
+    newSession: async () => ({ sessionId: 'acp-b' }),
+    prompt: async (p) => {
+      for (const fn of listeners) {
+        fn(p.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '收到B' } })
+      }
+      return { stopReason: 'end_turn' }
+    }
+  }
+
+  const store = createAcpSessionStore({
+    acpClient: mockAcp,
+    desktopMirror: createDesktopMirror({ brainDir, env: {}, lsAddress: '', csrfToken: '' }),
+    defaultCwd: dir,
+    stateDir,
+    acpBrainDir
+  })
+
+  const liveEvents = []
+  const unsub = store.onTimelineEvent((sid, evt) => {
+    if (sid === 'desktop:conv-b') liveEvents.push(evt)
+  })
+
+  try {
+    // 1. Bind & prompt conv-b (triggers saveDesktopBindings)
+    await store.handle('session/prompt', {
+      payload: { args: { request: { sessionId: 'desktop:conv-b', requestId: 'b1', content: [{ type: 'text', text: '手机首条B' }] } } }
+    })
+    await new Promise((r) => setTimeout(r, 40))
+
+    // Verify conv-a's legacy updatedAt was NOT clobbered by conv-b's save
+    const saved = JSON.parse(await readFile(join(stateDir, 'desktop-bindings.json'), 'utf8'))
+    assert.equal(saved['desktop:conv-a'].updatedAt, legacyUpdatedAtA, 'saving conv-b must preserve untouched conv-a updatedAt')
+    assert.ok(saved['desktop:conv-b'].updatedAt > legacyUpdatedAtA)
+
+    // 2. Append new Mac turn to conv-b WITHOUT calling pollDesktopSession first, then send mobile prompt directly
+    liveEvents.length = 0
+    await writeFile(logFileB, [
+      JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-13T01:00:00Z', content: '<USER_REQUEST>\nB桌面第1轮\n</USER_REQUEST>' }),
+      JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: '2026-12-13T01:01:00Z', content: 'B桌面第1轮回复' }),
+      JSON.stringify({ step_index: 2, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-13T02:00:00Z', content: '<USER_REQUEST>\nB桌面新增未轮询消息\n</USER_REQUEST>' }),
+      JSON.stringify({ step_index: 3, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: '2026-12-13T02:01:00Z', content: 'B桌面新增回复' })
+    ].join('\n') + '\n')
+
+    await store.handle('session/prompt', {
+      payload: { args: { request: { sessionId: 'desktop:conv-b', requestId: 'b2', content: [{ type: 'text', text: '手机续聊B' }] } } }
+    })
+    await new Promise((r) => setTimeout(r, 40))
+
+    // Live subscribers MUST have received the newly added Mac events BEFORE the mobile prompt
+    const liveTexts = liveEvents
+      .filter((e) => e.type === 'user/message' || e.type === 'assistant/message')
+      .map((e) => e.data?.content?.[0]?.text)
+    assert.deepEqual(liveTexts, ['B桌面新增未轮询消息', 'B桌面新增回复', '手机续聊B', '收到B'])
+  } finally {
+    unsub()
+    store.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('ACP session store emits real-time assistant-stream start/chunk/end frames during prompt', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-acp-stream-'))
+  let onUpdate = null
+  const fakeAcp = {
+    onSessionUpdate: (fn) => { onUpdate = fn; return () => { onUpdate = null } },
+    ensureReady: async () => {},
+    listSessions: async () => [],
+    newSession: async () => ({ sessionId: 'acp-stream-1' }),
+    setMode: async () => {},
+    prompt: async ({ sessionId }) => {
+      onUpdate?.(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '流式' } })
+      onUpdate?.(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '输出' } })
+      return { stopReason: 'end_turn' }
+    }
+  }
+  const store = createAcpSessionStore({
+    acpClient: fakeAcp,
+    desktopMirror: createDesktopMirror({ brainDir: join(dir, 'empty'), env: {}, lsAddress: '', csrfToken: '' }),
+    defaultCwd: dir,
+    stateDir: join(dir, 'state')
+  })
+  const streamFrames = []
+  const unsub = store.onAssistantStream((sid, frame) => {
+    if (sid === 'acp-stream-1') streamFrames.push(frame)
+  })
+  try {
+    await store.handle('session/create', { payload: { args: { request: {} } } })
+    await store.handle('session/prompt', {
+      payload: { args: { request: { sessionId: 'acp-stream-1', requestId: 'r1', content: [{ type: 'text', text: '测试流式' }] } } }
+    })
+    await new Promise((r) => setTimeout(r, 40))
+
+    assert.equal(streamFrames[0]?.type, 'start')
+    assert.equal(streamFrames[1]?.type, 'chunk')
+    assert.equal(streamFrames[1]?.chunk?.type, 'text-delta')
+    assert.equal(streamFrames[1]?.chunk?.text, '流式')
+    assert.equal(streamFrames[2]?.chunk?.text, '输出')
+    assert.equal(streamFrames[3]?.type, 'end')
+  } finally {
+    unsub()
+    store.close()
+    await rm(dir, { recursive: true, force: true })
   }
 })

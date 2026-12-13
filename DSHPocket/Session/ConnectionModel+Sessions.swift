@@ -271,10 +271,38 @@ extension ConnectionModel {
             conversation.liveTask?.cancel()
             conversation.fallbackTask?.cancel()
             conversation.coordinatorTask?.cancel()
-            jobRoster.stop()
+            if let coordinator = conversation.coordinator {
+                conversation.coordinator = nil
+                Task { await coordinator.stop() }
+            }
             sessionStore.conversations.removeValue(forKey: id)
         }
         recordDiagnostic("会话缓存回收 \(doomed.count) 条，剩 \(sessionStore.conversations.count) 条")
+    }
+
+    /// 收到系统内存告警时，仅释放不在屏幕上的缓存会话（对标 SessionKeeper.shed）。
+    @MainActor
+    func shedOffscreenConversationsOnMemoryWarning() {
+        var pinned: Set<String> = []
+        if let active = activeConversation?.sessionId { pinned.insert(active) }
+        if let visible = visibleSessionId { pinned.insert(visible) }
+        let refs = sessionStore.conversations.values.map {
+            CachedConversationRef(id: $0.sessionId, lastOpenedAt: $0.lastOpenedAt)
+        }
+        let doomed = ConversationCachePolicy.evictionsOnMemoryWarning(from: refs, keeping: pinned)
+        guard !doomed.isEmpty else { return }
+        for id in doomed {
+            guard let conversation = sessionStore.conversations[id] else { continue }
+            conversation.liveTask?.cancel()
+            conversation.fallbackTask?.cancel()
+            conversation.coordinatorTask?.cancel()
+            if let coordinator = conversation.coordinator {
+                conversation.coordinator = nil
+                Task { await coordinator.stop() }
+            }
+            sessionStore.conversations.removeValue(forKey: id)
+        }
+        recordDiagnostic("内存告警释放离屏会话 \(doomed.count) 条，剩 \(sessionStore.conversations.count) 条")
     }
 
     // MARK: 单条会话操作（实现在 SessionActions）

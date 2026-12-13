@@ -127,6 +127,15 @@ final class ConversationState {
     var loadTimingPending = false
     var lastLoadMs: Int?
     var lastLoadSource: String?
+    /// 最近一次进入该会话的毫秒级事务轨迹（故意不参与观察，绝不触发重绘）。
+    @ObservationIgnored var openTrace: SessionOpenTrace?
+    /// 原始高频流式缓冲与节流任务（故意不参与观察，避免每 token 触发全视图重算）。
+    @ObservationIgnored var streamingAccumulator = StreamingTextAccumulator()
+    @ObservationIgnored var streamingFlushTask: Task<Void, Never>?
+    /// 节流合并后供 UI 渲染的实时流式文本（每 60ms 刷新一次，首字 0ms 直出）。
+    var streamingText: String = ""
+    var streamingAttemptId: String? = nil
+    var streamingTurn: Int? = nil
     /// 已结束且失败的轮次，按 seq 展示在时间线里。
     var turnFailures: [TurnFailureNotice] = []
     var ackedRpcIds: Set<String> = []
@@ -169,4 +178,78 @@ final class ConversationState {
         turnFailures = turnFailures.filter { $0.sequence >= oldestKept }
     }
 
+    /// 按 turn 分组的工具步骤，供会话页折叠成"过程"一行（与具体会话强绑定，消除跨会话串读）。
+    var stepGroups: [PocketStepGroup] {
+        let source = steps.sorted { $0.sequence < $1.sequence }
+        let boundaries = messages
+            .filter { !$0.isUser && !$0.isPending && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .map(\.sequence)
+        let groups = StepGrouping.groups(
+            steps: source.map { StepGrouping.Step(turn: $0.turn, sequence: $0.sequence) },
+            textBoundaries: boundaries
+        )
+        return groups.compactMap { indices in
+            guard let first = indices.first.map({ source[$0] }) else { return nil }
+            return PocketStepGroup(turn: first.turn, sequence: first.sequence, steps: indices.map { source[$0] })
+        }
+    }
+
+    // MARK: - 实时流式输出（首字 0ms 直出 + 60ms 节流合并）
+
+    @MainActor
+    func applyStreamStart(attemptId: String, turn: Int) {
+        let switched = streamingAccumulator.attemptId != nil && streamingAccumulator.attemptId != attemptId
+        streamingAccumulator.begin(attemptId: attemptId, turn: turn)
+        if switched {
+            streamingFlushTask?.cancel()
+            streamingFlushTask = nil
+            streamingText = ""
+            streamingAttemptId = attemptId
+            streamingTurn = turn > 0 ? turn : nil
+        }
+    }
+
+    @MainActor
+    func applyStreamDelta(attemptId: String, delta: String) {
+        guard streamingAccumulator.append(attemptId: attemptId, delta: delta) else { return }
+        // 首字立即上屏（0ms TTFT），后续 token 按 60ms 合并刷屏，丝滑且低功耗。
+        if streamingText.isEmpty {
+            flushStreamingTextNow()
+            return
+        }
+        guard streamingFlushTask == nil else { return }
+        streamingFlushTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(60))
+            guard let self, !Task.isCancelled else { return }
+            self.flushStreamingTextNow()
+        }
+    }
+
+    @MainActor
+    func applyStreamEnd(attemptId: String) {
+        if streamingAccumulator.end(attemptId: attemptId) || streamingAttemptId == attemptId {
+            clearStreaming()
+        }
+    }
+
+    @MainActor
+    func clearStreaming() {
+        streamingFlushTask?.cancel()
+        streamingFlushTask = nil
+        streamingAccumulator.reset()
+        if !streamingText.isEmpty { streamingText = "" }
+        if streamingAttemptId != nil { streamingAttemptId = nil }
+        if streamingTurn != nil { streamingTurn = nil }
+    }
+
+    @MainActor
+    private func flushStreamingTextNow() {
+        streamingFlushTask?.cancel()
+        streamingFlushTask = nil
+        streamingAttemptId = streamingAccumulator.attemptId
+        streamingTurn = streamingAccumulator.turn
+        if streamingText != streamingAccumulator.text {
+            streamingText = streamingAccumulator.text
+        }
+    }
 }
