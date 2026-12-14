@@ -68,6 +68,7 @@ final class DemoSessionController {
         model.activeConversation = nil
         model.sessionStore.sessions = []
         model.draftImages = []
+        model.outbox.pendingQuote = nil
         model.liveConnection = .idle
         model.invalidateAgentPresets()
     }
@@ -104,6 +105,7 @@ final class DemoSessionController {
         model.conversationError = nil
         model.hasMoreOlder = false
         model.draftImages = []
+        model.outbox.pendingQuote = nil
         model.liveConnection = .demo
     }
 
@@ -118,9 +120,15 @@ final class DemoSessionController {
             isSending: model.outbox.isSending
         ) else { return }
 
-        let pending = PocketMessage(pendingText: text, localImages: images.map(\.uiImage))
+        var outgoingText = text
+        if let quote = model.outbox.pendingQuote {
+            outgoingText = model.quotedPrefix(for: quote) + text
+            model.outbox.pendingQuote = nil
+        }
+
+        let pending = PocketMessage(pendingText: outgoingText, localImages: images.map(\.uiImage))
         model.messages.append(pending)
-        model.outbox.beginSending(pendingId: pending.id, rpcId: nil, draft: text, images: images)
+        model.outbox.beginSending(pendingId: pending.id, rpcId: nil, draft: outgoingText, images: images)
         model.draft = ""
         model.draftImages = []
         defer { model.outbox.finishSending(clearRpcId: true) }
@@ -129,7 +137,7 @@ final class DemoSessionController {
         if Task.isCancelled { return }
         model.messages.removeAll { $0.isPending }
         var nextSequence = (model.messages.map(\.sequence).max() ?? 0) + 1
-        model.messages.append(PocketMessage(demoText: text, isUser: true, sequence: nextSequence))
+        model.messages.append(PocketMessage(demoText: outgoingText, isUser: true, sequence: nextSequence))
         nextSequence += 1
         model.messages.append(PocketMessage(
             demoText: DemoModePolicy.simulatedReplyText,

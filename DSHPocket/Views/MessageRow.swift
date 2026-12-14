@@ -52,10 +52,13 @@ struct MessageRow: View {
             if line.hasPrefix("> ") {
                 quoteLines.append(String(line.dropFirst(2)))
                 index += 1
+            } else if line == ">" {
+                quoteLines.append("")
+                index += 1
             } else if line.trimmingCharacters(in: .whitespaces).isEmpty,
                       !quoteLines.isEmpty,
                       index + 1 < lines.count,
-                      lines[index + 1].hasPrefix("> ") {
+                      lines[index + 1].hasPrefix("> ") || lines[index + 1] == ">" {
                 index += 1
             } else {
                 break
@@ -475,7 +478,7 @@ struct MessageRow: View {
                 if !message.isUser { Spacer(minLength: BubbleWidthPolicy.assistantBubbleTrailingGap) }
             }
             if isSelecting {
-                // 只保留「复制整条」和「完成」；「引用」「生成记忆」按用户要求移除。
+                // 选择态底部操作条：复制整条 / 完成 / 引用（整条消息）。
                 HStack(spacing: 16) {
                     selectionAction(L10n.t("复制整条"), systemImage: "doc.on.doc") {
                         UIPasteboard.general.string = message.text
@@ -484,6 +487,13 @@ struct MessageRow: View {
                     }
                     selectionAction(L10n.t("完成"), systemImage: "checkmark") {
                         model.selectingMessageId = nil
+                    }
+                    if !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        selectionAction(L10n.t("引用"), systemImage: "quote.bubble") {
+                            model.beginQuote(message)
+                            model.selectingMessageId = nil
+                        }
+                        .accessibilityIdentifier("message-selection-quote")
                     }
                 }
                 .padding(.top, 2)
@@ -495,7 +505,7 @@ struct MessageRow: View {
         }
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
         // 长按不再弹菜单：ConversationView 识别到长按后直接进入选择态（A 方案）。
-        // 原来的「复制 / 引用 / 生成记忆」已挪到选择态底部的操作条。
+        // 「复制整条 / 完成 / 引用」位于选择态底部的操作条。
         .sheet(item: $savingMemoryMessage) { target in
             SaveMemorySheet(text: target.text, sessionId: model.sessionStore.selected?.sessionId,
                             model: model)
@@ -505,7 +515,7 @@ struct MessageRow: View {
         }
     }
 
-    /// 选择态底部的一个小动作按钮（复制 / 引用 / 记忆 / 完成）。
+    /// 选择态底部的一个小动作按钮（复制整条 / 完成 / 引用）。
     @ViewBuilder
     private func selectionAction(_ title: String, systemImage: String,
                                  action: @escaping () -> Void) -> some View {

@@ -77,6 +77,7 @@ struct ComposerBar: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(L10n.t("取消引用"))
+            .accessibilityIdentifier("composer-quote-cancel")
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .background(Color(uiColor: .secondarySystemBackground),
@@ -85,6 +86,8 @@ struct ComposerBar: View {
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity)
         .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("composer-quote-bar")
         .transition(.opacity.combined(with: .move(edge: .bottom)))
     }
 

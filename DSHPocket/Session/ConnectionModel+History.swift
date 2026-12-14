@@ -47,6 +47,7 @@ extension ConnectionModel {
             current.coordinatorTask?.cancel()
             if let old = current.coordinator { Task { await old.stop() } }
             current.coordinatorStarted = false
+            outbox.pendingQuote = nil
         }
         liveTask?.cancel()
         fallbackTask?.cancel()

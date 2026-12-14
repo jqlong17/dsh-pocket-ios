@@ -326,6 +326,7 @@ extension ConnectionModel {
         }
         sessionStore.conversations.removeAll()
         activeConversation = nil
+        outbox.pendingQuote = nil
         sessionStore.selected = nil
         sessionStore.sessions = []
         sessionStore.archivedSessionIds = []
