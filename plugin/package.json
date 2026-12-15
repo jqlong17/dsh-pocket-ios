@@ -1,6 +1,6 @@
 {
   "name": "dsh-pocket-ios",
-  "version": "0.9.13",
+  "version": "0.9.14",
   "description": "给 DSH 设置页加「手机访问（iOS）」：局域网 / Cloudflare / Tailscale / EasyTier 四种连接方式可切换，扫码即连；内置 npx dsh-pocket-ios acp 一键桥接 Google Antigravity 与其他 ACP Agent",
   "type": "module",
   "main": "lib/index.js",

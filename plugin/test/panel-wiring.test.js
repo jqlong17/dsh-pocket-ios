@@ -73,3 +73,91 @@ test('send() 必须给每个响应带上 x-dsh-machine 头（配对/换票时就
   const sendBlock = indexSource.slice(indexSource.indexOf('function send(res, status, payload)'), indexSource.indexOf('function send(res, status, payload)') + 600)
   assert.match(sendBlock, /headers\['x-dsh-machine'\]\s*=\s*osHostname\(\)/, 'send() 没有带 x-dsh-machine')
 })
+
+// ── 深色主题适配回归检查（2026-12-16 App Store 评论：深色模式下卡片白底白字「一片白只剩二维码」）──
+test('面板组件 JSX 中禁止硬编码纯白背景（必须走 theme 语义色板）', () => {
+  const jsxPart = code.slice(0, code.indexOf('function getTheme(isDark)'))
+  assert.ok(
+    !/background\s*:\s*["']#fff(?:fff)?["']/i.test(jsxPart),
+    '面板组件 JSX 中仍存在硬编码纯白背景，深色模式下会导致白底白字',
+  )
+})
+
+test('深色主题色板与检测逻辑在 data-theme / class / 宿主深背景 / 浅色文字兜底场景均生效', async () => {
+  const { runInNewContext } = await import('node:vm')
+  const themeSrc = src.slice(
+    src.indexOf('function parseRgbColor'),
+    src.indexOf('function useTheme'),
+  )
+  function evalDetect(mockEnv) {
+    const sandbox = {
+      document: mockEnv.document,
+      window: mockEnv.window,
+      result: null,
+      lightTheme: null,
+      darkTheme: null,
+    }
+    runInNewContext(
+      `${themeSrc}\nresult = detectDarkTheme(); lightTheme = getTheme(false); darkTheme = getTheme(true);`,
+      sandbox,
+    )
+    return sandbox
+  }
+
+  // 1) data-theme="dark"
+  const byAttr = evalDetect({
+    document: {
+      documentElement: { getAttribute: (k) => (k === 'data-theme' ? 'dark' : null), className: '' },
+      body: { getAttribute: () => null, className: '' },
+    },
+    window: {},
+  })
+  assert.equal(byAttr.result, true)
+  assert.notEqual(byAttr.darkTheme.cardBg.toLowerCase(), '#ffffff')
+  assert.notEqual(byAttr.darkTheme.cardBg.toLowerCase(), '#fff')
+  assert.equal(byAttr.darkTheme.qrBg.toLowerCase(), '#ffffff', '二维码在深色模式下必须保留白底方便扫码')
+
+  // 2) class="dark"
+  const byClass = evalDetect({
+    document: {
+      documentElement: { getAttribute: () => null, className: 'antialiased dark' },
+      body: { getAttribute: () => null, className: '' },
+    },
+    window: {},
+  })
+  assert.equal(byClass.result, true)
+
+  // 3) 宿主无 class/attr，但背景是深色 rgb(24, 24, 27)
+  const byDarkBg = evalDetect({
+    document: {
+      documentElement: { getAttribute: () => null, className: '' },
+      body: { getAttribute: () => null, className: '' },
+    },
+    window: {
+      getComputedStyle: () => ({ colorScheme: '', backgroundColor: 'rgb(24, 24, 27)', color: 'rgb(240, 240, 240)' }),
+    },
+  })
+  assert.equal(byDarkBg.result, true)
+
+  // 4) 宿主背景透明但文字已是浅白 rgb(235, 235, 235)（防止白底白字兜底）
+  const byLightText = evalDetect({
+    document: {
+      documentElement: { getAttribute: () => null, className: '' },
+      body: { getAttribute: () => null, className: '' },
+    },
+    window: {
+      getComputedStyle: () => ({ colorScheme: '', backgroundColor: 'rgba(0, 0, 0, 0)', color: 'rgb(235, 235, 235)' }),
+    },
+  })
+  assert.equal(byLightText.result, true)
+
+  // 5) 显式浅色 data-theme="light"
+  const byLight = evalDetect({
+    document: {
+      documentElement: { getAttribute: (k) => (k === 'data-theme' ? 'light' : null), className: '' },
+      body: { getAttribute: () => null, className: '' },
+    },
+    window: {},
+  })
+  assert.equal(byLight.result, false)
+})

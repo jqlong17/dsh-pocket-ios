@@ -31,17 +31,17 @@ window.__ModuleLoader__.load({
     }
     function makeT(lang) { return function (zh, en) { return lang === "zh" ? zh : en; }; }
 
-    function linkStyle(primary) {
-      return {
-        display: "inline-flex", alignItems: "center", gap: 6,
-        padding: "7px 12px", borderRadius: 999, fontSize: 13, fontWeight: 600,
-        textDecoration: "none", color: primary ? "#fff" : "#147A5E",
-        background: primary ? "#147A5E" : "rgba(20,122,94,.08)",
-        border: primary ? "1px solid #147A5E" : "1px solid rgba(20,122,94,.25)"
+    function makeChipStyles(theme) {
+      var base = {
+        display: "inline-flex", alignItems: "center", padding: "3px 9px", borderRadius: 999,
+        fontSize: 12, fontWeight: 500, color: theme.brandText,
+        background: theme.brandSoftBg, border: "1px solid " + theme.brandSoftBorder, cursor: "pointer"
       };
+      var primary = Object.assign({}, base, {
+        color: "#ffffff", background: theme.brand, border: "1px solid " + theme.brand
+      });
+      return { chipStyle: base, chipPrimary: primary };
     }
-    var chipStyle = { display: "inline-flex", alignItems: "center", padding: "3px 9px", borderRadius: 999, fontSize: 12, fontWeight: 500, color: "#147A5E", background: "rgba(20,122,94,.08)", border: "1px solid rgba(20,122,94,.22)", cursor: "pointer" };
-    var chipPrimary = { ...chipStyle, color: "#fff", background: "#147A5E", border: "1px solid #147A5E" };
 
     function copyText(text) {
       try { if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text); return true; } } catch (e) {}
@@ -66,6 +66,10 @@ window.__ModuleLoader__.load({
 
     // ===== 单个连接卡片：配对二维码 + 地址 + 密码管理 =====
     function AccessPanelCard(props) {
+      var theme = props.theme || getTheme(false);
+      var chips = makeChipStyles(theme);
+      var chipStyle = chips.chipStyle;
+      var chipPrimary = chips.chipPrimary;
       var pairState = React.useState({ loading: true, error: null, data: null });
       var pairValue = pairState[0];
       var setPair = pairState[1];
@@ -315,7 +319,7 @@ window.__ModuleLoader__.load({
               var patch = {}; patch[key] = e.target.value;
               setNamedValues(Object.assign({}, namedValues, patch));
             },
-            style: { padding: "7px 9px", borderRadius: 8, border: "1px solid rgba(0,0,0,.14)", fontSize: 12, background: "#fff", width: "100%", boxSizing: "border-box" }
+            style: { padding: "7px 9px", borderRadius: 8, border: "1px solid " + theme.inputBorder, fontSize: 12, background: theme.inputBg, color: theme.text, width: "100%", boxSizing: "border-box" }
           });
         };
 
@@ -364,9 +368,9 @@ window.__ModuleLoader__.load({
                 onClick: function () { setNamedOn(false); setNamedMsg(null); saveNamed(false); },
                 disabled: busy,
                 style: { padding: "4px 10px", borderRadius: 999, fontSize: 12, cursor: "pointer",
-                  border: "1px solid " + (namedOn ? "rgba(0,0,0,.14)" : "#147A5E"),
-                  color: namedOn ? "inherit" : "#147A5E",
-                  background: namedOn ? "#fff" : "rgba(20,122,94,.12)",
+                  border: "1px solid " + (namedOn ? theme.btnBorder : theme.brand),
+                  color: namedOn ? theme.text : theme.brandText,
+                  background: namedOn ? theme.btnBg : theme.brandActiveBg,
                   fontWeight: namedOn ? 400 : 600 }
               }, makeT(currentLang())("临时地址（零配置）", "Temporary (zero config)")),
               React.createElement("button", {
@@ -375,9 +379,9 @@ window.__ModuleLoader__.load({
                 onClick: function () { setNamedOn(true); setNamedMsg(null); },
                 disabled: busy,
                 style: { padding: "4px 10px", borderRadius: 999, fontSize: 12, cursor: "pointer",
-                  border: "1px solid " + (namedOn ? "#147A5E" : "rgba(0,0,0,.14)"),
-                  color: namedOn ? "#147A5E" : "inherit",
-                  background: namedOn ? "rgba(20,122,94,.12)" : "#fff",
+                  border: "1px solid " + (namedOn ? theme.brand : theme.btnBorder),
+                  color: namedOn ? theme.brandText : theme.text,
+                  background: namedOn ? theme.brandActiveBg : theme.btnBg,
                   fontWeight: namedOn ? 600 : 400 }
               }, makeT(currentLang())("固定域名（重启不变）", "Fixed domain (permanent)")))
           ];
@@ -395,7 +399,7 @@ window.__ModuleLoader__.load({
                   type: "checkbox",
                   checked: Boolean(namedValues.external),
                   onChange: function (e) { setNamedValues(Object.assign({}, namedValues, { external: e.target.checked })); },
-                  style: { accentColor: "#147A5E", margin: 0 }
+                  style: { accentColor: theme.brand, margin: 0 }
                 }),
                 makeT(currentLang())("我已在本机自行运行 cloudflared（只需填固定域名）", "I already run cloudflared externally (hostname only)")),
               !namedValues.external
@@ -403,7 +407,7 @@ window.__ModuleLoader__.load({
                     React.createElement("button", {
                       type: "button",
                       onClick: function () { setShowAdvNamed(!showAdvNamed); },
-                      style: { background: "none", border: "none", padding: 0, fontSize: 11, color: "#147A5E", cursor: "pointer", opacity: 0.85 }
+                      style: { background: "none", border: "none", padding: 0, fontSize: 11, color: theme.brandText, cursor: "pointer", opacity: 0.9 }
                     }, (showAdvNamed ? "▾ " : "▸ ") + makeT(currentLang())("高级：使用本地 Tunnel ID + 凭证文件", "Advanced: local Tunnel ID + credentials file")))
                 : null,
               (!namedValues.external && showAdvNamed)
@@ -421,9 +425,9 @@ window.__ModuleLoader__.load({
                 }, makeT(currentLang())("保存并启用", "Save & enable")),
                 namedMsg ? React.createElement("span", {
                   key: "msg",
-                  style: { fontSize: 11.5, color: namedMsg.ok ? "#0a7f5a" : "#b3261e" }
+                  style: { fontSize: 11.5, color: namedMsg.ok ? theme.successText : theme.errorText }
                 }, namedMsg.text) : null),
-              React.createElement("div", { key: "hint", style: { fontSize: 11, opacity: 0.65, lineHeight: 1.55 } },
+              React.createElement("div", { key: "hint", style: { fontSize: 11, opacity: 0.68, lineHeight: 1.55 } },
                 makeT(currentLang())(
                   "配置步骤：在 Cloudflare Zero Trust → Networks → Tunnels 创建隧道，将 Public Hostname 指向 http://127.0.0.1:" + localTargetPort + "，复制 Tunnel Token 填在上方保存即可；重启不变且无 429 限流。",
                   "Setup: in Cloudflare Zero Trust → Networks → Tunnels, create a tunnel pointing Public Hostname to http://127.0.0.1:" + localTargetPort + ", paste the Tunnel Token above and save. Permanent URL, no 429 rate limits."))
@@ -432,13 +436,13 @@ window.__ModuleLoader__.load({
           } else if (namedMsg) {
             namedChildren.push(React.createElement("div", {
               key: "qmsg",
-              style: { marginTop: 6, fontSize: 11.5, color: namedMsg.ok ? "#0a7f5a" : "#b3261e" }
+              style: { marginTop: 6, fontSize: 11.5, color: namedMsg.ok ? theme.successText : theme.errorText }
             }, namedMsg.text));
           }
-          namedBlock = React.createElement("div", { style: { marginBottom: 10, padding: "9px 11px", borderRadius: 10, background: "rgba(0,0,0,.03)", border: "1px solid rgba(0,0,0,.06)" } }, ...namedChildren);
+          namedBlock = React.createElement("div", { style: { marginBottom: 10, padding: "9px 11px", borderRadius: 10, background: theme.subtleBg, border: "1px solid " + theme.subtleBorder } }, ...namedChildren);
         }
 
-      return React.createElement("div", { style: { padding: 14, borderRadius: 12, border: "1px solid rgba(0,0,0,.08)", background: "#fff" } },
+      return React.createElement("div", { style: { padding: 14, borderRadius: 12, border: "1px solid " + theme.cardBorder, background: theme.cardBg, color: theme.text } },
         React.createElement("div", { style: { fontWeight: 600, fontSize: 14, marginBottom: 6 } },
           makeT(currentLang())("连接方式", "Connection")),
         // 四种方式的差异说明（顺序与下方单选严格一致：局域网 → Tailscale → Cloudflare → EasyTier）
@@ -466,42 +470,43 @@ window.__ModuleLoader__.load({
               React.createElement("input", {
                 type: "radio", name: "pocket-conn-mode", checked: selected, disabled: busy,
                 onChange: function () { if (!selected) setMode(m.id); },
-                style: { accentColor: "#147A5E", margin: 0 }
+                style: { accentColor: theme.brand, margin: 0 }
               }),
               React.createElement("span", { style: { fontWeight: selected ? 600 : 400 } }, m.label));
           })),
-        React.createElement("div", { style: { fontSize: 11, opacity: 0.6, marginBottom: 10, lineHeight: 1.5 } }, modeHint),
+        React.createElement("div", { style: { fontSize: 11, opacity: 0.65, marginBottom: 10, lineHeight: 1.5 } }, modeHint),
         namedBlock,
         updateInfo && updateInfo.updateAvailable
           ? React.createElement("div", {
-              style: { fontSize: 12, lineHeight: 1.5, color: "#8a5a00", background: "rgba(255,193,7,.14)",
+              style: { fontSize: 12, lineHeight: 1.5, color: theme.warnText, background: theme.warnBannerBg,
+                       border: "1px solid " + theme.warnBannerBorder,
                        padding: "7px 9px", borderRadius: 8, marginBottom: 8 }
             },
               makeT(currentLang())(
                 "插件有新版本 " + updateInfo.latest + "（当前 " + updateInfo.current + "）：桌面端请在「插件 → 本插件详情页」更新（CLI / 服务器运行 dsh plugin --profile <名称> add dsh-pocket-ios@latest），完成后重启 DSH。",
                 "Plugin update available: " + updateInfo.latest + " (current " + updateInfo.current + "). Update in DSH Desktop (Plugins → this plugin), or run `dsh plugin --profile <name> add dsh-pocket-ios@latest` for CLI/server profiles, then restart DSH."))
           : null,
-        React.createElement("div", { style: { height: 1, background: "rgba(0,0,0,.06)", margin: "10px 0" } }),
+        React.createElement("div", { style: { height: 1, background: theme.divider, margin: "10px 0" } }),
         React.createElement("div", { style: { display: "flex", gap: 14, alignItems: "flex-start", flexWrap: "wrap" } },
           remaining <= 0 && !pairValue.loading
-            ? React.createElement("div", { style: { width: 148, height: 148, borderRadius: 8, border: "1px dashed rgba(0,0,0,.15)", display: "flex", flexDirection: "column", gap: 8, alignItems: "center", justifyContent: "center", fontSize: 12, flex: "0 0 148px", textAlign: "center", padding: 8 } },
-                React.createElement("span", { style: { opacity: 0.6 } }, makeT(currentLang())("二维码已过期", "QR expired")),
+            ? React.createElement("div", { style: { width: 148, height: 148, borderRadius: 8, border: "1px dashed " + theme.dashedBorder, display: "flex", flexDirection: "column", gap: 8, alignItems: "center", justifyContent: "center", fontSize: 12, flex: "0 0 148px", textAlign: "center", padding: 8 } },
+                React.createElement("span", { style: { opacity: 0.65 } }, makeT(currentLang())("二维码已过期", "QR expired")),
                 React.createElement("button", { type: "button", onClick: generatePair, style: chipPrimary }, makeT(currentLang())("重新生成", "Regenerate")))
             : pairValue.data && pairValue.data.qr
-            ? React.createElement("img", { src: pairValue.data.qr, alt: makeT(currentLang())("扫码连接二维码", "Scan-to-connect QR"), style: { width: 148, height: 148, borderRadius: 8, background: "#fff", padding: 5, border: "1px solid rgba(0,0,0,.06)", flex: "0 0 148px" } })
-            : React.createElement("div", { style: { width: 148, height: 148, borderRadius: 8, border: "1px dashed rgba(0,0,0,.15)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, opacity: 0.6, flex: "0 0 148px", textAlign: "center", padding: 8 } },
+            ? React.createElement("img", { src: pairValue.data.qr, alt: makeT(currentLang())("扫码连接二维码", "Scan-to-connect QR"), style: { width: 148, height: 148, borderRadius: 8, background: theme.qrBg, padding: 5, border: "1px solid " + theme.qrBorder, flex: "0 0 148px" } })
+            : React.createElement("div", { style: { width: 148, height: 148, borderRadius: 8, border: "1px dashed " + theme.dashedBorder, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, opacity: 0.65, flex: "0 0 148px", textAlign: "center", padding: 8 } },
                 pairValue.loading
                   ? makeT(currentLang())("正在生成二维码…", "Generating QR…")
                   : makeT(currentLang())(pairValue.error ? "二维码不可用（原因见下方）" : "二维码不可用", "QR unavailable")),
           React.createElement("div", { style: { flex: "1 1 220px", minWidth: 0 } },
-            React.createElement("div", { style: { fontSize: 11, opacity: 0.55, marginBottom: 2 } }, makeT(currentLang())("剩余有效时间", "Time remaining")),
-            React.createElement("div", { style: { fontSize: 20, fontWeight: 600, color: remaining > 0 ? "#147A5E" : "#b45309", marginBottom: 10 } },
+            React.createElement("div", { style: { fontSize: 11, opacity: 0.6, marginBottom: 2 } }, makeT(currentLang())("剩余有效时间", "Time remaining")),
+            React.createElement("div", { style: { fontSize: 20, fontWeight: 600, color: remaining > 0 ? theme.brandText : theme.warnText, marginBottom: 10 } },
               remaining > 0 ? remaining + "s" : makeT(currentLang())("已过期", "Expired")),
             // 端口回落提示：默认端口被占用时自动换了，用户不需要操作，
             // 但必须能看见——否则他只会看到「二维码不可用」而不知道原因。
             status && status.portFallback
               ? React.createElement("div", {
-                  style: { fontSize: 11, color: "#b45309", marginBottom: 6, lineHeight: 1.5 }
+                  style: { fontSize: 11, color: theme.warnText, marginBottom: 6, lineHeight: 1.5 }
                 }, makeT(currentLang())(
                   `端口 ${status.portFallback.from} 被占用，已自动改用 ${status.portFallback.to}`,
                   `Port ${status.portFallback.from} is taken; using ${status.portFallback.to} instead`))
@@ -525,16 +530,16 @@ window.__ModuleLoader__.load({
               React.createElement("input", {
                 value: customPin, placeholder: makeT(currentLang())("8-64 位字母或数字", "8–64 letters or digits"),
                 onChange: function (event) { setCustomPin(event.target.value); },
-                style: { padding: "4px 8px", borderRadius: 6, border: "1px solid rgba(0,0,0,.15)", fontSize: 12, minWidth: 160 }
+                style: { padding: "4px 8px", borderRadius: 6, border: "1px solid " + theme.inputBorder, background: theme.inputBg, color: theme.text, fontSize: 12, minWidth: 160 }
               }),
               React.createElement("button", { type: "button", disabled: busy, onClick: function () { savePin(customPin); }, style: chipPrimary }, makeT(currentLang())("保存", "Save")),
-              React.createElement("span", { style: { fontSize: 11, opacity: 0.55 } }, makeT(currentLang())("保存后旧密码失效", "Old PIN stops working after saving"))) : null,
+              React.createElement("span", { style: { fontSize: 11, opacity: 0.6 } }, makeT(currentLang())("保存后旧密码失效", "Old PIN stops working after saving"))) : null,
             // EasyTier：还没建 WireGuard 门户时，把该跑的命令直接摊出来（可复制）
             status && status.state === "needs-setup" && status.command
               ? React.createElement("div", { style: { marginTop: 10 } },
-                  React.createElement("div", { style: { fontSize: 11, opacity: 0.65, lineHeight: 1.5, marginBottom: 6 } },
+                  React.createElement("div", { style: { fontSize: 11, opacity: 0.68, lineHeight: 1.5, marginBottom: 6 } },
                     makeT(currentLang())("在电脑终端执行（需要 sudo，会创建虚拟网卡）：", "Run this in a terminal on your computer (needs sudo — it creates a virtual network interface):")),
-                  React.createElement("pre", { style: { fontSize: 11, lineHeight: 1.5, background: "rgba(0,0,0,.04)", border: "1px solid rgba(0,0,0,.08)", borderRadius: 6, padding: 8, overflowX: "auto", margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-all" } },
+                  React.createElement("pre", { style: { fontSize: 11, lineHeight: 1.5, background: theme.codeBg, border: "1px solid " + theme.subtleBorder, color: theme.text, borderRadius: 6, padding: 8, overflowX: "auto", margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-all" } },
                     status.command),
                   React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 6 } },
                     React.createElement("button", { type: "button", onClick: function () { copy(status.command, "cmd"); }, style: chipStyle }, copied === "cmd" ? makeT(currentLang())("已复制", "Copied") : makeT(currentLang())("复制命令", "Copy command")),
@@ -542,7 +547,7 @@ window.__ModuleLoader__.load({
               : null,
             // EasyTier：门户就绪后提示手机端用 WireGuard 导入
             status && status.hint
-              ? React.createElement("div", { style: { fontSize: 11, color: "#147A5E", marginTop: 8, lineHeight: 1.5 } }, status.hint)
+              ? React.createElement("div", { style: { fontSize: 11, color: theme.brandText, marginTop: 8, lineHeight: 1.5 } }, status.hint)
               : null,
             // 部分客户端（如 Streisand）的「扫码」只认订阅 URL，不认配置文本。
             // 给一个复制按钮，让用户直接粘贴配置，不用跟二维码较劲。
@@ -550,24 +555,24 @@ window.__ModuleLoader__.load({
               ? React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 6, alignItems: "center", flexWrap: "wrap" } },
                   React.createElement("button", { type: "button", onClick: function () { copy(status.config, "wg"); }, style: chipStyle },
                     copied === "wg" ? makeT(currentLang())("已复制配置", "Config copied") : makeT(currentLang())("复制 WireGuard 配置", "Copy WireGuard config")),
-                  React.createElement("span", { style: { fontSize: 11, opacity: 0.55 } },
+                  React.createElement("span", { style: { fontSize: 11, opacity: 0.6 } },
                     makeT(currentLang())("客户端的扫码不支持时，用这个粘贴导入", "Paste this if your client's scanner won't take it")))
               : null,
             // Shadowrocket / 代理类客户端：给订阅 URL，配置里带了「10.14.14.0/24 走 SOCKS5」的规则
             status && status.confUrl
-              ? React.createElement("div", { style: { marginTop: 8, paddingTop: 8, borderTop: "1px dashed rgba(0,0,0,.1)" } },
-                  React.createElement("div", { style: { fontSize: 11, opacity: 0.65, marginBottom: 4 } },
+              ? React.createElement("div", { style: { marginTop: 8, paddingTop: 8, borderTop: "1px dashed " + theme.dashedBorder } },
+                  React.createElement("div", { style: { fontSize: 11, opacity: 0.68, marginBottom: 4 } },
                     makeT(currentLang())("用 Shadowrocket 这类代理 App：把下面这个地址填进「从 URL 下载配置」", "For proxy apps like Shadowrocket: paste this into \"download config from URL\"")),
                   React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
                     React.createElement("code", { style: { fontSize: 11, wordBreak: "break-all", flex: "1 1 200px", minWidth: 0 } }, status.confUrl),
                     React.createElement("button", { type: "button", onClick: function () { copy(status.confUrl, "conf"); }, style: chipStyle },
                       copied === "conf" ? makeT(currentLang())("已复制", "Copied") : makeT(currentLang())("复制", "Copy"))),
-                  React.createElement("div", { style: { fontSize: 11, opacity: 0.55, marginTop: 4, lineHeight: 1.5 } },
+                  React.createElement("div", { style: { fontSize: 11, opacity: 0.6, marginTop: 4, lineHeight: 1.5 } },
                     makeT(currentLang())("它会把 10.14.14.0/24 显式指向 SOCKS5，绕开代理 App 对私有网段的直连。", "It routes 10.14.14.0/24 to SOCKS5 explicitly, bypassing the app's private-subnet shortcut.")))
               : null,
-            actionError ? React.createElement("div", { style: { fontSize: 11, color: "#b91c1c", marginTop: 6 } }, actionError) : null,
-            (status && status.error) ? React.createElement("div", { style: { fontSize: 11, color: "#b45309", marginTop: 6, lineHeight: 1.5 } }, status.error) : null,
-            pairValue.error ? React.createElement("div", { style: { fontSize: 11, color: "#b91c1c", marginTop: 6 } }, pairValue.error) : null,
+            actionError ? React.createElement("div", { style: { fontSize: 11, color: theme.errorText, marginTop: 6 } }, actionError) : null,
+            (status && status.error) ? React.createElement("div", { style: { fontSize: 11, color: theme.warnText, marginTop: 6, lineHeight: 1.5 } }, status.error) : null,
+            pairValue.error ? React.createElement("div", { style: { fontSize: 11, color: theme.errorText, marginTop: 6 } }, pairValue.error) : null,
             null)));
     }
 
@@ -579,6 +584,7 @@ window.__ModuleLoader__.load({
     //   ② 宿主端还没更新到有 overview 时，退回 mode.status —— 至少把「本机走哪条路」
     //      显示出来，卡片不会因为后端没升级就整块消失。
     function OverviewCard(props) {
+      var theme = props.theme || getTheme(false);
       var t = makeT(currentLang());
       var st = React.useState({ loading: true, data: null });
       var state = st[0], setState = st[1];
@@ -642,7 +648,7 @@ window.__ModuleLoader__.load({
         return React.createElement("span", {
           style: {
             width: 8, height: 8, borderRadius: 4, flex: "0 0 8px",
-            background: ok ? "#14a06e" : "#c8ccd2", display: "inline-block"
+            background: ok ? theme.dotOk : theme.dotOff, display: "inline-block"
           }
         });
       };
@@ -652,10 +658,10 @@ window.__ModuleLoader__.load({
       var labelStyle = { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
       // 分组标题：本机 / 其它 DSH 节点，一眼能分清是「这台」还是「别的机器」。
       var groupTitle = {
-        fontSize: 11, fontWeight: 600, opacity: .5, margin: "0 0 2px",
+        fontSize: 11, fontWeight: 600, opacity: .55, margin: "0 0 2px",
         display: "flex", alignItems: "center", gap: 6
       };
-      var divider = { height: 1, background: "rgba(0,0,0,.06)", margin: "10px 0" };
+      var divider = { height: 1, background: theme.divider, margin: "10px 0" };
 
       // 本机组
       var selfRows = [
@@ -684,7 +690,7 @@ window.__ModuleLoader__.load({
       if (self.error) {
         selfRows.push(React.createElement("div", {
           key: "self-err",
-          style: { fontSize: 11, color: "#b45309", marginLeft: 16, marginTop: 2, lineHeight: 1.5 }
+          style: { fontSize: 11, color: theme.warnText, marginLeft: 16, marginTop: 2, lineHeight: 1.5 }
         }, String(self.error).slice(0, 160)));
       }
 
@@ -718,7 +724,7 @@ window.__ModuleLoader__.load({
                 disabled: cleaning,
                 style: {
                   marginLeft: "auto", padding: "1px 7px", borderRadius: 6,
-                  border: "1px solid rgba(0,0,0,.1)", background: "#fff",
+                  border: "1px solid " + theme.btnBorder, background: theme.btnBg, color: theme.text,
                   fontSize: 10.5, cursor: cleaning ? "default" : "pointer", opacity: cleaning ? .5 : 1
                 }
               }, t("清理 " + dupCount + " 条重复", "clean " + dupCount + " dup"))
@@ -743,7 +749,7 @@ window.__ModuleLoader__.load({
       return React.createElement("div", {
         style: {
           display: "flex", flexDirection: "column", width: "100%", boxSizing: "border-box",
-          padding: 14, borderRadius: 12, border: "1px solid rgba(0,0,0,.08)", background: "#fff"
+          padding: 14, borderRadius: 12, border: "1px solid " + theme.cardBorder, background: theme.cardBg, color: theme.text
         }
       },
         React.createElement("div", { style: { fontWeight: 600, fontSize: 14, marginBottom: 8 } },
@@ -769,17 +775,18 @@ window.__ModuleLoader__.load({
     }
     // 使用说明与下载。之前它只是二维码卡里一个 chip，后来被我缩成 10.5px 的脚注，
     // 实际上「怎么用」是用户第一次进来最需要的东西，应该有正常字号和独立位置。
-    function HelpCard() {
+    function HelpCard(props) {
+      var theme = (props && props.theme) || getTheme(false);
       var t = makeT(currentLang());
       var link = {
         display: "inline-flex", alignItems: "center", gap: 4,
-        padding: "5px 11px", borderRadius: 8, border: "1px solid rgba(0,0,0,.1)",
-        background: "#fff", fontSize: 12.5, color: "#0f766e", textDecoration: "none", whiteSpace: "nowrap"
+        padding: "5px 11px", borderRadius: 8, border: "1px solid " + theme.btnBorder,
+        background: theme.btnBg, fontSize: 12.5, color: theme.linkColor, textDecoration: "none", whiteSpace: "nowrap"
       };
       return React.createElement("div", {
         style: {
           display: "flex", flexDirection: "column", width: "100%", boxSizing: "border-box",
-          padding: "12px 14px", borderRadius: 12, border: "1px solid rgba(0,0,0,.08)", background: "#fff"
+          padding: "12px 14px", borderRadius: 12, border: "1px solid " + theme.cardBorder, background: theme.cardBg, color: theme.text
         }
       },
         React.createElement("div", { style: { fontWeight: 600, fontSize: 14, marginBottom: 2 } },
@@ -801,6 +808,7 @@ window.__ModuleLoader__.load({
     }
 
     function PeersCard(props) {
+      var theme = props.theme || getTheme(false);
       var t = makeT(currentLang());
       var st = React.useState({ loading: true, peers: [], error: null });
       var state = st[0], setState = st[1];
@@ -859,12 +867,12 @@ window.__ModuleLoader__.load({
       if (state.loading || state.error) return null;
 
       var inputStyle = {
-        padding: "5px 8px", borderRadius: 7, border: "1px solid rgba(0,0,0,.14)",
-        fontSize: 12, minWidth: 0, outline: "none", background: "#fff"
+        padding: "5px 8px", borderRadius: 7, border: "1px solid " + theme.inputBorder,
+        fontSize: 12, minWidth: 0, outline: "none", background: theme.inputBg, color: theme.text
       };
       var chip = {
-        padding: "5px 10px", borderRadius: 7, border: "1px solid rgba(0,0,0,.14)",
-        background: "#fff", fontSize: 12, cursor: "pointer"
+        padding: "5px 10px", borderRadius: 7, border: "1px solid " + theme.btnBorder,
+        background: theme.btnBg, color: theme.text, fontSize: 12, cursor: "pointer"
       };
 
       var rows = state.peers.map(function (peer) {
@@ -877,7 +885,7 @@ window.__ModuleLoader__.load({
             peer.address),
           React.createElement("button", {
             onClick: function () { remove(peer.id); },
-            style: Object.assign({}, chip, { padding: "3px 8px", color: "#b91c1c" }),
+            style: Object.assign({}, chip, { padding: "3px 8px", color: theme.errorText }),
             title: t("移除", "Remove")
           }, "×"));
       });
@@ -896,7 +904,7 @@ window.__ModuleLoader__.load({
         return React.createElement("div", {
           style: {
             display: "flex", flexDirection: "column", width: "100%", boxSizing: "border-box",
-            padding: "10px 14px", borderRadius: 12, border: "1px solid rgba(0,0,0,.08)", background: "#fff"
+            padding: "10px 14px", borderRadius: 12, border: "1px solid " + theme.cardBorder, background: theme.cardBg, color: theme.text
           }
         }, header);
       }
@@ -904,7 +912,7 @@ window.__ModuleLoader__.load({
       return React.createElement("div", {
         style: {
           display: "flex", flexDirection: "column", width: "100%", boxSizing: "border-box",
-          padding: 14, borderRadius: 12, border: "1px solid rgba(0,0,0,.08)", background: "#fff"
+          padding: 14, borderRadius: 12, border: "1px solid " + theme.cardBorder, background: theme.cardBg, color: theme.text
         }
       },
         header,
@@ -934,7 +942,7 @@ window.__ModuleLoader__.load({
           }, t("添加", "Add"))),
 
         actionError
-          ? React.createElement("div", { style: { fontSize: 11, color: "#b91c1c", marginTop: 6 } }, actionError)
+          ? React.createElement("div", { style: { fontSize: 11, color: theme.errorText, marginTop: 6 } }, actionError)
           : null);
     }
 
@@ -942,21 +950,197 @@ window.__ModuleLoader__.load({
 
     function MobileAccessPanel(props) {
       var lang = useLang();
+      var theme = useTheme();
       var t = makeT(lang);
       var verState = React.useState(null);
       var pluginVersion = verState[0];
       var setPluginVersion = verState[1];
-      return React.createElement("div", { style: { width: "100%", maxWidth: 680, display: "flex", flexDirection: "column", gap: 12 } },
+      return React.createElement("div", {
+        style: {
+          width: "100%", maxWidth: 680, display: "flex", flexDirection: "column", gap: 12,
+          color: theme.text, colorScheme: theme.isDark ? "dark" : "light"
+        }
+      },
         React.createElement("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between", padding: "2px 2px 0" } },
           React.createElement("div", { style: { fontSize: 18, fontWeight: 600, letterSpacing: "-0.01em" } }, "DSH Pocket iOS")),
         // 顺序按用户意图：标题 → 连接方式（扫码/切换）→ 状态总览 → 使用说明与下载 → 跨机器协作 → 插件版本号。
-        React.createElement(AccessPanelCard, { rpcCall: props.rpcCall, onVersion: setPluginVersion }),
-        React.createElement(OverviewCard, { rpcCall: props.rpcCall }),
-        React.createElement(HelpCard),
-        React.createElement(PeersCard, { rpcCall: props.rpcCall }),
+        React.createElement(AccessPanelCard, { rpcCall: props.rpcCall, onVersion: setPluginVersion, theme: theme }),
+        React.createElement(OverviewCard, { rpcCall: props.rpcCall, theme: theme }),
+        React.createElement(HelpCard, { theme: theme }),
+        React.createElement(PeersCard, { rpcCall: props.rpcCall, theme: theme }),
         React.createElement("div", {
-          style: { fontSize: 11.5, opacity: 0.5, textAlign: "center", padding: "2px 0 4px", fontVariantNumeric: "tabular-nums" }
+          style: { fontSize: 11.5, opacity: 0.55, textAlign: "center", padding: "2px 0 4px", fontVariantNumeric: "tabular-nums" }
         }, t("插件版本 ", "Plugin version ") + "dsh-pocket-ios " + (pluginVersion ? "v" + pluginVersion : "")));
+    }
+
+    // ===== 明暗双态主题自动探测与语义色板（防止 DSH 深色模式下白底白字） =====
+    function parseRgbColor(str) {
+      if (!str || typeof str !== "string") return null;
+      var m = str.match(/rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?\s*\)/i);
+      if (!m) return null;
+      return {
+        r: Number(m[1]),
+        g: Number(m[2]),
+        b: Number(m[3]),
+        a: m[4] === undefined ? 1 : Number(m[4])
+      };
+    }
+
+    function colorLuminance(rgb) {
+      if (!rgb) return null;
+      return 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b;
+    }
+
+    function detectDarkTheme() {
+      try {
+        var root = typeof document !== "undefined" ? document.documentElement : null;
+        var body = typeof document !== "undefined" ? document.body : null;
+        var nodes = [root, body];
+        for (var i = 0; i < nodes.length; i += 1) {
+          var el = nodes[i];
+          if (!el) continue;
+          var attrs = ["data-theme", "data-color-scheme", "data-mode", "data-appearance"];
+          for (var j = 0; j < attrs.length; j += 1) {
+            var val = String(el.getAttribute && el.getAttribute(attrs[j]) || "").toLowerCase();
+            if (val.indexOf("dark") >= 0) return true;
+            if (val.indexOf("light") >= 0) return false;
+          }
+          var cls = " " + String(el.className || "").toLowerCase() + " ";
+          if (/\s(dark|theme-dark|dark-mode|is-dark)\s/.test(cls)) return true;
+          if (/\s(light|theme-light|light-mode|is-light)\s/.test(cls)) return false;
+        }
+        if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+          for (var k = 0; k < nodes.length; k += 1) {
+            var target = nodes[k];
+            if (!target) continue;
+            var cs = window.getComputedStyle(target);
+            if (!cs) continue;
+            var scheme = String(cs.colorScheme || "").trim().toLowerCase();
+            if (scheme === "dark") return true;
+            if (scheme === "light") return false;
+            var bg = parseRgbColor(cs.backgroundColor);
+            if (bg && bg.a > 0.1) {
+              var bgLum = colorLuminance(bg);
+              if (bgLum !== null) return bgLum < 128;
+            }
+          }
+          // 兜底：若宿主背景透明但文字已切成浅色（> 145），即处于深色界面，绝不能配白底。
+          var textTarget = body || root;
+          if (textTarget) {
+            var textCs = window.getComputedStyle(textTarget);
+            var fg = parseRgbColor(textCs && textCs.color);
+            var fgLum = colorLuminance(fg);
+            if (fgLum !== null && fgLum > 145) return true;
+          }
+        }
+        if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+          return Boolean(window.matchMedia("(prefers-color-scheme: dark)").matches);
+        }
+      } catch (e) { /* 兜底浅色 */ }
+      return false;
+    }
+
+    function getTheme(isDark) {
+      if (isDark) {
+        return {
+          isDark: true,
+          cardBg: "rgba(255,255,255,.055)",
+          cardBorder: "rgba(255,255,255,.11)",
+          subtleBg: "rgba(255,255,255,.04)",
+          subtleBorder: "rgba(255,255,255,.09)",
+          codeBg: "rgba(0,0,0,.32)",
+          inputBg: "rgba(0,0,0,.30)",
+          inputBorder: "rgba(255,255,255,.18)",
+          btnBg: "rgba(255,255,255,.07)",
+          btnBorder: "rgba(255,255,255,.14)",
+          divider: "rgba(255,255,255,.10)",
+          dashedBorder: "rgba(255,255,255,.22)",
+          text: "#eceff4",
+          brand: "#1e9e7a",
+          brandText: "#5eead4",
+          brandSoftBg: "rgba(94,234,212,.12)",
+          brandSoftBorder: "rgba(94,234,212,.28)",
+          brandActiveBg: "rgba(94,234,212,.18)",
+          linkColor: "#5eead4",
+          warnText: "#fbbf24",
+          warnBannerBg: "rgba(251,191,36,.14)",
+          warnBannerBorder: "rgba(251,191,36,.28)",
+          errorText: "#f87171",
+          successText: "#34d399",
+          dotOk: "#34d399",
+          dotOff: "rgba(255,255,255,.30)",
+          qrBg: "#ffffff",
+          qrBorder: "rgba(255,255,255,.18)"
+        };
+      }
+      return {
+        isDark: false,
+        cardBg: "#ffffff",
+        cardBorder: "rgba(0,0,0,.08)",
+        subtleBg: "rgba(0,0,0,.03)",
+        subtleBorder: "rgba(0,0,0,.07)",
+        codeBg: "rgba(0,0,0,.04)",
+        inputBg: "#ffffff",
+        inputBorder: "rgba(0,0,0,.14)",
+        btnBg: "#ffffff",
+        btnBorder: "rgba(0,0,0,.12)",
+        divider: "rgba(0,0,0,.06)",
+        dashedBorder: "rgba(0,0,0,.15)",
+        text: "#171717",
+        brand: "#147A5E",
+        brandText: "#147A5E",
+        brandSoftBg: "rgba(20,122,94,.08)",
+        brandSoftBorder: "rgba(20,122,94,.22)",
+        brandActiveBg: "rgba(20,122,94,.12)",
+        linkColor: "#0f766e",
+        warnText: "#92400e",
+        warnBannerBg: "rgba(245,158,11,.14)",
+        warnBannerBorder: "rgba(245,158,11,.26)",
+        errorText: "#b91c1c",
+        successText: "#0a7f5a",
+        dotOk: "#14a06e",
+        dotOff: "#c8ccd2",
+        qrBg: "#ffffff",
+        qrBorder: "rgba(0,0,0,.06)"
+      };
+    }
+
+    function useTheme() {
+      var state = React.useState(detectDarkTheme);
+      var isDark = state[0];
+      var setIsDark = state[1];
+      React.useEffect(function () {
+        var sync = function () { setIsDark(detectDarkTheme()); };
+        sync();
+        var observers = [];
+        if (typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
+          var targets = [document.documentElement, document.body];
+          for (var i = 0; i < targets.length; i += 1) {
+            if (!targets[i]) continue;
+            var ob = new MutationObserver(sync);
+            ob.observe(targets[i], {
+              attributes: true,
+              attributeFilter: ["class", "style", "data-theme", "data-color-scheme", "data-mode", "data-appearance"]
+            });
+            observers.push(ob);
+          }
+        }
+        var mql = (typeof window !== "undefined" && typeof window.matchMedia === "function")
+          ? window.matchMedia("(prefers-color-scheme: dark)")
+          : null;
+        if (mql) {
+          if (typeof mql.addEventListener === "function") mql.addEventListener("change", sync);
+          else if (typeof mql.addListener === "function") mql.addListener(sync);
+        }
+        return function () {
+          for (var j = 0; j < observers.length; j += 1) observers[j].disconnect();
+          if (mql) {
+            if (typeof mql.removeEventListener === "function") mql.removeEventListener("change", sync);
+            else if (typeof mql.removeListener === "function") mql.removeListener(sync);
+          }
+        };
+      }, []);
+      return getTheme(isDark);
     }
 
     // 每个注册各自兜底。
