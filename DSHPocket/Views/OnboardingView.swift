@@ -115,10 +115,10 @@ struct OnboardingView: View {
                     .padding(.top, 24)
 
                 VStack(spacing: 10) {
-                    Text(L10n.t("在手机上，接着用你电脑上的 DSH"))
+                    Text(L10n.t("在手机上，遥控你电脑上的 AI 编程 Agent"))
                         .font(.title2.weight(.semibold))
                         .multilineTextAlignment(.center)
-                    Text(L10n.t("电脑继续跑任务、留在原工作区；你出门在外用手机看进度、发指令、收结果。"))
+                    Text(L10n.t("支持 DeepSeek Harness 及标准 ACP 协议（Claude Code、Codex、Antigravity 等）；电脑继续跑任务，你随时随地看进度、批操作、发指令。"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -127,7 +127,7 @@ struct OnboardingView: View {
                 VStack(spacing: 12) {
                     highlightRow("bolt.fill", L10n.t("任务不中断"), L10n.t("Mac 上那轮对话继续跑，手机只是另一个窗口。"))
                     highlightRow("arrow.triangle.2.circlepath", L10n.t("随时切回"), L10n.t("换设备、换网络都不用重来。"))
-                    highlightRow("lock.fill", L10n.t("只连你自己的机器"), L10n.t("不经过我们的服务器，内容只到你的 DSH。"))
+                    highlightRow("lock.fill", L10n.t("只连你自己的机器"), L10n.t("不经过我们的服务器，对话与代码只留在你自己的电脑。"))
                 }
                 .padding(16)
                 .background(Color(uiColor: .secondarySystemBackground),

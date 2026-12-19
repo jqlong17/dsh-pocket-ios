@@ -17,7 +17,7 @@ struct ConnectHeaderCard: View {
         HStack(spacing: 12) {
             PobAvatarView(mood: .idle, style: .creamBrandBadge, size: 40, cornerRadius: 10, animateWhenIdle: true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(L10n.t("连接你的 DSH")).font(.headline)
+                Text(L10n.t("连接你的电脑与 Agent")).font(.headline)
             }
             Spacer(minLength: 8)
             Link(destination: Self.usageDocURL) {

@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { selectLanIPv4 } from '../lan.js'
 import { CloudflareTunnel } from '../cloudflare.js'
 import { validateNamed } from '../cloudflare-named.js'
-import { AcpClient, resolveDefaultAgyBinary } from './acp-client.js'
+import { AcpClient, parseAcpCommandSpec } from './acp-client.js'
 import { createDesktopMirror } from './desktop-mirror.js'
 import { createAcpSessionStore } from './acp-session-store.js'
 import { createPocketBridgeServer } from './pocket-server.js'
@@ -63,7 +63,7 @@ export function parseAcpArgs(argv = []) {
     tailscalePort: 8444,
     cloudflare: false,
     cloudflareToken: process.env.POCKET_ACP_CLOUDFLARE_TOKEN || null,
-    name: process.env.POCKET_ACP_NAME || `Antigravity (${osHostname()})`,
+    name: process.env.POCKET_ACP_NAME || null,
     cwd: process.env.POCKET_ACP_CWD || process.cwd(),
     command: process.env.ACP_COMMAND || null,
     commandArgs: null,
@@ -87,10 +87,10 @@ export function parseAcpArgs(argv = []) {
     else if (a === '--tailscale-port') opts.tailscalePort = Number(argv[++i]) || 8444
     else if (a === '--cloudflare' || a === '--cf') opts.cloudflare = true
     else if (a === '--cloudflare-token' || a === '--cf-token') opts.cloudflareToken = String(argv[++i] || '')
-    else if (a === '--name') opts.name = String(argv[++i] || opts.name)
+    else if (a === '--name') opts.name = String(argv[++i] || '') || opts.name
     else if (a === '--cwd') opts.cwd = String(argv[++i] || opts.cwd)
     else if (a === '--cmd' || a === '--agent') opts.command = String(argv[++i] || '')
-    else if (a === '--png') opts.pngPath = String(argv[++i] || `antigravity-pair-${Date.now()}.png`)
+    else if (a === '--png') opts.pngPath = String(argv[++i] || `acp-pair-${Date.now()}.png`)
     else if (a === '--no-qr') opts.noQr = true
   }
   return opts
@@ -135,8 +135,8 @@ async function setupTailscaleServe(localPort, httpsPort = 8444) {
 export function printAcpHelp() {
   console.log(`用法: npx dsh-pocket-ios@latest acp [子命令] [选项]
 
-一键启动本地 ACP 桥接服务，把 Google Antigravity (agy acp) 或其他 ACP Agent
-接入手机上的 DSH Pocket iOS。
+一键启动标准 ACP 协议桥接服务，把电脑上的 AI 编程 Agent（Claude Code、Codex、
+Gemini CLI、Antigravity 等）接入手机上的 DSH Pocket iOS。
 
 子命令:
   （省略）                      启动桥接服务（加 --daemon 后台常驻并开机自启，推荐）
@@ -153,12 +153,18 @@ export function printAcpHelp() {
       --cloudflare              启动 Cloudflare 临时隧道（零配置，重启地址会变）
       --cloudflare-token <T>    启动 Cloudflare 固定域名隧道（需配合 --url https://<域名>）
       --url <地址>              对外访问地址（固定域名 / EasyTier 虚拟 IP 等）
-      --name <名称>             手机端显示的主机名称（默认 Antigravity (<主机名>)）
+      --name <名称>             手机端显示的主机名称（默认自动取 Agent 名称 + 主机名）
       --cwd <目录>              默认工作区目录（默认当前目录）
-      --cmd <命令>              自定义 ACP 命令（默认自动探测 agy）
+      --cmd <命令>              指定 ACP 启动命令（支持带参数，如 "npx -y @zed-industries/claude-code-acp"）
       --png <路径>              额外保存二维码 PNG 图片
       --no-qr                   只打印地址与访问密码，不打印终端二维码
   -h, --help                    显示帮助
+
+常见 Agent 启动示例（可追加 --tailscale / --cloudflare / --daemon）:
+  Claude Code  npx dsh-pocket-ios@latest acp --cmd "npx -y @zed-industries/claude-code-acp" --daemon
+  Codex        npx dsh-pocket-ios@latest acp --cmd "npx -y @zed-industries/codex-acp" --daemon
+  Gemini CLI   npx dsh-pocket-ios@latest acp --cmd "gemini --experimental-acp" --daemon
+  Antigravity  npx dsh-pocket-ios@latest acp --daemon
 
 四种连接方式示例（均已带 --daemon 后台常驻 + 开机自启）:
   局域网       npx dsh-pocket-ios@latest acp --daemon
@@ -171,7 +177,7 @@ export function printAcpHelp() {
 
 async function printPairBanner({ agentLabel, modeLabel, port, publicBase, pin, pairUrl, pngPath, noQr }) {
   console.log('')
-  console.log('  DSH Pocket iOS · Antigravity / ACP 桥接已就绪')
+  console.log('  DSH Pocket iOS · ACP 多 Agent 桥接已就绪')
   console.log('  ' + '─'.repeat(54))
   console.log(`  Agent     ${agentLabel}`)
   console.log(`  连接方式  ${modeLabel}`)
@@ -195,7 +201,7 @@ async function printPairBanner({ agentLabel, modeLabel, port, publicBase, pin, p
   }
 
   console.log('  在手机上打开 DSH Pocket iOS：')
-  console.log('    • 进入「设置 → 连接 Antigravity（ACP）」扫上方二维码')
+  console.log('    • 进入「设置 → 连接 ACP Agent」扫上方二维码')
   console.log('    • 或展开手动输入，填入上方电脑地址与 8 位访问密码')
 }
 
@@ -212,8 +218,8 @@ export async function runAcpCommand(argv = []) {
     const res = await stopAcpDaemon({ stateDir })
     console.log('')
     console.log(res.stopped
-      ? '  ✅ 已停止 Antigravity / ACP 后台服务并取消开机自启。'
-      : '  当前没有正在运行的 Antigravity / ACP 后台服务。')
+      ? '  ✅ 已停止 ACP 桥接后台服务并取消开机自启。'
+      : '  当前没有正在运行的 ACP 桥接后台服务。')
     console.log('')
     return
   }
@@ -221,7 +227,7 @@ export async function runAcpCommand(argv = []) {
   if (opts.action === 'status') {
     const info = await getAcpDaemonStatus({ stateDir })
     console.log('')
-    console.log('  DSH Pocket iOS · Antigravity / ACP 后台服务状态')
+    console.log('  DSH Pocket iOS · ACP 桥接后台服务状态')
     console.log('  ' + '─'.repeat(54))
     console.log(`  运行状态  ${info.running ? '运行中 ✅' : (info.alive ? '启动中 / 端口未就绪' : '未运行')}`)
     console.log(`  开机自启  ${info.autoStartInstalled ? '已启用 ✅' : '未启用'}`)
@@ -241,7 +247,7 @@ export async function runAcpCommand(argv = []) {
   if (opts.action === 'qr') {
     const info = await getAcpDaemonStatus({ stateDir })
     if (!info.running || !info.state?.port) {
-      console.error('\n⚠️  当前没有正在运行的 Antigravity / ACP 后台服务。')
+      console.error('\n⚠️  当前没有正在运行的 ACP 桥接后台服务。')
       console.error('   请先运行：npx dsh-pocket-ios@latest acp --daemon\n')
       process.exitCode = 1
       return
@@ -253,7 +259,7 @@ export async function runAcpCommand(argv = []) {
       return
     }
     await printPairBanner({
-      agentLabel: info.state.agentLabel || 'Antigravity ACP',
+      agentLabel: info.state.agentLabel || 'ACP Agent',
       modeLabel: info.state.modeLabel || '后台常驻',
       port: info.state.port,
       publicBase: info.state.publicBase,
@@ -280,11 +286,11 @@ export async function runAcpCommand(argv = []) {
   if (opts.daemon) {
     const binPath = fileURLToPath(new URL('../../bin/dsh-pocket-ios.js', import.meta.url))
     console.log('')
-    console.log('  正在启动 Antigravity / ACP 后台常驻服务并配置开机自启...')
+    console.log('  正在启动 ACP 桥接后台常驻服务并配置开机自启...')
     try {
       const result = await installAndStartDaemon({ binPath, opts, stateDir })
       await printPairBanner({
-        agentLabel: result.state.agentLabel || 'Antigravity ACP',
+        agentLabel: result.state.agentLabel || 'ACP Agent',
         modeLabel: result.state.modeLabel || '局域网直连',
         port: result.state.port,
         publicBase: result.state.publicBase,
@@ -320,19 +326,31 @@ export async function runAcpCommand(argv = []) {
     }
   }
 
-  const acpCmd = opts.command || resolveDefaultAgyBinary()
-  const acpClient = new AcpClient({ command: acpCmd, args: opts.commandArgs ?? ['acp'], cwd: opts.cwd, logger })
-  const desktopMirror = createDesktopMirror()
+  const spec = parseAcpCommandSpec(opts.command)
+  const acpArgs = opts.commandArgs ?? spec.args
+  const acpDisplayCmd = [spec.command, ...acpArgs].join(' ')
+  const acpClient = new AcpClient({ command: spec.command, args: acpArgs, cwd: opts.cwd, logger })
+  // 仅当连接 Antigravity 时挂载桌面镜像，避免接入 Claude Code / Codex / Gemini CLI 时会话串台。
+  const desktopMirror = spec.isAntigravity ? createDesktopMirror() : null
   const sessions = createAcpSessionStore({ acpClient, desktopMirror, defaultCwd: opts.cwd, stateDir, logger })
 
-  // 先尝试连接 agy acp，给出清晰的初始化状态
-  let agentLabel = acpCmd
+  // 先尝试连接 ACP Agent，给出清晰的初始化状态
+  let agentLabel = spec.command
+  let resolvedMachineName = opts.name
   try {
     const info = await acpClient.ensureReady()
     if (info?.name) agentLabel = `${info.name}${info.version ? ` ${info.version}` : ''}`
+    if (!resolvedMachineName) {
+      const prefix = info?.name || (spec.isAntigravity ? 'Antigravity' : 'ACP')
+      resolvedMachineName = `${prefix} (${osHostname()})`
+    }
   } catch (err) {
-    console.error(`\n⚠️  启动 ACP 进程（${acpCmd} acp）失败：${err?.message ?? err}`)
-    console.error('   请确认已安装 Google Antigravity CLI（agy）且已登录，或用 --cmd 指定其他 ACP Agent。\n')
+    console.error(`\n⚠️  启动 ACP 进程（${acpDisplayCmd}）失败：${err?.message ?? err}`)
+    console.error('   排查建议：')
+    console.error('   • Claude Code：npx dsh-pocket-ios@latest acp --cmd "npx -y @zed-industries/claude-code-acp"')
+    console.error('   • Codex：      npx dsh-pocket-ios@latest acp --cmd "npx -y @zed-industries/codex-acp"')
+    console.error('   • Gemini CLI： npx dsh-pocket-ios@latest acp --cmd "gemini --experimental-acp"')
+    console.error('   • Antigravity：确认已安装 agy CLI 且已登录\n')
     process.exitCode = 1
     return
   }
@@ -343,7 +361,7 @@ export async function runAcpCommand(argv = []) {
     server = await createPocketBridgeServer({
       host: opts.host,
       port: opts.port,
-      machineName: opts.name,
+      machineName: resolvedMachineName,
       sessions,
       logger
     })
@@ -352,7 +370,7 @@ export async function runAcpCommand(argv = []) {
       server = await createPocketBridgeServer({
         host: opts.host,
         port: 0,
-        machineName: opts.name,
+        machineName: resolvedMachineName,
         sessions,
         logger
       })

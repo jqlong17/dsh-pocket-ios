@@ -192,11 +192,11 @@ async function main() {
   if (opts.help) {
     console.log(`用法: npx dsh-pocket-ios <命令> [选项]
 
-服务器上（没有图形界面）用这些命令管理连接，或一键桥接 Antigravity / ACP Agent。
+服务器上（没有图形界面）用这些命令管理连接，或一键桥接主流 ACP 编程 Agent（Claude Code / Codex / Gemini CLI / Antigravity）。
 
 命令:
   pair                    生成一次性配对二维码（默认）
-  acp                     启动 Antigravity / ACP 桥接并在终端出二维码（支持局域网 / Tailscale / Cloudflare / EasyTier）
+  acp                     启动标准 ACP 多 Agent 桥接并在终端出二维码（支持局域网 / Tailscale / Cloudflare / EasyTier）
   status                  查看当前连接方式、地址、是否就绪
   mode <名称>             切换连接方式：lan | cloudflare | tailscale | easytier
   doctor                  诊断：端口可达性、依赖是否装好
@@ -211,8 +211,9 @@ async function main() {
 
 示例:
   npx dsh-pocket-ios pair                                                      # 终端里出二维码
-  npx dsh-pocket-ios@latest acp                                                # 连接 Antigravity（同 Wi-Fi 局域网直连）
-  npx dsh-pocket-ios@latest acp --tailscale                                    # 连接 Antigravity（Tailscale HTTPS，推荐）
+  npx dsh-pocket-ios@latest acp --daemon                                       # 桥接默认 ACP Agent（同 Wi-Fi 局域网直连）
+  npx dsh-pocket-ios@latest acp --tailscale --daemon                           # 桥接 ACP Agent（Tailscale HTTPS，推荐）
+  npx dsh-pocket-ios@latest acp --cmd "npx -y @zed-industries/claude-code-acp" # 桥接 Claude Code (ACP)
   npx dsh-pocket-ios@latest acp --cloudflare                                   # 连接 Antigravity（Cloudflare 临时隧道）
   npx dsh-pocket-ios@latest acp --cloudflare-token <TOKEN> --url https://<域名> # 连接 Antigravity（Cloudflare 固定域名）
   npx dsh-pocket-ios pair --png ~/q.png                                        # 存成图片

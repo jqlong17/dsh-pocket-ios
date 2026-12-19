@@ -5,6 +5,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { basename } from 'node:path';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const PROMPT_IDLE_TIMEOUT_MS = 10 * 60_000;
@@ -15,6 +16,68 @@ export function resolveDefaultAgyBinary(env = process.env) {
   const homeBin = `${homedir()}/.local/bin/agy`;
   if (existsSync(homeBin)) return homeBin;
   return 'agy';
+}
+
+/**
+ * Split a command string like `npx -y @zed-industries/claude-code-acp` or
+ * `"/path with spaces/agent" --acp` into argv tokens without invoking a shell.
+ */
+export function splitCommandTokens(raw) {
+  const input = String(raw ?? '').trim();
+  if (!input) return [];
+  const tokens = [];
+  let cur = '';
+  let quote = null;
+  let escape = false;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (escape) {
+      cur += ch;
+      escape = false;
+      continue;
+    }
+    if (ch === '\\' && quote !== "'") {
+      escape = true;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (cur.length > 0) {
+        tokens.push(cur);
+        cur = '';
+      }
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.length > 0) tokens.push(cur);
+  return tokens;
+}
+
+/**
+ * Resolve `--cmd` / `ACP_COMMAND` into `{ command, args, isAntigravity }`.
+ * - Omitted -> defaults to `agy acp`.
+ * - Single `agy` binary (e.g. `agy` or `/Users/.../.local/bin/agy`) -> defaults args to `['acp']`.
+ * - Any other binary or multi-token command (e.g. `claude-code-acp`, `npx -y @zed-industries/codex-acp`,
+ *   `gemini --experimental-acp`) -> preserves exact parsed `[command, ...args]` without injecting `acp`.
+ */
+export function parseAcpCommandSpec(rawCommand, env = process.env) {
+  const raw = String(rawCommand ?? '').trim() || resolveDefaultAgyBinary(env);
+  const tokens = splitCommandTokens(raw);
+  const command = tokens[0] || 'agy';
+  const base = basename(command).toLowerCase();
+  const isAntigravity = base === 'agy' || base === 'agy.exe';
+  const parsedArgs = tokens.slice(1);
+  const args = parsedArgs.length > 0 ? parsedArgs : (isAntigravity ? ['acp'] : []);
+  return { command, args, isAntigravity };
 }
 
 export function pickPermissionOption(options = [], policy = 'auto-allow-once') {
@@ -322,7 +385,13 @@ export class AcpClient {
     const proc = this._proc;
     this._proc = null;
     if (proc && proc.exitCode === null) {
-      proc.kill('SIGTERM');
+      try { proc.kill('SIGTERM'); } catch { /* already gone */ }
+      const forceTimer = setTimeout(() => {
+        if (proc.exitCode === null && !proc.killed) {
+          try { proc.kill('SIGKILL'); } catch { /* ignore */ }
+        }
+      }, 1500);
+      if (typeof forceTimer.unref === 'function') forceTimer.unref();
     }
   }
 }

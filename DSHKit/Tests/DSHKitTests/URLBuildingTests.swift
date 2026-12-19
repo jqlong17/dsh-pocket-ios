@@ -29,8 +29,39 @@ final class URLBuildingTests: XCTestCase {
         XCTAssertEqual(url.absoluteString, "http://192.168.1.10:3081")
     }
 
+    func testNormalizeBaseMapsWebSocketSchemesAndCase() throws {
+        XCTAssertEqual(
+            try XCTUnwrap(DSHURL.normalizedBase("ws://192.168.1.10:3081")).absoluteString,
+            "http://192.168.1.10:3081"
+        )
+        XCTAssertEqual(
+            try XCTUnwrap(DSHURL.normalizedBase("wss://my-mac.ts.net:8444")).absoluteString,
+            "https://my-mac.ts.net:8444"
+        )
+        XCTAssertEqual(
+            try XCTUnwrap(DSHURL.normalizedBase("  WS://192.168.1.10:3081  ")).absoluteString,
+            "http://192.168.1.10:3081"
+        )
+        XCTAssertEqual(
+            try XCTUnwrap(DSHURL.normalizedBase("HTTPS://host.example:8444")).absoluteString,
+            "https://host.example:8444"
+        )
+    }
+
     func testNormalizeBaseRejectsEmptyAndInvalid() {
         XCTAssertNil(DSHURL.normalizedBase("   "))
         XCTAssertNil(DSHURL.normalizedBase("http://"))
+        XCTAssertNil(DSHURL.normalizedBase("ws://"))
+        XCTAssertNil(DSHURL.normalizedBase("ftp://192.168.1.10:21"))
+    }
+
+    func testNormalizedStoredAddressCleansLegacyAndRejectsGarbage() {
+        XCTAssertEqual(DSHURL.normalizedStoredAddress("  192.168.1.10:3081/  "), "http://192.168.1.10:3081")
+        XCTAssertEqual(DSHURL.normalizedStoredAddress("wss://host.ts.net:8444/?token=SECRET"), "https://host.ts.net:8444")
+        XCTAssertNil(DSHURL.normalizedStoredAddress(nil))
+        XCTAssertNil(DSHURL.normalizedStoredAddress(""))
+        XCTAssertNil(DSHURL.normalizedStoredAddress("   "))
+        XCTAssertNil(DSHURL.normalizedStoredAddress("http://"))
+        XCTAssertNil(DSHURL.normalizedStoredAddress("ftp://example.com"))
     }
 }

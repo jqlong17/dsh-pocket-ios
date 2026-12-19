@@ -67,7 +67,7 @@ struct ConnectFailureMessage: Equatable {
         if let connectionError = error as? ConnectionError {
             self = Self.from(connectionError, context: context, address: address)
         } else if let urlError = error as? URLError {
-            self = Self.from(urlError)
+            self = Self.from(urlError, address: address)
         } else if error is CancellationError {
             self = Self(.unknown, L10n.t("这次连接被取消了。等准备好了再点一次「连接」。"), needsRescan: false)
         } else {
@@ -86,10 +86,16 @@ struct ConnectFailureMessage: Equatable {
 
 extension ConnectFailureMessage {
     /// 手动输入/粘贴的地址格式不对（URL 解析失败、host 为空、协议不是 http/https）。
-    static func addressFormatInvalid() -> ConnectFailureMessage {
-        Self(.invalidAddress,
-             L10n.t("地址格式不对：要 http:// 或 https:// 开头的电脑地址，例如 http://192.168.1.10:3081。也可以直接扫码。"),
-             needsRescan: true)
+    static func addressFormatInvalid(rawAddress: String? = nil) -> ConnectFailureMessage {
+        let base = L10n.t("地址格式不对：要 http:// 或 https:// 开头的电脑地址，例如 http://192.168.1.10:3081。也可以直接扫码。")
+        let text: String
+        if let rawAddress {
+            let redacted = DSHURL.redactedInvalidAddress(rawAddress)
+            text = base + L10n.tf("（当前地址：%@）", redacted)
+        } else {
+            text = base
+        }
+        return Self(.invalidAddress, text, needsRescan: true)
     }
 
     /// 扫到的二维码里没有可用的 HTTP(S) 地址。
@@ -136,8 +142,9 @@ private extension ConnectFailureMessage {
                             L10n.t("访问密码不对，或电脑那边改过密码。核对电脑上显示的密码再输一次；也可以回上一步重新扫码。"),
                             needsRescan: true)
             }
-        case .invalidURL:
-            return addressFormatInvalid()
+        case .invalidURL(let raw):
+            let actual = raw.isEmpty ? (address ?? raw) : raw
+            return addressFormatInvalid(rawAddress: actual)
         case .server(let code):
             return fromStatusCode(code, address: address)
         case .rateLimited(let seconds):
@@ -185,7 +192,7 @@ private extension ConnectFailureMessage {
     }
 
     /// URLSession 的网络错误。先处理证书/地址，再复用 DSHNetworkErrorPolicy 判断瞬时故障。
-    static func from(_ error: URLError) -> ConnectFailureMessage {
+    static func from(_ error: URLError, address: String? = nil) -> ConnectFailureMessage {
         switch error.code {
         case .timedOut:
             return Self(.transient,
@@ -219,7 +226,7 @@ private extension ConnectFailureMessage {
                         L10n.t("电脑要求先登录，这一步没通过。重新扫一次码，或重新输入访问密码。"),
                         needsRescan: true)
         case .badURL, .unsupportedURL, .appTransportSecurityRequiresSecureConnection:
-            return addressFormatInvalid()
+            return addressFormatInvalid(rawAddress: address)
         default:
             // 剩余情况交给 DSHKit 那一份瞬时判断，保持和自动重试的边界一致。
             if DSHNetworkErrorPolicy.isTransient(error) {
@@ -271,8 +278,8 @@ extension ConnectFailureMessage {
             return "URLError(\(urlError.code.rawValue))：\(urlError.localizedDescription)"
         }
         if let connectionError = error as? ConnectionError {
-            if case .invalidURL = connectionError {
-                return "ConnectionError(invalidURL)：地址已省略"
+            if case .invalidURL(let raw) = connectionError {
+                return "ConnectionError(invalidURL)：\(DSHURL.redactedInvalidAddress(raw))"
             }
             return "ConnectionError(\(String(describing: connectionError)))：\(connectionError.localizedDescription)"
         }

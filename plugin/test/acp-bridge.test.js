@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { connect as netConnect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AcpClient, pickPermissionOption } from '../lib/acp/acp-client.js'
+import { AcpClient, parseAcpCommandSpec, pickPermissionOption, splitCommandTokens } from '../lib/acp/acp-client.js'
 import {
   cleanUserRequestText,
   createDesktopMirror,
@@ -1548,4 +1548,50 @@ test('Desktop mirror resolves real workspace_uris and ACP store filters ephemera
     store.close()
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('parseAcpCommandSpec tokenizes generic ACP commands (Claude Code, Codex, Gemini CLI) without injecting agy args', () => {
+  const claude = parseAcpCommandSpec('npx -y @zed-industries/claude-code-acp')
+  assert.deepEqual(claude, {
+    command: 'npx',
+    args: ['-y', '@zed-industries/claude-code-acp'],
+    isAntigravity: false
+  })
+
+  const codex = parseAcpCommandSpec('npx -y @zed-industries/codex-acp')
+  assert.deepEqual(codex, {
+    command: 'npx',
+    args: ['-y', '@zed-industries/codex-acp'],
+    isAntigravity: false
+  })
+
+  const gemini = parseAcpCommandSpec('gemini --experimental-acp')
+  assert.deepEqual(gemini, {
+    command: 'gemini',
+    args: ['--experimental-acp'],
+    isAntigravity: false
+  })
+
+  const singleBin = parseAcpCommandSpec('claude-code-acp')
+  assert.deepEqual(singleBin, {
+    command: 'claude-code-acp',
+    args: [],
+    isAntigravity: false
+  })
+
+  const quotedPath = parseAcpCommandSpec('"/Applications/My Agent/bin/agent" --stdio --mode "fast"')
+  assert.deepEqual(quotedPath, {
+    command: '/Applications/My Agent/bin/agent',
+    args: ['--stdio', '--mode', 'fast'],
+    isAntigravity: false
+  })
+
+  const agyBare = parseAcpCommandSpec('/Users/demo/.local/bin/agy')
+  assert.deepEqual(agyBare, {
+    command: '/Users/demo/.local/bin/agy',
+    args: ['acp'],
+    isAntigravity: true
+  })
+
+  assert.deepEqual(splitCommandTokens('  a   "b c" \'d e\'  '), ['a', 'b c', 'd e'])
 })

@@ -248,7 +248,7 @@ extension ConnectionModel {
             },
             socketURL: { [weak self] in
                 guard let self,
-                      let base = URL(string: self.connection.serverAddress),
+                      let base = try? Self.serverURL(from: self.connection.serverAddress),
                       let url = Self.webSocketURL(from: base, path: "api/remote.mux") else {
                     throw ConnectionError.invalidURL(self?.connection.serverAddress ?? "")
                 }

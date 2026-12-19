@@ -315,7 +315,7 @@ struct AcpConnectSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(pageBackground.ignoresSafeArea())
-            .navigationTitle(L10n.t("连接 Antigravity"))
+            .navigationTitle(L10n.t("连接 ACP Agent"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -403,7 +403,7 @@ struct AcpConnectSheet: View {
 
             Divider().opacity(0.5)
 
-            Text(L10n.t("运行后会在后台常驻并设为开机自启，扫码后可直接关闭终端；停止服务可运行 npx dsh-pocket-ios@latest acp stop。"))
+            Text(L10n.t("支持 Claude Code、Codex、Gemini CLI、Antigravity 等标准 ACP Agent。可用 --cmd 指定引擎，运行后后台常驻自启，扫码后可直接关闭终端。"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

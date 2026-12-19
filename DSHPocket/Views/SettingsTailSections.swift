@@ -204,8 +204,8 @@ struct ProPaywallSheet: View {
 
     private var headline: String {
         switch reason {
-        case .multiHost: return L10n.t("解锁多主机管理")
-        case .acpBridge: return L10n.t("解锁 ACP 多 Agent 桥接")
+        case .multiHost: return L10n.t("解锁多主机与多 Agent")
+        case .acpBridge: return L10n.t("解锁通用 ACP 多 Agent 遥控")
         case .upgrade: return L10n.t("升级到 DSH Pocket Pro")
         }
     }
@@ -213,11 +213,11 @@ struct ProPaywallSheet: View {
     private var leadCopy: String {
         switch reason {
         case .multiHost:
-            return L10n.t("免费版支持 1 台 DSH 电脑永久使用；管理第 2 台及以上 Mac / 云服务器并一键秒切需要 Pro。")
+            return L10n.t("免费版永久支持 1 台电脑；管理第 2 台及以上 Mac / 家庭服务器并秒切需要 Pro。")
         case .acpBridge:
-            return L10n.t("通过 npx dsh-pocket-ios acp 在手机上直连 Google Antigravity 及其他 ACP Agent 需要 Pro。")
+            return L10n.t("通过标准 ACP 协议在手机上遥控 Claude Code、Codex、Gemini CLI、Antigravity 等本地编程 Agent 需要 Pro。")
         case .upgrade:
-            return L10n.t("一次买断永久解锁高阶多机与多 Agent 能力，无订阅、无广告。")
+            return L10n.t("一台手机，随时随地遥控电脑上的主流 AI 编程 Agent，一次买断永久使用。")
         }
     }
 
@@ -243,17 +243,21 @@ struct ProPaywallSheet: View {
 
                         VStack(spacing: 0) {
                             Divider()
-                            featureRow(icon: "desktopcomputer",
-                                       title: L10n.t("无限多主机管理与秒切"),
-                                       subtitle: L10n.t("同时连接家里 Mac、公司电脑与多台云服务器，随时一键切换"))
-                            Divider().padding(.leading, 36)
                             featureRow(icon: "terminal",
-                                       title: L10n.t("ACP 多 Agent 桥接"),
-                                       subtitle: L10n.t("支持直连 Google Antigravity CLI 及其他兼容 ACP 协议的 AI 助手"))
+                                       title: L10n.t("遥控主流 ACP 编程 Agent"),
+                                       subtitle: L10n.t("一台手机，随时随地遥控电脑上的 Claude Code / Codex / Gemini CLI / Antigravity / DSH"))
+                            Divider().padding(.leading, 36)
+                            featureRow(icon: "desktopcomputer",
+                                       title: L10n.t("多台电脑与服务器秒切"),
+                                       subtitle: L10n.t("家里 Mac、公司电脑与云服务器随时一键切换，会话与工作区各自隔离"))
+                            Divider().padding(.leading, 36)
+                            featureRow(icon: "bolt.horizontal.circle",
+                                       title: L10n.t("后台断线续连与完整审批流"),
+                                       subtitle: L10n.t("切后台或换网络自动续连，工具执行、文件变更与终端命令随时在手机端审批"))
                             Divider().padding(.leading, 36)
                             featureRow(icon: "checkmark.circle",
-                                       title: L10n.t("一次买断，永久有效"),
-                                       subtitle: L10n.t("非订阅制，支持同 Apple ID 跨 iPhone / iPad 恢复购买"))
+                                       title: L10n.t("一次买断，无订阅月费"),
+                                       subtitle: L10n.t("一次付费永久有效，支持同 Apple ID 跨 iPhone / iPad 随时恢复购买"))
                             Divider()
                         }
 

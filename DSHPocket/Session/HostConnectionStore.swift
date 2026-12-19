@@ -135,6 +135,33 @@ final class HostConnectionStore {
             recordDiagnostic("迁移为 \(hosts.count) 台主机（原 \(list.count) 条地址）")
         }
 
+        var normalizedChanged = false
+        for idx in hosts.indices {
+            let sanitized = hosts[idx].endpoints.compactMap { ep -> SavedEndpoint? in
+                guard let normalized = DSHURL.normalizedStoredAddress(ep.address) else {
+                    normalizedChanged = true
+                    return nil
+                }
+                if normalized != ep.address { normalizedChanged = true }
+                return SavedEndpoint(address: normalized, kind: ep.kind, lastUsedAt: ep.lastUsedAt, label: ep.label)
+            }
+            let deduped = Self.dedupEndpoints(sanitized)
+            if deduped.count != hosts[idx].endpoints.count { normalizedChanged = true }
+            hosts[idx].endpoints = deduped
+        }
+        let beforeHostCount = hosts.count
+        hosts.removeAll { $0.endpoints.isEmpty }
+        if hosts.count != beforeHostCount { normalizedChanged = true }
+        if normalizedChanged {
+            persistHosts()
+            recordDiagnostic("已规范化历史主机地址（保留 \(hosts.count) 台主机）")
+        }
+
+        if let normalizedCurrent = DSHURL.normalizedStoredAddress(connection.serverAddress),
+           normalizedCurrent != connection.serverAddress {
+            connection.serverAddress = normalizedCurrent
+        }
+
         if currentHostId == nil {
             let persisted = UserDefaults.standard.string(forKey: Self.currentHostIdKey)
             let descriptors = hosts.map {

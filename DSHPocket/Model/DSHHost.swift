@@ -42,7 +42,7 @@ struct DSHHost: Codable, Identifiable, Hashable {
         return false
     }
 
-    var displayName: String { name.isEmpty ? endpoints.first?.displayName ?? (isAcp ? L10n.t("反重力") : "DSH") : name }
+    var displayName: String { name.isEmpty ? endpoints.first?.displayName ?? (isAcp ? L10n.t("ACP 主机") : "DSH") : name }
 
     /// 最近用过的那条地址（探针/自动选路之外的兜底）。
     var preferredEndpoint: SavedEndpoint? {
@@ -100,9 +100,9 @@ extension DSHHost {
         return hosts.sorted { $0.lastUsedAt > $1.lastUsedAt }
     }
 
-    /// 生成 Antigravity（ACP）主机默认名：反重力 1、反重力 2……（英文为 Antigravity 1、2……）。
+    /// 生成 ACP 桥接主机默认名：ACP 主机 1、ACP 主机 2……（英文为 ACP Host 1、2……）。
     static func nextAcpName(existing hosts: [DSHHost]) -> String {
-        let prefix = L10n.t("反重力")
+        let prefix = L10n.t("ACP 主机")
         let used = Set(hosts.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) })
         var n = 1
         while used.contains("\(prefix) \(n)") || used.contains("\(prefix)\(n)") { n += 1 }

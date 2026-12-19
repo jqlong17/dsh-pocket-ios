@@ -109,7 +109,7 @@ extension ConnectionModel {
         hostStore.hosts.removeAll { $0.id == id }
         if wasCurrent {
             disconnect()
-            connection.serverAddress = ""
+            connection.serverAddress = "http://"
         }
         if hostStore.currentHostId == id { hostStore.currentHostId = hostStore.hosts.first?.id }
         hostStore.persistHosts()
@@ -308,10 +308,12 @@ extension ConnectionModel {
             return (false, L10n.t("配对链接连接失败，已保持原连接不变。请确认链接未过期且电脑服务正在运行。"))
         }
 
+        let normalizedAddress: String
         do {
-            _ = try Self.serverURL(from: trimmedAddress)
+            let url = try Self.serverURL(from: trimmedAddress)
+            normalizedAddress = DSHURL.normalizedStoredAddress(url.absoluteString) ?? DSHURL.baseAddress(url)
         } catch {
-            return (false, ConnectFailureMessage(error: error, context: .address).text)
+            return (false, ConnectFailureMessage(error: error, context: .address, address: trimmedAddress).text)
         }
 
         let previousAddress = connection.serverAddress
@@ -323,11 +325,11 @@ extension ConnectionModel {
         // 先断开旧连接再换地址：否则旧的实时流任务不会被取消，
         // 它会继续用旧地址重试，并在新连接上写「正在重连」（2026-12-12 反馈）。
         disconnect()
-        connection.serverAddress = trimmedAddress
+        connection.serverAddress = normalizedAddress
         connection.pin = trimmedPin
         connection.errorMessage = nil
         connection.isConnected = false
-        recordDiagnostic("手动添加主机：\(DSHURL.redactedAddress(trimmedAddress))")
+        recordDiagnostic("手动添加主机：\(DSHURL.redactedAddress(normalizedAddress))")
 
         await connect()
 

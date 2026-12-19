@@ -58,9 +58,9 @@ extension AppSettingsSheet {
         .listRowSeparator(.hidden, edges: .bottom)
         .accessibilityIdentifier("settings-manual-add-row")
 
-        // MARK: - 独立分组：Antigravity（ACP）
+        // MARK: - 独立分组：ACP 多 Agent
 
-        SettingsPlainSectionHeader(title: L10n.t("Antigravity（ACP）"))
+        SettingsPlainSectionHeader(title: L10n.t("ACP 多 Agent"))
 
         ForEach(model.hostStore.hosts.filter { $0.isAcp }) { host in
             hostRow(host)
@@ -69,7 +69,7 @@ extension AppSettingsSheet {
         }
 
         SettingsActionRow(
-            title: L10n.t("连接 Antigravity（ACP）"),
+            title: L10n.t("连接 ACP Agent"),
             icon: "terminal.fill",
             iconColor: .indigo,
             badge: ProEntitlementStore.shared.isPro ? "NEW" : "PRO"

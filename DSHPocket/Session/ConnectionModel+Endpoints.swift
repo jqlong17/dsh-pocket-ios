@@ -112,9 +112,13 @@ extension ConnectionModel {
             return
         }
 #endif
-        let hasAddress = UserDefaults.standard.string(forKey: Self.savedServerAddressKey) != nil
-            || ConnectionVault.loadAddress() != nil
-        guard hasAddress, let base = try? Self.serverURL(from: connection.serverAddress) else { return }
+        let saved = DSHURL.normalizedStoredAddress(UserDefaults.standard.string(forKey: Self.savedServerAddressKey))
+            ?? DSHURL.normalizedStoredAddress(ConnectionVault.loadAddress())
+        if DSHURL.normalizedStoredAddress(connection.serverAddress) == nil, let saved {
+            connection.serverAddress = saved
+        }
+        guard let base = try? Self.serverURL(from: connection.serverAddress) else { return }
+        connection.serverAddress = DSHURL.baseAddress(base)
         ConnectionVault.restoreAuthCookies(to: base, address: connection.serverAddress)
         do {
             let sessions = try await fetchSessions()
@@ -154,14 +158,13 @@ extension ConnectionModel {
 
     @MainActor
     func switchConnection(to address: String, verified: Bool = false, epoch: UInt64? = nil) async -> Bool {
-        let target = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !target.isEmpty else { return false }
-        if target == connection.serverAddress, connection.isConnected { return true }
-        if let epoch, !isCurrentIntent(epoch) { return false }
-        guard let url = try? Self.serverURL(from: target) else {
-            recordDiagnostic("切换失败：地址无法解析 \(DSHURL.redactedAddress(target))")
+        guard let url = try? Self.serverURL(from: address) else {
+            recordDiagnostic("切换失败：地址无法解析 \(DSHURL.redactedInvalidAddress(address))")
             return false
         }
+        let target = DSHURL.baseAddress(url)
+        if target == connection.serverAddress, connection.isConnected { return true }
+        if let epoch, !isCurrentIntent(epoch) { return false }
 
         ConnectionVault.restoreAuthCookies(to: url, address: target)
         if !verified {

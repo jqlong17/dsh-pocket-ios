@@ -38,7 +38,8 @@ extension ConnectionModel {
         }
 
         if !connection.isConnected {
-            if let saved = UserDefaults.standard.string(forKey: Self.savedServerAddressKey), !saved.isEmpty {
+            if let saved = DSHURL.normalizedStoredAddress(UserDefaults.standard.string(forKey: Self.savedServerAddressKey))
+                ?? DSHURL.normalizedStoredAddress(ConnectionVault.loadAddress()) {
                 connection.serverAddress = saved
             }
             if connection.pin.isEmpty, let savedPin = PinKeychain.load() {
@@ -87,7 +88,9 @@ extension ConnectionModel {
             if connection.pin.isEmpty, let savedPin = PinKeychain.load() {
                 connection.pin = savedPin
             }
-            if connection.pin.isEmpty, let saved = UserDefaults.standard.string(forKey: Self.savedServerAddressKey), !saved.isEmpty {
+            if connection.pin.isEmpty,
+               let saved = DSHURL.normalizedStoredAddress(UserDefaults.standard.string(forKey: Self.savedServerAddressKey))
+                ?? DSHURL.normalizedStoredAddress(ConnectionVault.loadAddress()) {
                 connection.serverAddress = saved
             }
             await connect()

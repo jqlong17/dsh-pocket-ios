@@ -33,9 +33,10 @@ extension ConnectionModel {
     @MainActor
     @discardableResult
     func useScannedAddress(_ value: String) -> Bool {
-        guard var components = URLComponents(string: value),
+        let normalizedInput = DSHURL.normalizedBase(value)?.absoluteString ?? value
+        guard var components = URLComponents(string: normalizedInput),
             let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
-            components.host != nil else {
+            let host = components.host, !host.isEmpty else {
             // 扫到的不是电脑地址：属于「地址无效」，提示里直接引导再扫一次，所以给重新扫码入口。
             let failure = ConnectFailureMessage.scannedAddressInvalid()
             connection.addressNeedsRescan = failure.needsRescan
@@ -150,13 +151,14 @@ extension ConnectionModel {
         do {
             url = try Self.serverURL(from: connection.serverAddress)
             // 地址里可能带扫码的配对 token：只留 scheme/host/端口，token 不落到存档和日志里。
-            connection.serverAddress = DSHURL.baseAddress(url)
+            connection.serverAddress = DSHURL.normalizedStoredAddress(url.absoluteString) ?? DSHURL.baseAddress(url)
         } catch {
             // 地址在发请求之前就解析不了：属于「地址无效」，不是网络问题。
-            let failure = ConnectFailureMessage(error: error, context: .address)
+            hostStore.connectRollback = nil
+            let failure = ConnectFailureMessage(error: error, context: .address, address: connection.serverAddress)
             connection.addressNeedsRescan = failure.needsRescan
             connection.errorMessage = failure.text
-            recordDiagnostic("地址校验失败 [\(failure.kind.label)]：\(DSHURL.redactedAddress(connection.serverAddress)) \(ConnectFailureMessage.diagnosticText(error))")
+            recordDiagnostic("地址校验失败 [\(failure.kind.label)]：\(DSHURL.redactedInvalidAddress(connection.serverAddress)) \(ConnectFailureMessage.diagnosticText(error))")
             return
         }
         recordDiagnostic("开始连接：\(DSHURL.redacted(url))")
@@ -458,9 +460,12 @@ extension ConnectionModel {
         // 连上后核对「是不是配对时那台实例」：同一台机器可能跑多个 DSH，
         // 端口被占用时旧地址会指向另一个实例（Issue #1）。不阻断当前 UI，异步核对。
         Task { @MainActor in await verifyInstanceIdentity() }
-        UserDefaults.standard.set(connection.serverAddress, forKey: Self.savedServerAddressKey)
-        // Keychain 供重装后恢复（沙盒会清，Keychain 不会）。
-        ConnectionVault.saveAddress(connection.serverAddress)
+        if let normalized = DSHURL.normalizedStoredAddress(connection.serverAddress) {
+            connection.serverAddress = normalized
+            UserDefaults.standard.set(normalized, forKey: Self.savedServerAddressKey)
+            // Keychain 供重装后恢复（沙盒会清，Keychain 不会）。
+            ConnectionVault.saveAddress(normalized)
+        }
         if let url = try? Self.serverURL(from: connection.serverAddress) {
             ConnectionVault.saveAuthCookies(from: url, address: connection.serverAddress)
             ConnectionVault.saveDeviceToken(from: url, address: connection.serverAddress)

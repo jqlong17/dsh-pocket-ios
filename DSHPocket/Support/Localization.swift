@@ -365,6 +365,7 @@ enum L10n {
         "把会议记录变成行动项": "Turn meeting notes into action items",
         "先输入电脑上显示的访问密码，再点「连接」。": "Enter the access PIN shown on your computer, then tap Connect.",
         "地址格式不对：要 http:// 或 https:// 开头的电脑地址，例如 http://192.168.1.10:3081。也可以直接扫码。": "That address isn't valid. Use an http:// or https:// address such as http://192.168.1.10:3081, or scan the QR code instead.",
+        "（当前地址：%@）": " (Current address: %@)",
         "手机现在没有网络。先连上 Wi-Fi 或蜂窝，再点「连接」就行，不用重新配对。": "Your phone has no network right now. Join Wi-Fi or cellular and tap Connect again — no need to re-pair.",
         "找不到这台电脑（地址解析失败）。检查地址有没有写错、电脑是否在线，再点「连接」；不用重新配对。": "Can't find that computer (the address didn't resolve). Check the address and that the computer is online, then tap Connect — no need to re-pair.",
         "电脑回了 HTTP %d，不像是网络断了。先点「连接」重试一次；还是这样就回电脑重新扫码配对。": "Your computer answered with HTTP %d, so the network is probably fine. Tap Connect once more; if it keeps happening, re-pair from the computer.",
