@@ -51,14 +51,27 @@ struct RemoteURLByteSource: ImageByteSource {
 
     func data(maxPixel: Int) async throws -> Data {
         let started = Date()
-        let (data, response) = try await URLSession.shared.data(from: url)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw ImageSourceError.badStatus(http.statusCode)
+        let (data, response) = try await httpTransport(for: url).data(for: URLRequest(url: url))
+        if !(200..<300).contains(response.statusCode) {
+            throw ImageSourceError.badStatus(response.statusCode)
         }
         let ms = Int(Date().timeIntervalSince(started) * 1000)
         imageLog.info("remote fetch url=\(url.lastPathComponent, privacy: .public) maxPixel=\(maxPixel) http=\(ms)ms bytes=\(data.count)")
         return data
     }
+}
+
+/// 按 URL 选 HTTP transport：`dsh-relay://` 是自定义 scheme，`URLSession.shared` 认不出
+/// （URLError.unsupportedURL）——中继连接下的图片/文件只能用 `DSHRelayHTTPTransport`。
+///
+/// 中继内容 URL 形如 `dsh-relay://<host>/<roomId>/api/file?...`，canonical address 是去掉
+/// 后面路径的 `dsh-relay://<host>/<roomId>`。
+func httpTransport(for url: URL) -> any DSHHTTPTransport {
+    if let canonical = DSHRelayURL.canonicalAddress(fromContentURL: url),
+       let session = RelayConnectionManager.shared.session(for: canonical) {
+        return DSHRelayHTTPTransport(session: session)
+    }
+    return DSHURLSessionHTTPTransport()
 }
 
 enum ImageSourceError: Error, Equatable {

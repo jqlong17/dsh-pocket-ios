@@ -82,8 +82,9 @@ struct MarkdownFilePreviewSheet: View {
         do {
             var request = URLRequest(url: url)
             request.timeoutInterval = 20
-            let (data, response) = try await URLSession.shared.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            // 选中继要用中继 transport（dsh-relay:// 是自定义 scheme，URLSession 不认）。
+            let (data, response) = try await httpTransport(for: url).data(for: request)
+            let status = response.statusCode
             guard (200..<300).contains(status) else {
                 errorMessage = L10n.tf("电脑回了 HTTP %d：文件可能已经被删除或改名。", status)
                 return

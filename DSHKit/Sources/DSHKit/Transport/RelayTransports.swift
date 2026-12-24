@@ -133,3 +133,17 @@ func dshRelaySocketErrorDescription(_ error: Error) -> String {
     let ns = error as NSError
     return "\(ns.domain) \(ns.code): \(ns.localizedDescription)"
 }
+
+extension DSHRelayURL {
+    /// 从内容 URL（`dsh-relay://<host>/<room>/api/file?...`）取 canonical address
+    /// （`dsh-relay://<host>/<room>`）。
+    ///
+    /// 用途：图片/文件读取要按 URL 选对 transport——中继的自定义 scheme，URLSession 认不出。
+    public static func canonicalAddress(fromContentURL url: URL) -> String? {
+        guard url.scheme?.lowercased() == DSHRelayConfig.canonicalScheme,
+              let host = url.host?.lowercased(), !host.isEmpty else { return nil }
+        let room = url.path.split(separator: "/").first.map(String.init) ?? ""
+        guard isValidRoomId(room) else { return nil }
+        return "\(DSHRelayConfig.canonicalScheme)://\(host)/\(room)"
+    }
+}
