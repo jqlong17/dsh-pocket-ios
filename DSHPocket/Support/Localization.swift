@@ -74,6 +74,11 @@ enum L10n {
         String(format: t(format), arguments: args)
     }
     private static let enBase: [String: String] = [
+        "打不开这个文件": "Can't open this file",
+        "复制全文": "Copy all",
+        "这个文件不在电脑上，或者地址已经不可用。": "This file isn't on the computer, or the address no longer works.",
+        "电脑回了 HTTP %d：文件可能已经被删除或改名。": "The computer returned HTTP %d: the file may have been deleted or renamed.",
+        "这个文件不是 UTF-8 文本。": "This file is not UTF-8 text.",
         "连接状态": "Connection",
         "通知": "Notifications",
         "阅读字号": "Reading size",

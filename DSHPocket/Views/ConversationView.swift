@@ -44,6 +44,8 @@ struct ConversationView: View {
     @FocusState private var composerFocused: Bool
     @State private var copiedToast: String?
     @State var activeLinkURL: URL?
+    /// 本地 Markdown 文件链接点开后要预览的文件（2026-12-24）。
+    @State private var previewMarkdownFile: MarkdownFilePreviewRequest?
     @State var previewImageGallery: MessageImageGalleryPresentation?
     @State private var showingModelPicker = false
     @Environment(\.requestReview) private var requestReview
@@ -222,6 +224,9 @@ struct ConversationView: View {
         .messageLinkActions(activeURL: $activeLinkURL) { toast in
             showCopied(toast)
         }
+        .sheet(item: $previewMarkdownFile) { file in
+            MarkdownFilePreviewSheet(file: file, model: model)
+        }
         .fullScreenCover(item: $previewImageGallery) { gallery in
             FullscreenImageViewer(entries: gallery.entries, startIndex: gallery.startIndex)
         }
@@ -355,6 +360,11 @@ struct ConversationView: View {
     }
 
     func handleMessageLinkTap(_ url: URL, in message: PocketMessage) {
+        // 本地 Markdown 文件链接：直接预览，不再只给「复制链接」。
+        if let path = MarkdownFileLink.previewPath(for: url, cwd: model.sessionStore.selected?.cwd) {
+            previewMarkdownFile = MarkdownFilePreviewRequest(path: path)
+            return
+        }
         if MarkdownImageDestination.isImageDestination(url.absoluteString),
            let resolved = model.markdownImageURL(for: url.absoluteString) {
             var allURLs = model.messageImageURLs(for: message.text)
