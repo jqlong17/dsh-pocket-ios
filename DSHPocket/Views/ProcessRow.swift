@@ -29,8 +29,14 @@ struct ProcessRow: View {
 
     /// 这一组是不是「当前正在进行的那一组」：轮次还在跑，且是最新一组。
     private var isCurrentGroupRunning: Bool {
-        guard model.isTurnRunning, let lastStep = model.steps.last else { return false }
-        return group.turn == lastStep.turn
+        let last = model.steps.last
+        return StepGroupActivity.isCurrentGroup(
+            turn: group.turn,
+            stepIds: group.steps.map(\.id),
+            lastStepTurn: last?.turn,
+            lastStepId: last?.id,
+            isTurnRunning: model.isTurnRunning
+        )
     }
 
     private var summary: String {
