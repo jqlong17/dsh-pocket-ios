@@ -356,4 +356,69 @@ final class HostRegistryPolicyTests: XCTestCase {
             "inst-lan"
         )
     }
+
+    func testLegacyHostBackfillNeedAndPostBackfillRelayScanAllowsSameHost() {
+        // 1.2.x 老主机缺失 instanceId / machine / kind 时应触发非阻断回填
+        XCTAssertTrue(HostRegistryPolicy.needsIdentityBackfill(instanceId: nil, machineName: nil, serviceKind: nil))
+        XCTAssertTrue(HostRegistryPolicy.needsIdentityBackfill(instanceId: "inst-1", machineName: nil, serviceKind: "dsh"))
+        XCTAssertTrue(HostRegistryPolicy.needsIdentityBackfill(instanceId: nil, machineName: "Mac.local", serviceKind: "dsh"))
+        XCTAssertTrue(HostRegistryPolicy.needsIdentityBackfill(instanceId: "inst-1", machineName: "Mac.local", serviceKind: nil))
+        XCTAssertFalse(HostRegistryPolicy.needsIdentityBackfill(instanceId: "inst-1", machineName: "Mac.local", serviceKind: "dsh"))
+
+        // 回填后扫同机 0.10.0 中继码应直接放行，不误弹 .multiHost
+        let backfilledHosts = [
+            HostRegistryPolicy.HostDescriptor(
+                id: "legacy-mac",
+                isAcp: false,
+                endpoints: ["https://mac.tail.ts.net"],
+                instanceId: "inst-mac-1",
+                machineName: "Mac.local"
+            )
+        ]
+        let relayProbe = DSHServiceIdentityProbe.reachable(
+            identity: DSHServiceIdentity(instanceId: "inst-mac-1", kind: "dsh", machineName: "Mac.local"),
+            statusCode: 200
+        )
+        XCTAssertEqual(
+            HostRegistryPolicy.evaluateProGate(
+                probe: relayProbe,
+                hosts: backfilledHosts,
+                primaryHostId: "legacy-mac",
+                targetAddress: "dsh-relay://relay.pobbot.com/RoomAbCdEf12345678",
+                isPro: false,
+                isDemoMode: false
+            ),
+            .allow
+        )
+    }
+
+    func testLegacyAcpPortScopedDeviceTokenRecoveryOnColdStart() {
+        // 1.2.7 升级 1.3.0：旧 vault.hostInstanceIds 只有裸域名 mac.ts.net -> inst-dsh，
+        // 冷启动恢复 ACP :8444 时先用主机已存 instanceId（或 whoami 探测结果）补齐端口级映射。
+        let legacyMap = ["mac.ts.net": "inst-dsh"]
+
+        // 路径 1：DSHHost 已存有 agy-acp-mac（零网络开销直接命中）
+        let fromStored = DSHVaultKeyPolicy.recoverInstanceIdMapping(
+            for: "https://mac.ts.net:8444",
+            storedHostInstanceId: "agy-acp-mac",
+            probedInstanceId: nil,
+            in: legacyMap
+        )
+        XCTAssertEqual(fromStored.instanceId, "agy-acp-mac")
+        XCTAssertFalse(fromStored.shouldMigrateLegacyHostSlot)
+        XCTAssertEqual(DSHVaultKeyPolicy.lookupInstanceId(for: "https://mac.ts.net:8444", in: fromStored.updated), "agy-acp-mac")
+        XCTAssertEqual(DSHVaultKeyPolicy.lookupInstanceId(for: "https://mac.ts.net", in: fromStored.updated), "inst-dsh")
+
+        // 路径 2：DSHHost 未存 instanceId，通过 whoami 探测补写端口级映射
+        let fromProbe = DSHVaultKeyPolicy.recoverInstanceIdMapping(
+            for: "https://mac.ts.net:8444",
+            storedHostInstanceId: nil,
+            probedInstanceId: "agy-acp-mac",
+            in: legacyMap
+        )
+        XCTAssertEqual(fromProbe.instanceId, "agy-acp-mac")
+        XCTAssertFalse(fromProbe.shouldMigrateLegacyHostSlot)
+        XCTAssertEqual(DSHVaultKeyPolicy.lookupInstanceId(for: "https://mac.ts.net:8444", in: fromProbe.updated), "agy-acp-mac")
+        XCTAssertEqual(DSHVaultKeyPolicy.lookupInstanceId(for: "https://mac.ts.net", in: fromProbe.updated), "inst-dsh")
+    }
 }

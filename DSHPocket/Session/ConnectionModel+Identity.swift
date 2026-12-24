@@ -336,6 +336,66 @@ extension ConnectionModel {
         await fetchServiceIdentity(at: url).instanceId
     }
 
+    /// 存量 1.2.x 老主机冷启动恢复连接后，非阻断异步回填 `instanceId` / `machine` / `kind` 并合并重复主机，
+    /// 避免后续扫同机 Relay 二维码时因旧主机缺少身份而被误判成第 2 台主机。
+    @MainActor
+    func scheduleIdentityBackfillIfNeeded(at base: URL, address: String) {
+        let host = hostStore.connectedHost(for: address)
+        guard HostRegistryPolicy.needsIdentityBackfill(
+            instanceId: host?.instanceId,
+            machineName: host?.machine,
+            serviceKind: host?.kind
+        ) else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.connection.isConnected, self.connection.serverAddress == address else { return }
+            let fetch = await self.probeServiceIdentity(at: base)
+            guard self.connection.isConnected, self.connection.serverAddress == address else { return }
+            guard let identity = fetch.probe.identity,
+                  identity.instanceId != nil || identity.machineName != nil else { return }
+            self.applyServiceIdentity(identity, for: address)
+            guard let idx = self.hostStore.hosts.firstIndex(where: { $0.endpoints.contains { $0.address == address } }) else {
+                return
+            }
+            var changed = false
+            if self.hostStore.hosts[idx].instanceId == nil, let iid = identity.instanceId {
+                self.hostStore.hosts[idx].instanceId = iid
+                changed = true
+            }
+            if (self.hostStore.hosts[idx].machine ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               let machine = identity.machineName {
+                self.hostStore.hosts[idx].machine = machine
+                changed = true
+            }
+            if self.hostStore.hosts[idx].kind == nil, let kind = identity.kind {
+                self.hostStore.hosts[idx].kind = kind
+                changed = true
+            }
+            if changed {
+                self.hostStore.mergeDuplicateMachines(recordDiagnostic: { [weak self] in self?.recordDiagnostic($0) })
+                self.hostStore.syncCurrentHostId(for: address)
+                self.hostStore.persistHosts()
+                self.recordDiagnostic("恢复连接后自动补齐老主机身份：id=\(identity.instanceId ?? "nil") machine=\(identity.machineName ?? "nil")")
+            }
+        }
+    }
+
+    /// 冷启动换票前确保 `address → instanceId` 的端口级映射已就绪（修复 1.2.7 ACP `:8444` 升级后首次换票未命中）。
+    @MainActor
+    func ensureDeviceTokenMapped(at base: URL, address: String) async -> Bool {
+        if let iid = hostStore.connectedHost(for: address)?.instanceId, !iid.isEmpty {
+            ConnectionVault.recordInstanceId(iid, for: address)
+        }
+        if ConnectionVault.loadDeviceToken(for: address) != nil {
+            return true
+        }
+        let fetch = await probeServiceIdentity(at: base)
+        guard connection.serverAddress == address else { return false }
+        if let identity = fetch.probe.identity {
+            applyServiceIdentity(identity, for: address)
+        }
+        return ConnectionVault.loadDeviceToken(for: address) != nil
+    }
+
     /// E2EE 中继建连与配对/换票流程（由 `connect()` 分发，保持单文件职责清晰）。
     @MainActor
     func connectViaRelay() async {

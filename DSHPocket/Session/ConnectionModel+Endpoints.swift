@@ -128,9 +128,11 @@ extension ConnectionModel {
             sessionStore.sessions = sessions
             connection.isConnected = true
             connection.errorMessage = nil
+            scheduleIdentityBackfillIfNeeded(at: base, address: connection.serverAddress)
         } catch {
             guard isCurrentIntent(epoch) else { return }
-            if ConnectionVault.loadDeviceToken(for: connection.serverAddress) != nil,
+            if await ensureDeviceTokenMapped(at: base, address: connection.serverAddress),
+               isCurrentIntent(epoch),
                await tryRefreshAuth(for: connection.serverAddress, timeout: 4),
                isCurrentIntent(epoch) {
                 do {
@@ -142,6 +144,7 @@ extension ConnectionModel {
                     recordDiagnostic("恢复连接：设备凭证换票成功，免扫码")
                     hostStore.recordEndpoint(connection.serverAddress, connection: connection, recordDiagnostic: { [weak self] in self?.recordDiagnostic($0) })
                     hostStore.syncCurrentHostId(for: connection.serverAddress)
+                    scheduleIdentityBackfillIfNeeded(at: base, address: connection.serverAddress)
                     return
                 } catch {
                     guard isCurrentIntent(epoch) else { return }

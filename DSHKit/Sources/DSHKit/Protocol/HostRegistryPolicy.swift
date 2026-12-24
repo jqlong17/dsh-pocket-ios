@@ -72,6 +72,18 @@ public enum HostRegistryPolicy {
         return freePrimaryHostId(in: hosts)
     }
 
+    /// 存量老主机在恢复连接后是否需要异步回填身份（缺失 `instanceId`、`machineName` 或 `serviceKind` 任一项即需回填）。
+    public static func needsIdentityBackfill(
+        instanceId: String?,
+        machineName: String?,
+        serviceKind: String?
+    ) -> Bool {
+        if InstanceIdentity.normalize(header: instanceId) == nil { return true }
+        if MachineNamePolicy.resolve(header: machineName) == nil { return true }
+        let kind = serviceKind?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return kind.isEmpty
+    }
+
     /// 判断新连接 `(targetAddress, targetInstanceId, targetMachineName, targetIsAcp)` 应归属到哪台已有主机。
     ///
     /// 匹配优先级：
@@ -296,5 +308,26 @@ public enum DSHVaultKeyPolicy {
         }
         let shouldMigrate = !isHttpsCustomPort && !hasSiblingOnSameHost
         return (next, shouldMigrate)
+    }
+
+    /// 冷启动设备凭证映射恢复（兼容 1.2.7 升级 1.3.0 的同域名 ACP `:8444` 场景）：
+    /// 优先用主机已记录的 `storedHostInstanceId` 补写端口级映射；若仍为空再用 `whoami` 探测到的 `probedInstanceId`。
+    /// 绝不覆盖同域名其它端口（如 `:443` DSH）的映射。
+    public static func recoverInstanceIdMapping(
+        for address: String,
+        storedHostInstanceId: String?,
+        probedInstanceId: String?,
+        in existing: [String: String]
+    ) -> (instanceId: String?, updated: [String: String], shouldMigrateLegacyHostSlot: Bool) {
+        if let hit = lookupInstanceId(for: address, in: existing) {
+            return (hit, existing, false)
+        }
+        let candidate = InstanceIdentity.normalize(header: storedHostInstanceId)
+            ?? InstanceIdentity.normalize(header: probedInstanceId)
+        guard let candidate else {
+            return (nil, existing, false)
+        }
+        let recorded = recordInstanceId(candidate, for: address, in: existing)
+        return (candidate, recorded.updated, recorded.shouldMigrateLegacyHostSlot)
     }
 }
