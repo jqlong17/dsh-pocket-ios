@@ -41,15 +41,14 @@ extension ConnectionModel {
         var retryDelay: Duration = .milliseconds(300)
         while !Task.isCancelled {
             guard connection.isConnected,
-                  let base = URL(string: connection.serverAddress),
-                  let socketURL = Self.webSocketURL(from: base, path: "api/remote.mux") else {
+                  let client = try? rpcClient else {
                 recordDiagnostic("问答通道未启动：未连接或地址无效（\(connection.serverAddress)）")
                 return
             }
-            let socket = URLSession.shared.webSocketTask(with: socketURL)
-            socket.resume()
             let streamId = UUID().uuidString
             do {
+                let socket = try await client.connectWebSocket()
+                defer { socket.cancel() }
                 let open = StreamOpen(type: "open", streamId: streamId,
                                       endpoint: RemoteEventProtocol.streamEndpoint,
                                       payload: RemoteEventProtocol.streamPayload)
@@ -57,8 +56,8 @@ extension ConnectionModel {
                 guard let text = String(data: data, encoding: .utf8) else {
                     throw ConnectionError.invalidPayload
                 }
-                try await socket.send(.string(text))
-                recordDiagnostic("问答通道：已发起连接 \(socketURL.absoluteString)")
+                try await socket.send(text: text)
+                recordDiagnostic("问答通道：已发起连接 \(DSHURL.redactedAddress(connection.serverAddress))")
                 var clientId: String?
                 var framesSeen = 0
                 while !Task.isCancelled {
@@ -126,13 +125,13 @@ extension ConnectionModel {
     }
 
     /// 收一帧，带超时——否则连接假死时会永久卡在这里（对话流踩过同样的坑）。
-    private static func receiveRemoteEventFrame(socket: URLSessionWebSocketTask) async throws -> Data {
-        let message = try await withThrowingTaskGroup(of: URLSessionWebSocketTask.Message.self) { group in
+    private static func receiveRemoteEventFrame(socket: DSHWebSocketConnection) async throws -> Data {
+        try await withThrowingTaskGroup(of: Data.self) { group in
             group.addTask {
                 try await withTaskCancellationHandler {
                     try await socket.receive()
                 } onCancel: {
-                    socket.cancel(with: .goingAway, reason: nil)
+                    socket.cancel()
                 }
             }
             group.addTask {
@@ -144,11 +143,6 @@ extension ConnectionModel {
             }
             group.cancelAll()
             return first
-        }
-        switch message {
-        case .data(let bytes): return bytes
-        case .string(let text): return Data(text.utf8)
-        @unknown default: return Data()
         }
     }
 

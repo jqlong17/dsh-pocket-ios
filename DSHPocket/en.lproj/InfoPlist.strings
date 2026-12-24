@@ -1,0 +1,4 @@
+"NSCameraUsageDescription" = "Scan the DSH Pocket QR code to pair with your computer automatically.";
+"NSLocalNetworkUsageDescription" = "Connect to your computer running DSH or an ACP bridge over your local network.";
+"NSPhotoLibraryAddUsageDescription" = "Save images from your conversations to Photos.";
+"NSPhotoLibraryUsageDescription" = "Choose images from Photos to send in a conversation.";

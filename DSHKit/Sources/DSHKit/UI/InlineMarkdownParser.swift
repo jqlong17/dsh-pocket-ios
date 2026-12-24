@@ -114,14 +114,13 @@ public enum InlineMarkdownParser {
                let closeBracket = rest.firstIndex(of: "]"),
                text.index(after: closeBracket) < text.endIndex,
                text[text.index(after: closeBracket)] == "(",
-               let closeParen = text[text.index(after: closeBracket)...].firstIndex(of: ")") {
+               let parsedDest = Self.parseLinkDestination(in: text, from: text.index(after: text.index(after: closeBracket))) {
                 flushBuffer()
                 let label = String(text[text.index(after: index)..<closeBracket])
-                let url = String(text[text.index(after: text.index(after: closeBracket))..<closeParen])
                 output.append(contentsOf: parseLinksAndEmphasis(label, base: base).map {
-                    InlineMarkdownRun(text: $0.text, style: $0.style, link: url)
+                    InlineMarkdownRun(text: $0.text, style: $0.style, link: parsedDest.destination)
                 })
-                index = text.index(after: closeParen)
+                index = text.index(after: parsedDest.closeParen)
                 continue
             }
             buffer.append(text[index])
@@ -129,6 +128,37 @@ public enum InlineMarkdownParser {
         }
         flushBuffer()
         return output
+    }
+
+    /// 解析 `(...)` 内的链接目标，支持 `<...>` 尖括号与文件名中的成对括号（如 `Screenshot (1).png`）。
+    private static func parseLinkDestination(
+        in text: String,
+        from destStart: String.Index
+    ) -> (destination: String, closeParen: String.Index)? {
+        guard destStart < text.endIndex else { return nil }
+        if text[destStart] == "<",
+           let closeAngle = text[text.index(after: destStart)...].firstIndex(of: ">") {
+            let afterAngle = text.index(after: closeAngle)
+            if afterAngle < text.endIndex, text[afterAngle] == ")" {
+                let raw = String(text[text.index(after: destStart)..<closeAngle])
+                return (raw, afterAngle)
+            }
+        }
+        var cursor = destStart
+        var parenDepth = 0
+        while cursor < text.endIndex {
+            let ch = text[cursor]
+            if ch == "(" {
+                parenDepth += 1
+            } else if ch == ")" {
+                if parenDepth == 0 {
+                    return (String(text[destStart..<cursor]), cursor)
+                }
+                parenDepth -= 1
+            }
+            cursor = text.index(after: cursor)
+        }
+        return nil
     }
 
     // MARK: - 强调

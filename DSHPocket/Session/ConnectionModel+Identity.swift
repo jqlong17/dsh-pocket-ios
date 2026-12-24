@@ -20,6 +20,10 @@ extension ConnectionModel {
             DiagFileLog.log("identity 跳过：地址无法解析 \(address)")
             return
         }
+        if DSHRelayURL.isRelayAddress(address) {
+            await verifyRelayInstanceIdentity(address: address)
+            return
+        }
         // 设备令牌可能只存在别的地址上（例如恢复连接时用的是 Tailscale 地址，
         // 而令牌是在扫码时按 LAN 地址存的）——以前这里直接 return，导致核对从未发生，
         // 局域网地址也就永远不会被纠正（2026-11-30 实测：diag 里连一行 identity 都没有）。
@@ -108,34 +112,290 @@ extension ConnectionModel {
         }
     }
 
-    struct ServiceIdentity: Sendable {
-        let instanceId: String?
-        let kind: String?
+    typealias ServiceIdentity = DSHServiceIdentity
+
+    struct ServiceIdentityFetchResult {
+        let probe: DSHServiceIdentityProbe
+        let error: Error?
     }
 
-    /// 免认证的服务身份握手：同时拿 instanceId 与服务类型（`dsh` / `acp`）。
+    private static func headerMap(from http: HTTPURLResponse) -> [String: String] {
+        var result: [String: String] = [:]
+        for (key, value) in http.allHeaderFields {
+            let keyStr = String(describing: key)
+            let valStr = String(describing: value)
+            result[keyStr] = valStr
+        }
+        return result
+    }
+
+    /// 通过 E2EE 中继会话探测服务身份，严格保留传输层错误（绝不把断连/超时静默吞成空身份）。
     @MainActor
-    func fetchServiceIdentity(at url: URL) async -> ServiceIdentity {
+    func probeServiceIdentity(via relaySession: DSHRelaySession, timeout: TimeInterval = 8) async -> ServiceIdentityFetchResult {
+        do {
+            let (data, http) = try await relaySession.sendHTTP(
+                method: "GET",
+                path: "/dsh-pocket-ios/whoami",
+                headers: [:],
+                body: nil,
+                timeout: timeout
+            )
+            let rawProbe = DSHServiceIdentityProbe.fromHTTPResponse(
+                statusCode: http.statusCode,
+                data: data,
+                headers: Self.headerMap(from: http)
+            )
+            switch rawProbe {
+            case .unreachable:
+                return ServiceIdentityFetchResult(probe: rawProbe, error: ConnectionError.server(http.statusCode))
+            case .reachable(let parsed, let statusCode):
+                let configName = await relaySession.config.name
+                let fallbackMachine = MachineNamePolicy.resolve(header: configName)
+                let merged = ServiceIdentity(
+                    instanceId: parsed.instanceId,
+                    kind: parsed.kind,
+                    machineName: parsed.machineName ?? fallbackMachine
+                )
+                return ServiceIdentityFetchResult(
+                    probe: .reachable(identity: merged, statusCode: statusCode),
+                    error: nil
+                )
+            }
+        } catch {
+            return ServiceIdentityFetchResult(
+                probe: .unreachable(description: ConnectFailureMessage.diagnosticText(error)),
+                error: error
+            )
+        }
+    }
+
+    /// 探测免认证服务身份（兼容 HTTP/Tailscale/LAN/Cloudflare 与 Relay），明确区分网络不可达与服务端响应。
+    @MainActor
+    func probeServiceIdentity(at url: URL) async -> ServiceIdentityFetchResult {
+        if DSHRelayURL.isRelayAddress(url.absoluteString) {
+            guard let relaySession = RelayConnectionManager.shared.session(for: url.absoluteString) else {
+                return ServiceIdentityFetchResult(
+                    probe: .unreachable(description: "relay session unavailable"),
+                    error: DSHRelayError.notConnected
+                )
+            }
+            return await probeServiceIdentity(via: relaySession)
+        }
         var request = URLRequest(url: url.appending(path: "dsh-pocket-ios/whoami"))
         request.httpMethod = "GET"
         request.timeoutInterval = 5
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let http = response as? HTTPURLResponse, http.statusCode == 200,
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let value = object["value"] as? [String: Any] else {
-            return ServiceIdentity(instanceId: nil, kind: nil)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                return ServiceIdentityFetchResult(
+                    probe: .unreachable(description: "unexpected non-HTTP response"),
+                    error: ConnectionError.unexpectedResponse
+                )
+            }
+            let probe = DSHServiceIdentityProbe.fromHTTPResponse(
+                statusCode: http.statusCode,
+                data: data,
+                headers: Self.headerMap(from: http)
+            )
+            if case .unreachable = probe {
+                return ServiceIdentityFetchResult(probe: probe, error: ConnectionError.server(http.statusCode))
+            }
+            return ServiceIdentityFetchResult(probe: probe, error: nil)
+        } catch {
+            return ServiceIdentityFetchResult(
+                probe: .unreachable(description: ConnectFailureMessage.diagnosticText(error)),
+                error: error
+            )
         }
-        let rawId = (value["instanceId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rawKind = (value["kind"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return ServiceIdentity(
-            instanceId: (rawId?.isEmpty == false) ? rawId : nil,
-            kind: (rawKind?.isEmpty == false) ? rawKind : nil
-        )
+    }
+
+    /// 非阻断辅助读取（仅用于后台核对/已验证可达后的类型读取，不用于主连接 Pro 门禁判断）。
+    @MainActor
+    func fetchServiceIdentity(via relaySession: DSHRelaySession, timeout: TimeInterval = 8) async -> ServiceIdentity {
+        let result = await probeServiceIdentity(via: relaySession, timeout: timeout)
+        if let identity = result.probe.identity { return identity }
+        let configName = await relaySession.config.name
+        return ServiceIdentity(machineName: MachineNamePolicy.resolve(header: configName))
+    }
+
+    @MainActor
+    func fetchServiceIdentity(at url: URL) async -> ServiceIdentity {
+        await probeServiceIdentity(at: url).probe.identity ?? ServiceIdentity()
+    }
+
+    /// 把握手拿到的服务身份写入当前连接上下文与 Keychain 槽位映射。
+    @MainActor
+    func applyServiceIdentity(_ identity: ServiceIdentity, for address: String) {
+        connection.currentServiceKind = identity.kind
+        if let instanceId = identity.instanceId {
+            hostStore.currentInstanceId = instanceId
+            ConnectionVault.recordInstanceId(instanceId, for: address)
+        }
+        if let machineName = identity.machineName {
+            hostStore.currentMachineName = machineName
+        }
+    }
+
+    /// 统一执行「身份探测结果 → 网络不可达熔断 → Pro 门禁校验 → 写入身份上下文」：
+    /// - 网络/传输层不可达或 5xx 网关断连：直接走真实网络报错并回滚，**绝不触发 Pro 付费墙**；
+    /// - 服务端可达（200 或 4xx 老插件）：按 `HostRegistryPolicy.evaluateProGate` 校验 ACP / 多主机门禁；
+    /// - 放行时返回 `true`，中止或弹付费墙时返回 `false`。
+    @MainActor
+    func handleServiceIdentityAndProGates(
+        _ fetch: ServiceIdentityFetchResult,
+        targetAddress: String,
+        fallbackError: Error
+    ) -> Bool {
+        switch HostRegistryPolicy.evaluateProGate(
+            probe: fetch.probe,
+            hosts: hostStore.hostDescriptors(),
+            primaryHostId: freePrimaryHostId,
+            targetAddress: Self.normalizedAddress(targetAddress),
+            isPro: ProEntitlementStore.shared.isPro,
+            isDemoMode: demo.isDemoMode
+        ) {
+        case .abortNetworkError:
+            let err = fetch.error ?? fallbackError
+            hostStore.pendingPairToken = nil
+            hostStore.pendingLoginToken = nil
+            applyConnectError(err, context: .general)
+            return false
+        case .requireAcpBridge:
+            rollbackFailedProAttempt()
+            presentProPaywall(.acpBridge)
+            return false
+        case .requireMultiHost:
+            rollbackFailedProAttempt()
+            presentProPaywall(.multiHost)
+            return false
+        case .allow:
+            if let identity = fetch.probe.identity {
+                applyServiceIdentity(identity, for: targetAddress)
+            }
+            return true
+        }
+    }
+
+    /// E2EE 中继连接的异步身份核对与存量回填：
+    /// 旧版本保存的中继主机缺失 `instanceId`（甚至缺失 `machine`），下次打开/恢复连接时自动补齐并归并同机重复项。
+    @MainActor
+    private func verifyRelayInstanceIdentity(address: String) async {
+        guard let relaySession = RelayConnectionManager.shared.session(for: address) else { return }
+        let identity = await fetchServiceIdentity(via: relaySession, timeout: 8)
+        let actualId = identity.instanceId
+        let actualMachine = identity.machineName
+        guard actualId != nil || actualMachine != nil else {
+            DiagFileLog.log("relay identity 核对跳过（whoami 未返回身份）")
+            return
+        }
+        if let actualId {
+            ConnectionVault.recordInstanceId(actualId, for: address)
+        }
+        guard let index = hostStore.hosts.firstIndex(where: { $0.id == hostStore.currentHostId })
+                ?? hostStore.hosts.firstIndex(where: { $0.endpoints.contains { $0.address == address } }) else {
+            return
+        }
+        let expectedId = hostStore.hosts[index].instanceId
+        if let expectedId, let actualId, expectedId != actualId {
+            let storedMachine = hostStore.hosts[index].machine ?? ""
+            if let actualMachine, !actualMachine.isEmpty,
+               actualMachine.caseInsensitiveCompare(storedMachine) == .orderedSame {
+                DiagFileLog.log("relay 实例 id 已更新（端口变化）")
+                hostStore.hosts[index].instanceId = actualId
+            } else {
+                DiagFileLog.log("relay 实例不匹配，已断开")
+                connection.isConnected = false
+                connection.errorMessage = L10n.t("连到了另一个 DSH 实例（可能端口被占用）。已断开，请重新选择主机。")
+                return
+            }
+        }
+        var changed = false
+        if hostStore.hosts[index].instanceId == nil, let actualId {
+            hostStore.hosts[index].instanceId = actualId
+            changed = true
+        }
+        if (hostStore.hosts[index].machine ?? "").isEmpty, let actualMachine, !actualMachine.isEmpty {
+            hostStore.hosts[index].machine = actualMachine
+            changed = true
+        }
+        if let kind = identity.kind, hostStore.hosts[index].kind == nil {
+            hostStore.hosts[index].kind = kind
+            changed = true
+        }
+        if changed {
+            hostStore.mergeDuplicateMachines(recordDiagnostic: { [weak self] in self?.recordDiagnostic($0) })
+            hostStore.syncCurrentHostId(for: address)
+            hostStore.persistHosts()
+            DiagFileLog.log("relay 存量主机身份已回填：instanceId=\(actualId ?? "nil") machine=\(actualMachine ?? "nil")")
+        }
     }
 
     @MainActor
     func fetchServiceInstanceId(at url: URL) async -> String? {
         await fetchServiceIdentity(at: url).instanceId
+    }
+
+    /// E2EE 中继建连与配对/换票流程（由 `connect()` 分发，保持单文件职责清晰）。
+    @MainActor
+    func connectViaRelay() async {
+        guard let relaySession = RelayConnectionManager.shared.session(for: connection.serverAddress) else {
+            connection.errorMessage = L10n.t("未找到该中继连接的密钥配置，请重新扫码或手动填写。")
+            return
+        }
+        do {
+            try await relaySession.waitUntilConnected(timeout: .seconds(20))
+            let relayFetch = await probeServiceIdentity(via: relaySession)
+            guard handleServiceIdentityAndProGates(
+                relayFetch,
+                targetAddress: connection.serverAddress,
+                fallbackError: DSHRelayError.timeout
+            ) else { return }
+            var authResponse: HTTPURLResponse?
+            if let pairToken = hostStore.pendingPairToken {
+                hostStore.pendingPairToken = nil
+                var form = URLComponents()
+                form.queryItems = [URLQueryItem(name: "token", value: pairToken)]
+                let body = form.percentEncodedQuery?.data(using: .utf8)
+                let (_, pairHTTP) = try await relaySession.sendHTTP(
+                    method: "POST", path: "/dsh-pocket-ios/pair",
+                    headers: ["Content-Type": "application/x-www-form-urlencoded"], body: body, timeout: 20
+                )
+                authResponse = pairHTTP
+                try await relaySession.followAuthRedirectsIfNeeded(from: pairHTTP)
+                guard await relaySession.hasAuthCookie() else { throw ConnectionError.invalidPin }
+            } else if !connection.pin.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                var form = URLComponents()
+                form.queryItems = [URLQueryItem(name: "token", value: connection.pin)]
+                let body = form.percentEncodedQuery?.data(using: .utf8)
+                let (_, http) = try await relaySession.sendHTTP(
+                    method: "POST", path: "/dsh-pocket-ios/login",
+                    headers: ["Content-Type": "application/x-www-form-urlencoded"], body: body, timeout: 20
+                )
+                authResponse = http
+                if http.statusCode == 401 { throw ConnectionError.invalidPin }
+                try await relaySession.followAuthRedirectsIfNeeded(from: http)
+                guard (200..<400).contains(http.statusCode), await relaySession.hasAuthCookie() else {
+                    throw ConnectionError.invalidPin
+                }
+            } else if !(await relaySession.hasAuthCookie()) {
+                _ = await tryRefreshAuth(for: connection.serverAddress, timeout: 8)
+            }
+            if let authResponse {
+                hostStore.captureMachineName(from: authResponse, recordDiagnostic: { [weak self] in self?.recordDiagnostic($0) })
+            }
+            sessionStore.sessions = try await fetchSessions()
+            connection.isConnected = true
+            connection.errorMessage = nil
+            connection.addressNeedsRescan = false
+            hostStore.connectRollback = nil
+            connection.pin = ""
+            PinKeychain.clear()
+            invalidateModelCatalog()
+            persistConnectedState()
+            recordDiagnostic("Pocket 中继 (E2EE) 连接成功：会话 \(sessionStore.sessions.count) 个")
+        } catch {
+            applyConnectError(error, context: .pairing)
+        }
     }
 }

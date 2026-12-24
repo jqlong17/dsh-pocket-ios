@@ -1,18 +1,9 @@
 // MessageRow
 
 import SwiftUI
-import Security
 import DSHKit
-import VisionKit
-import AVFoundation
 import Observation
-import PhotosUI
 import UIKit
-import Photos
-import os
-import AudioToolbox
-import ImageIO
-import UserNotifications
 
 
 struct MessageRow: View {
@@ -29,11 +20,8 @@ struct MessageRow: View {
     private var assistantContentWidth: CGFloat { BubbleWidthPolicy.assistantContentWidth(containerWidth: containerWidth) }
     @State private var previewItem: PreviewImageItem?
     @State private var copied = false
-    /// 打开纯文本选择面板（长按选不中时的兜底，2026-11-26）。
-    /// 只在"复制成功"时递增，避免图标恢复时再触发一次触感。
+    /// 只在"复制成功"时递增，触发原生触感反馈。
     @State private var copyHapticTick = 0
-    /// 「生成记忆」：把这条消息预填进保存面板。
-    @State private var savingMemoryMessage: PocketMessage?
     private var isSelecting: Bool { model.selectingMessageId == message.id }
 
     private var hasUserImages: Bool {
@@ -105,15 +93,28 @@ struct MessageRow: View {
             .padding(.horizontal, 10).padding(.vertical, 8)
             .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             if !quoted.rest.isEmpty {
-                ForEach(Array(model.markdownSegments(quoted.rest).enumerated()), id: \.offset) { _, segment in
+                let segments = model.markdownSegments(quoted.rest)
+                let renderedURLs = Set(segments.compactMap { segment -> String? in
+                    if case .image(let url, _) = segment { return url.absoluteString }
+                    return nil
+                })
+                let galleryItems = model.inlineImageGalleryItems(for: quoted.rest, excluding: renderedURLs)
+                let allURLs = model.conversationMarkdownImageURLs
+                ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
                     switch segment {
                     case .text(let markdown):
                         MarkdownBody(text: markdown, foreground: .white).equatable()
                             .tint(PocketTheme.linkOnUserBubble)
+                            .environment(\.markdownImageContext, MarkdownImageResolverContext(
+                                resolveURL: { model.markdownImageURL(for: $0) },
+                                allImageURLs: allURLs
+                            ))
                     case .image(let url, let caption):
-                        RemoteMarkdownImage(url: url, caption: caption,
-                                        allImageURLs: model.conversationMarkdownImageURLs)
+                        RemoteMarkdownImage(url: url, caption: caption, allImageURLs: allURLs)
                     }
+                }
+                if !galleryItems.isEmpty {
+                    InlineImageGalleryStrip(items: galleryItems, allImageURLs: allURLs, isOnUserBubble: true)
                 }
             }
         }
@@ -135,6 +136,14 @@ struct MessageRow: View {
     @ViewBuilder
     private var compactContent: some View {
         let blocks = Self.compactBlocks(message.text)
+        let renderedURLs = Set(blocks.compactMap { block -> String? in
+            if case .image(let destination, _) = block {
+                return model.markdownImageURL(for: destination)?.absoluteString
+            }
+            return nil
+        })
+        let galleryItems = model.inlineImageGalleryItems(for: message.text, excluding: renderedURLs)
+        let allURLs = model.conversationMarkdownImageURLs
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 switch block {
@@ -151,14 +160,17 @@ struct MessageRow: View {
                     if let url = model.markdownImageURL(for: destination) {
                         RemoteMarkdownImage(url: url,
                                             caption: alt.isEmpty ? nil : alt,
-                                            allImageURLs: model.conversationMarkdownImageURLs)
+                                            allImageURLs: allURLs)
                             .frame(maxWidth: 300, alignment: .leading)
                     } else {
-                        Text(alt.isEmpty ? "[图片]" : "[图片] \(alt)")
+                        Text(alt.isEmpty ? L10n.t("[图片]") : "\(L10n.t("[图片]")) \(alt)")
                             .font(.footnote)
                             .foregroundStyle(message.isUser ? .white.opacity(0.8) : .secondary)
                     }
                 }
+            }
+            if !galleryItems.isEmpty {
+                InlineImageGalleryStrip(items: galleryItems, allImageURLs: allURLs, isOnUserBubble: message.isUser)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -253,17 +265,13 @@ struct MessageRow: View {
         return blocks
     }
 
-    /// 整行只有一张图片时返回 (destination, alt)，否则 nil。
-    ///
+    /// 整行只有一张图片（或指向图片的独立链接）时返回 (destination, alt)，否则 nil。
     static func imageLine(_ line: String) -> (destination: String, alt: String)? {
-        guard line.hasPrefix("!["), line.hasSuffix(")") else { return nil }
-        guard let close = line.range(of: "](") else { return nil }
-        let altStart = line.index(line.startIndex, offsetBy: 2)
-        let alt = String(line[altStart..<close.lowerBound])
-        let rawDest = String(line[close.upperBound..<line.index(before: line.endIndex)])
-        let dest = MarkdownImageDestination.unwrap(rawDest)
-        guard !dest.isEmpty else { return nil }
-        return (dest, alt)
+        if let image = MarkdownImageLinks.standaloneStandardImage(in: line)
+            ?? MarkdownImageLinks.standaloneImageLink(in: line) {
+            return (image.destination, image.label)
+        }
+        return nil
     }
 
     /// 把多行合并成一段，去掉最常见的行内记号。
@@ -275,49 +283,34 @@ struct MessageRow: View {
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// 把 Markdown 压成适合「一行行读」的纯文本。
-    ///
-    static func plainPreview(_ raw: String) -> String {
-        var inCode = false
-        var kept: [String] = []
-        for line in raw.components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") { inCode.toggle(); continue }
-            if inCode { continue }
-            if trimmed.isEmpty { continue }
-            // 去掉行首结构记号：标题 #、引用 >、有序/无序列表
-            var body = trimmed
-            while body.hasPrefix("#") { body.removeFirst() }
-            while body.hasPrefix(">") { body.removeFirst() }
-            body = body.trimmingCharacters(in: .whitespaces)
-            if body.hasPrefix("- ") || body.hasPrefix("* ") || body.hasPrefix("+ ") {
-                body = "· " + String(body.dropFirst(2))
-            }
-            kept.append(body)
-        }
-        var text = kept.joined(separator: " ")
-        for token in ["**", "__", "`", "~~"] {
-            text = text.replacingOccurrences(of: token, with: "")
-        }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     @ViewBuilder
     private var plainMarkdownContent: some View {
+        let segments = model.markdownSegments(message.text)
+        let renderedURLs = Set(segments.compactMap { segment -> String? in
+            if case .image(let url, _) = segment { return url.absoluteString }
+            return nil
+        })
+        let galleryItems = model.inlineImageGalleryItems(for: message.text, excluding: renderedURLs)
+        let allURLs = model.conversationMarkdownImageURLs
+        let imageContext = MarkdownImageResolverContext(
+            resolveURL: { model.markdownImageURL(for: $0) },
+            allImageURLs: allURLs
+        )
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(model.markdownSegments(message.text).enumerated()), id: \.offset) { _, segment in
+            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
                 switch segment {
                 case .text(let markdown):
                     MarkdownBody(text: markdown, foreground: message.isUser ? .white : .primary)
-                .equatable()
-                .layoutDebug("C4", text: LayoutDebug.font(.body))
-                        // 绿色气泡里选区高亮默认取全局绿色 tint → 选中几乎看不出来。
-                        // 保持同一绿色色系，用更浅的薄荷绿做选区高亮，和深绿气泡形成明暗对比；
+                        .equatable()
+                        .layoutDebug("C4", text: LayoutDebug.font(.body))
                         .tint(message.isUser ? PocketTheme.linkOnUserBubble : PocketTheme.brandText)
+                        .environment(\.markdownImageContext, imageContext)
                 case .image(let url, let caption):
-                    RemoteMarkdownImage(url: url, caption: caption,
-                                        allImageURLs: model.conversationMarkdownImageURLs)
+                    RemoteMarkdownImage(url: url, caption: caption, allImageURLs: allURLs)
                 }
+            }
+            if !galleryItems.isEmpty {
+                InlineImageGalleryStrip(items: galleryItems, allImageURLs: allURLs, isOnUserBubble: message.isUser)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -379,7 +372,7 @@ struct MessageRow: View {
         let rows = ThumbnailWrapLayout.rows(
             Array(0..<count),
             availableWidth: thumbnailAvailableWidth,
-            itemSize: Self.thumbnailSize,
+            itemSize: itemSize,
             spacing: Self.thumbnailSpacing
         )
         VStack(alignment: .leading, spacing: Self.thumbnailSpacing) {
@@ -480,10 +473,16 @@ struct MessageRow: View {
             if isSelecting {
                 // 选择态底部操作条：复制整条 / 完成 / 引用（整条消息）。
                 HStack(spacing: 16) {
-                    selectionAction(L10n.t("复制整条"), systemImage: "doc.on.doc") {
+                    selectionAction(copied ? L10n.t("已复制") : L10n.t("复制整条"),
+                                    systemImage: copied ? "checkmark" : "doc.on.doc") {
                         UIPasteboard.general.string = message.text
                         copyHapticTick &+= 1
+                        copied = true
                         AccessibilityAnnouncer.announce(L10n.t("已复制整条消息"))
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(1.5))
+                            copied = false
+                        }
                     }
                     selectionAction(L10n.t("完成"), systemImage: "checkmark") {
                         model.selectingMessageId = nil
@@ -506,10 +505,7 @@ struct MessageRow: View {
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
         // 长按不再弹菜单：ConversationView 识别到长按后直接进入选择态（A 方案）。
         // 「复制整条 / 完成 / 引用」位于选择态底部的操作条。
-        .sheet(item: $savingMemoryMessage) { target in
-            SaveMemorySheet(text: target.text, sessionId: model.sessionStore.selected?.sessionId,
-                            model: model)
-        }
+        .sensoryFeedback(.success, trigger: copyHapticTick)
         .fullScreenCover(item: $previewItem) { item in
             FullscreenImageViewer(image: item.image)
         }

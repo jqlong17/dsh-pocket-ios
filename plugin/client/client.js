@@ -259,6 +259,7 @@ window.__ModuleLoader__.load({
       };
 
       var modes = (status && status.modes) || [
+        { id: "relay", label: "Pocket 中继 (E2EE)" },
         { id: "lan", label: "局域网" },
         { id: "tailscale", label: "Tailscale" },
         { id: "cloudflare", label: "Cloudflare" },
@@ -268,13 +269,20 @@ window.__ModuleLoader__.load({
         var ver = (status && status.version) || (updateInfo && updateInfo.current) || null;
         if (ver && typeof props.onVersion === "function") props.onVersion(ver);
       }, [status && status.version, updateInfo && updateInfo.current]);
-      var activeMode = (status && status.mode) || "cloudflare";
-      var modeHint = activeMode === "lan"
+      React.useEffect(function () {
+        if (typeof props.onStatusChange === "function" && status) {
+          props.onStatusChange((status.mode || "") + ":" + (status.state || "") + ":" + (status.address || ""));
+        }
+      }, [status && status.mode, status && status.state, status && status.address]);
+      var activeMode = (status && status.mode) || "relay";
+      var modeHint = activeMode === "relay"
+        ? makeT(currentLang())("端到端加密（AES-256-GCM），跨网免 VPN，不冲突代理。默认使用 wss://relay.pobbot.com，也支持填写自建中继地址。", "End-to-end encrypted (AES-256-GCM), works across networks without VPN. Defaults to wss://relay.pobbot.com or your self-hosted relay.")
+        : activeMode === "lan"
         ? makeT(currentLang())("手机和电脑连同一个 Wi-Fi 时用这个：不经过任何服务器，速度最快也最稳。换到别的网络就连不上了。", "Use this when phone and computer share a Wi-Fi: no server involved, fastest and most stable. Won't work from other networks.")
         : activeMode === "cloudflare"
         ? makeT(currentLang())("手机不用装任何东西，扫码直接连。适合局域网/临时使用。首次会自动下载约 20MB 的 cloudflared。", "Nothing to install on the phone — just scan. Best for LAN or temporary use. First run auto-downloads cloudflared (~20MB).")
         : activeMode === "easytier"
-          ? makeT(currentLang())("高级选项：电脑跑 EasyTier 组网，手机用 Shadowrocket 这类代理 App 加载下方的订阅配置（必须是「配置」模式，不能是「全局代理」，否则会拦截 Apple 证书验证导致 App 打不开）。", "Advanced: EasyTier on the computer; load the subscription below in a proxy app like Shadowrocket. Use 「Config」 mode, not global proxy — global proxy blocks Apple cert verification and the app stops launching.")
+          ? makeT(currentLang())("高级选项：电脑跑 EasyTier 组网，在手机代理 App（如 Shadowrocket）加载下方订阅配置（「配置」模式，勿开全局代理）。", "Advanced: EasyTier on the computer; load the subscription below in your phone proxy app (e.g. Shadowrocket) in Config mode.")
           : makeT(currentLang())("手机和电脑都要装 Tailscale：App Store（海外区）可下载，免费；两端登录同一个账号即可。适合长期、多设备使用。", "Install Tailscale on both ends — free from an overseas App Store; sign in with the same account. Best for long-term, multi-device use.");
 
         // —— Cloudflare 地址类型：临时地址（quick） / 固定域名（named）——
@@ -408,7 +416,10 @@ window.__ModuleLoader__.load({
                       type: "button",
                       onClick: function () { setShowAdvNamed(!showAdvNamed); },
                       style: { background: "none", border: "none", padding: 0, fontSize: 11, color: theme.brandText, cursor: "pointer", opacity: 0.9 }
-                    }, (showAdvNamed ? "▾ " : "▸ ") + makeT(currentLang())("高级：使用本地 Tunnel ID + 凭证文件", "Advanced: local Tunnel ID + credentials file")))
+                    }, React.createElement("span", { style: { display: "inline-flex", alignItems: "center", gap: 4 } },
+                      React.createElement("svg", { width: 12, height: 12, viewBox: "0 0 12 12", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", style: { transform: showAdvNamed ? "rotate(0deg)" : "rotate(-90deg)", transition: "transform 0.15s" } },
+                        React.createElement("path", { d: "M3 4.5L6 7.5L9 4.5" })),
+                      makeT(currentLang())("高级：使用本地 Tunnel ID + 凭证文件", "Advanced: local Tunnel ID + credentials file"))))
                 : null,
               (!namedValues.external && showAdvNamed)
                 ? React.createElement("div", { key: "adv-fields", style: { display: "grid", gap: 6 } },
@@ -442,24 +453,136 @@ window.__ModuleLoader__.load({
           namedBlock = React.createElement("div", { style: { marginBottom: 10, padding: "9px 11px", borderRadius: 10, background: theme.subtleBg, border: "1px solid " + theme.subtleBorder } }, ...namedChildren);
         }
 
+        // —— Pocket 中继 (E2EE) 配置 ——
+        var relayUrlState = React.useState((status && status.relay && status.relay.relayUrl) || "wss://relay.pobbot.com");
+        var relayUrlInput = relayUrlState[0]; var setRelayUrlInput = relayUrlState[1];
+        var relaySyncedRef = React.useRef(false);
+        var relayMsgState = React.useState(null);
+        var relayMsg = relayMsgState[0]; var setRelayMsg = relayMsgState[1];
+        React.useEffect(function () {
+          if (relaySyncedRef.current || !status || !status.relay || !status.relay.relayUrl) return;
+          relaySyncedRef.current = true;
+          setRelayUrlInput(status.relay.relayUrl);
+        }, [status && status.relay && status.relay.relayUrl]);
+
+        var saveRelayConfig = function (regenerate) {
+          if (!props.rpcCall) return;
+          setBusy(true); setRelayMsg(null);
+          var payload = { relayUrl: relayUrlInput.trim() || "wss://relay.pobbot.com" };
+          if (regenerate) payload.regenerate = true;
+          Promise.resolve(props.rpcCall("relay.config", payload)).then(unwrapRpc).then(function (st) {
+            setBusy(false); setStatus(st || status);
+            setRelayMsg({ ok: true, text: regenerate
+              ? makeT(currentLang())("已重新生成房间与 E2EE 密钥，请重新扫码", "Regenerated room & E2EE key — please scan again")
+              : makeT(currentLang())("已保存中继地址", "Relay URL saved") });
+            setPair({ loading: true, error: null, data: null });
+            if (typeof fastPoll === "function") fastPoll();
+            refreshStatus();
+            generatePair();
+          }).catch(function (e) {
+            setBusy(false);
+            setRelayMsg({ ok: false, text: String((e && e.message) || e) });
+          });
+        };
+
+        var toggleRelayStandby = function (nextEnabled) {
+          if (!props.rpcCall) return;
+          setBusy(true); setRelayMsg(null);
+          Promise.resolve(props.rpcCall("relay.config", { alwaysOn: Boolean(nextEnabled) })).then(unwrapRpc).then(function (st) {
+            setBusy(false); setStatus(st || status);
+            setRelayMsg({ ok: true, text: nextEnabled
+              ? makeT(currentLang())("已开启后台中继保底，切换模式时中继不断开", "Relay standby enabled — stays online across mode switches")
+              : makeT(currentLang())("已关闭后台中继保底（仅在选「中继」时运行）", "Relay standby disabled (runs only when Relay mode is selected)") });
+            refreshStatus();
+          }).catch(function (e) {
+            setBusy(false);
+            setRelayMsg({ ok: false, text: String((e && e.message) || e) });
+          });
+        };
+
+        var relayInfo = (status && status.relay) || {};
+        var relayAlwaysOn = (status && typeof status.relayAlwaysOn === "boolean")
+          ? status.relayAlwaysOn
+          : (typeof relayInfo.alwaysOn === "boolean" ? relayInfo.alwaysOn : true);
+        var relayStateText = relayInfo.state === "connected"
+          ? makeT(currentLang())("在线", "Online")
+          : relayInfo.state === "error"
+            ? makeT(currentLang())("重连中", "Reconnecting")
+            : (!relayAlwaysOn && activeMode !== "relay")
+              ? makeT(currentLang())("已关闭", "Off")
+              : makeT(currentLang())("连接中…", "Connecting…");
+        var relayDotColor = relayInfo.state === "connected"
+          ? theme.dotOk
+          : ((!relayAlwaysOn && activeMode !== "relay") ? theme.dotOff : theme.warnText);
+        var relayStandbyBar = React.createElement("div", {
+          style: {
+            display: "flex", alignItems: "center", justifyContent: "space-between",
+            gap: 8, flexWrap: "wrap", marginBottom: 10, padding: "7px 10px",
+            borderRadius: 9, background: theme.subtleBg, border: "1px solid " + theme.subtleBorder, fontSize: 12
+          }
+        },
+          React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" } },
+            React.createElement("span", {
+              style: { width: 8, height: 8, borderRadius: 4, background: relayDotColor, display: "inline-block" }
+            }),
+            React.createElement("span", { style: { fontWeight: 600 } },
+              makeT(currentLang())("中继保底：", "Relay standby: ") + relayStateText),
+            relayInfo.clientOnline
+              ? React.createElement("span", { style: { fontSize: 11, color: theme.brandText, fontWeight: 600 } },
+                  makeT(currentLang())("· 手机在线", "· Phone online"))
+              : null,
+            activeMode !== "relay" && relayAlwaysOn
+              ? React.createElement("span", { style: { fontSize: 11, opacity: 0.65 } },
+                  makeT(currentLang())("（与当前通道并行，无 VPN 时自动兜底）", "(runs alongside active route for VPN-free failover)"))
+              : null),
+          React.createElement("label", {
+            style: { display: "inline-flex", alignItems: "center", gap: 5, cursor: busy ? "default" : "pointer", fontSize: 11.5, opacity: busy ? 0.55 : 0.9 }
+          },
+            React.createElement("input", {
+              type: "checkbox",
+              checked: relayAlwaysOn,
+              disabled: busy,
+              onChange: function (e) { toggleRelayStandby(e.target.checked); },
+              style: { accentColor: theme.brand, margin: 0 }
+            }),
+            makeT(currentLang())("后台常开保底", "Always on")));
+
+        var relayBlock = null;
+        if (activeMode === "relay") {
+          relayBlock = React.createElement("div", {
+            style: { marginBottom: 10, padding: "9px 11px", borderRadius: 10, background: theme.subtleBg, border: "1px solid " + theme.subtleBorder }
+          },
+            React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12, marginBottom: 6 } },
+              React.createElement("span", { style: { fontWeight: 600 } }, makeT(currentLang())("中继服务器：", "Relay URL:")),
+              relayInfo.roomId
+                ? React.createElement("span", { style: { opacity: 0.65, fontSize: 11 } }, "Room: " + relayInfo.roomId)
+                : null,
+              relayInfo.clientOnline
+                ? React.createElement("span", { style: { fontSize: 11, color: theme.brandText, fontWeight: 600 } }, makeT(currentLang())("手机在线", "Phone online"))
+                : null),
+            React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
+              React.createElement("input", {
+                type: "text",
+                placeholder: "wss://relay.pobbot.com",
+                value: relayUrlInput,
+                onChange: function (e) { setRelayUrlInput(e.target.value); },
+                style: { padding: "7px 9px", borderRadius: 8, border: "1px solid " + theme.inputBorder, fontSize: 12, background: theme.inputBg, color: theme.text, flex: "1 1 220px", minWidth: 160, boxSizing: "border-box" }
+              }),
+              React.createElement("button", { type: "button", disabled: busy, onClick: function () { saveRelayConfig(false); }, style: chipPrimary },
+                makeT(currentLang())("保存", "Save")),
+              React.createElement("button", {
+                type: "button", disabled: busy, onClick: function () { saveRelayConfig(true); },
+                style: { padding: "5px 10px", borderRadius: 7, border: "1px solid " + theme.btnBorder, background: "transparent", color: theme.text, fontSize: 12, cursor: busy ? "default" : "pointer", opacity: 0.8, marginLeft: 4 }
+              }, makeT(currentLang())("重新生成密钥", "Regenerate key"))),
+            relayMsg
+              ? React.createElement("div", { style: { marginTop: 6, fontSize: 11, color: relayMsg.ok ? theme.brandText : theme.warnText } }, relayMsg.text)
+              : null);
+        }
+
       return React.createElement("div", { style: { padding: 14, borderRadius: 12, border: "1px solid " + theme.cardBorder, background: theme.cardBg, color: theme.text } },
-        React.createElement("div", { style: { fontWeight: 600, fontSize: 14, marginBottom: 6 } },
+        React.createElement("div", { style: { fontWeight: 600, fontSize: 14, marginBottom: 8 } },
           makeT(currentLang())("连接方式", "Connection")),
-        // 四种方式的差异说明（顺序与下方单选严格一致：局域网 → Tailscale → Cloudflare → EasyTier）
-        React.createElement("div", { style: { fontSize: 11, opacity: 0.65, lineHeight: 1.6, marginBottom: 8 } },
-          React.createElement("div", null,
-            React.createElement("b", null, "局域网"),
-            makeT(currentLang())("　同一 Wi-Fi 直连，最快，不用装任何东西；换网络就用不了", "　Same Wi-Fi direct — fastest, nothing to install; won't work on other networks")),
-          React.createElement("div", null,
-            React.createElement("b", null, "Tailscale"),
-            makeT(currentLang())("　需海外 App Store 安装 Tailscale，免费；两端登录同一账号，长期更稳（推荐）", "　Install Tailscale from an overseas App Store (free); same account on both ends — most stable (recommended)")),
-          React.createElement("div", null,
-            React.createElement("b", null, "Cloudflare"),
-            makeT(currentLang())("　手机不用装东西，人在外面也能连（走公网，稍慢）", "　Nothing on the phone, works from anywhere (public relay, slower)")),
-          React.createElement("div", null,
-            React.createElement("b", null, "EasyTier"),
-            makeT(currentLang())("　电脑跑 EasyTier 组网，手机端用 WireGuard 接入（需自行安装配置）", "　EasyTier on the computer; the phone joins via WireGuard (manual setup)"))),
-        // 连接方式三选一（小圆点），二维码始终对应当前选中的方式
+        // 连接方式单选，二维码始终对应当前选中的方式
         React.createElement("div", { style: { display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap", marginBottom: 6 } },
           modes.map(function (m) {
             var selected = m.id === activeMode;
@@ -475,6 +598,8 @@ window.__ModuleLoader__.load({
               React.createElement("span", { style: { fontWeight: selected ? 600 : 400 } }, m.label));
           })),
         React.createElement("div", { style: { fontSize: 11, opacity: 0.65, marginBottom: 10, lineHeight: 1.5 } }, modeHint),
+        relayStandbyBar,
+        relayBlock,
         namedBlock,
         updateInfo && updateInfo.updateAvailable
           ? React.createElement("div", {
@@ -499,9 +624,11 @@ window.__ModuleLoader__.load({
                   ? makeT(currentLang())("正在生成二维码…", "Generating QR…")
                   : makeT(currentLang())(pairValue.error ? "二维码不可用（原因见下方）" : "二维码不可用", "QR unavailable")),
           React.createElement("div", { style: { flex: "1 1 220px", minWidth: 0 } },
-            React.createElement("div", { style: { fontSize: 11, opacity: 0.6, marginBottom: 2 } }, makeT(currentLang())("剩余有效时间", "Time remaining")),
-            React.createElement("div", { style: { fontSize: 20, fontWeight: 600, color: remaining > 0 ? theme.brandText : theme.warnText, marginBottom: 10 } },
-              remaining > 0 ? remaining + "s" : makeT(currentLang())("已过期", "Expired")),
+            React.createElement("div", { style: { fontSize: 11, opacity: 0.55, marginBottom: 2 } }, makeT(currentLang())("剩余有效时间", "Time remaining")),
+            React.createElement("div", { style: { fontSize: 13, fontWeight: 500, fontVariantNumeric: "tabular-nums", opacity: remaining > 0 ? 0.65 : 1, color: remaining > 0 ? theme.text : theme.warnText, marginBottom: 10 } },
+              remaining > 0
+                ? String(Math.floor(remaining / 60)).padStart(2, "0") + ":" + String(remaining % 60).padStart(2, "0")
+                : makeT(currentLang())("已过期", "Expired")),
             // 端口回落提示：默认端口被占用时自动换了，用户不需要操作，
             // 但必须能看见——否则他只会看到「二维码不可用」而不知道原因。
             status && status.portFallback
@@ -511,21 +638,34 @@ window.__ModuleLoader__.load({
                   `端口 ${status.portFallback.from} 被占用，已自动改用 ${status.portFallback.to}`,
                   `Port ${status.portFallback.from} is taken; using ${status.portFallback.to} instead`))
               : null,
-            React.createElement("div", { style: { fontSize: 11, opacity: 0.55, marginBottom: 2 } }, makeT(currentLang())("固定地址", "Fixed address")),
+            React.createElement("div", { style: { fontSize: 11, opacity: 0.55, marginBottom: 2 } },
+              activeMode === "relay"
+                ? makeT(currentLang())("中继房间 ID", "Relay Room ID")
+                : makeT(currentLang())("固定地址", "Fixed address")),
             React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10 } },
-              React.createElement("div", { style: { fontSize: 12.5, wordBreak: "break-all", flex: "1 1 170px", minWidth: 0 } }, (addressForMode
-              || (loading ? makeT(currentLang())("检测中…", "Checking…")
-                : status && status.state === "starting" ? (status.detail || makeT(currentLang())("正在启动，稍候…", "Starting, please wait…"))
-                : status && status.state === "error" ? makeT(currentLang())("获取失败", "Failed")
-                : makeT(currentLang())("当前方式还没有地址", "No address for this mode yet")))),
-              React.createElement("button", { type: "button", onClick: function () { copy(addressForMode, "url"); }, style: chipStyle }, copied === "url" ? makeT(currentLang())("已复制", "Copied") : makeT(currentLang())("复制", "Copy"))),
+              React.createElement("div", { style: { fontSize: 12.5, wordBreak: "break-all", flex: "1 1 170px", minWidth: 0, fontFamily: activeMode === "relay" ? "ui-monospace, SFMono-Regular, monospace" : "inherit" } },
+                activeMode === "relay"
+                  ? ((status && status.relay && status.relay.roomId) || (loading ? makeT(currentLang())("检测中…", "Checking…") : "—"))
+                  : (addressForMode
+                    || (loading ? makeT(currentLang())("检测中…", "Checking…")
+                      : status && status.state === "starting" ? (status.detail || makeT(currentLang())("正在启动，稍候…", "Starting, please wait…"))
+                      : status && status.state === "error" ? makeT(currentLang())("获取失败", "Failed")
+                      : makeT(currentLang())("当前方式还没有地址", "No address for this mode yet")))),
+              React.createElement("button", {
+                type: "button",
+                onClick: function () {
+                  var relayCopyVal = (pairValue && pairValue.url) || (status && status.address) || (status && status.relay && status.relay.roomId);
+                  copy(activeMode === "relay" ? relayCopyVal : addressForMode, "url");
+                },
+                style: chipStyle
+              }, copied === "url" ? makeT(currentLang())("已复制", "Copied") : (activeMode === "relay" ? makeT(currentLang())("复制配对链接", "Copy link") : makeT(currentLang())("复制", "Copy")))),
             React.createElement("div", { style: { fontSize: 11, opacity: 0.55, marginBottom: 4 } }, makeT(currentLang())("访问密码（手动登录用）", "Access PIN (manual login)")),
             React.createElement("div", { style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" } },
               React.createElement("code", { style: { fontSize: 13, letterSpacing: 0.5, minWidth: 68 } }, showPin ? ((status && status.pin) || "—") : mask),
               React.createElement("button", { type: "button", onClick: function () { setShowPin(!showPin); }, style: chipStyle }, showPin ? makeT(currentLang())("隐藏", "Hide") : makeT(currentLang())("显示", "Show")),
               React.createElement("button", { type: "button", onClick: function () { copy(status && status.pin, "pin"); }, style: chipStyle }, copied === "pin" ? makeT(currentLang())("已复制", "Copied") : makeT(currentLang())("复制", "Copy")),
-              React.createElement("button", { type: "button", disabled: busy, onClick: refreshPin, style: chipStyle }, busy ? makeT(currentLang())("生成中…", "Generating…") : makeT(currentLang())("随机更换", "Regenerate")),
-              React.createElement("button", { type: "button", disabled: busy, onClick: function () { setEditing(!editing); setActionError(null); }, style: chipStyle }, editing ? makeT(currentLang())("收起", "Collapse") : makeT(currentLang())("自定义", "Custom"))),
+              React.createElement("button", { type: "button", disabled: busy, onClick: refreshPin, style: { padding: "4px 10px", borderRadius: 7, border: "1px solid " + theme.btnBorder, background: "transparent", color: theme.text, fontSize: 12, cursor: busy ? "default" : "pointer", opacity: busy ? 0.5 : 0.8 } }, busy ? makeT(currentLang())("生成中…", "Generating…") : makeT(currentLang())("随机更换", "Regenerate")),
+              React.createElement("button", { type: "button", disabled: busy, onClick: function () { setEditing(!editing); setActionError(null); }, style: { padding: "4px 10px", borderRadius: 7, border: "1px solid " + theme.btnBorder, background: "transparent", color: theme.text, fontSize: 12, cursor: busy ? "default" : "pointer", opacity: busy ? 0.5 : 0.8 } }, editing ? makeT(currentLang())("收起", "Collapse") : makeT(currentLang())("自定义", "Custom"))),
             editing ? React.createElement("div", { style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 8 } },
               React.createElement("input", {
                 value: customPin, placeholder: makeT(currentLang())("8-64 位字母或数字", "8–64 letters or digits"),
@@ -608,7 +748,7 @@ window.__ModuleLoader__.load({
         load();
         var timer = setInterval(load, 15000);
         return function () { clearInterval(timer); };
-      }, []);
+      }, [props.refreshKey]);
 
       // 清理同家族的旧记录：每个家族只留最近那条。
       // 不做自动清理——用户可能想保留旧设备的凭据，所以只在他点的时候执行。
@@ -670,7 +810,7 @@ window.__ModuleLoader__.load({
           React.createElement("span", { style: Object.assign({}, labelStyle, { fontWeight: 600, flex: "0 0 auto" }) },
             ready ? t("已就绪", "Ready") : t("未就绪", "Not ready")),
           React.createElement("span", { style: Object.assign({}, labelStyle, { flex: "1 1 auto", opacity: .7 }) },
-            (self.label || self.mode || "?") + (self.address ? " · " + self.address : ""))),
+            (self.label || self.mode || "") + (self.address ? ((self.label || self.mode) ? " · " : "") + self.address : ""))),
       ];
 
       // 本机机器名：回答「我现在这台是哪台」。手机端主机默认名能对上时不用猜。
@@ -756,22 +896,7 @@ window.__ModuleLoader__.load({
           t("连接状态", "Connection status")),
 
         React.createElement("div", { style: groupTitle }, t("本机", "This machine")),
-        React.createElement("div", null, selfRows),
-
-        React.createElement("div", { style: divider }),
-
-        React.createElement("div", { style: groupTitle },
-          React.createElement("span", null, t("跨机器协作（本机连别人）", "Cross-machine (this → others)")),
-          peers.length
-            ? React.createElement("span", { style: { opacity: .7, fontWeight: 400 } },
-                onlinePeers + "/" + peers.length + t(" 在线", " online"))
-            : null),
-        peers.length
-          ? React.createElement("div", null, peerRows)
-          : React.createElement("div", { style: Object.assign({}, rowStyle, dim) },
-              t("还没有添加", "None added")),
-
-        );
+        React.createElement("div", null, selfRows));
     }
     // 使用说明与下载。之前它只是二维码卡里一个 chip，后来被我缩成 10.5px 的脚注，
     // 实际上「怎么用」是用户第一次进来最需要的东西，应该有正常字号和独立位置。
@@ -795,7 +920,7 @@ window.__ModuleLoader__.load({
           t("完整的功能介绍、连接方式对比和常见问题都在文档站。", "Features, connection options and FAQ live on the docs site.")),
         React.createElement("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } },
           React.createElement("a", { href: DOC_URL, target: "_blank", rel: "noreferrer", style: link },
-            t("使用说明", "Guide"), React.createElement("span", { style: { opacity: .55, fontSize: 11 } }, "dsh-pocket.pobbot.com/docs")),
+            t("使用说明", "Guide")),
           React.createElement("a", { href: APP_STORE_URL, target: "_blank", rel: "noreferrer", style: link },
             t("App Store 下载", "App Store")),
           React.createElement("a", { href: REPO_URL, target: "_blank", rel: "noreferrer", style: link },
@@ -804,7 +929,7 @@ window.__ModuleLoader__.load({
           React.createElement("a", { href: DOC_URL + "#%E5%A4%9A%E5%8F%B0-dsh-%E4%B9%8B%E9%97%B4%E4%BA%92%E7%9B%B8%E8%BF%9E%E6%8E%A5", target: "_blank", rel: "noreferrer", style: link },
             t("多台 DSH 互连", "Multi-DSH")),
           React.createElement("a", { href: KOFI_URL, target: "_blank", rel: "noreferrer", style: link },
-            t("请作者喝杯咖啡", "Buy me a coffee"), React.createElement("span", { style: { opacity: .55, fontSize: 11 } }, "ko-fi.com/pobbot"))));
+            t("请作者喝杯咖啡", "Buy me a coffee"))));
     }
 
     function PeersCard(props) {
@@ -898,7 +1023,8 @@ window.__ModuleLoader__.load({
           t("跨机器协作", "Cross-machine")),
         React.createElement("span", { style: { fontSize: 12, opacity: .55, flex: "1 1 auto" } },
           state.peers.length ? state.peers.length + "" : t("未添加", "none")),
-        React.createElement("span", { style: { fontSize: 11, opacity: .45 } }, open ? "▾" : "▸"));
+        React.createElement("svg", { width: 12, height: 12, viewBox: "0 0 12 12", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", style: { opacity: .5, transform: open ? "rotate(0deg)" : "rotate(-90deg)", transition: "transform 0.15s" } },
+          React.createElement("path", { d: "M3 4.5L6 7.5L9 4.5" })));
 
       if (!open) {
         return React.createElement("div", {
@@ -955,6 +1081,9 @@ window.__ModuleLoader__.load({
       var verState = React.useState(null);
       var pluginVersion = verState[0];
       var setPluginVersion = verState[1];
+      var modeSyncState = React.useState("");
+      var modeSyncKey = modeSyncState[0];
+      var setModeSyncKey = modeSyncState[1];
       return React.createElement("div", {
         style: {
           width: "100%", maxWidth: 680, display: "flex", flexDirection: "column", gap: 12,
@@ -964,8 +1093,8 @@ window.__ModuleLoader__.load({
         React.createElement("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between", padding: "2px 2px 0" } },
           React.createElement("div", { style: { fontSize: 18, fontWeight: 600, letterSpacing: "-0.01em" } }, "DSH Pocket iOS")),
         // 顺序按用户意图：标题 → 连接方式（扫码/切换）→ 状态总览 → 使用说明与下载 → 跨机器协作 → 插件版本号。
-        React.createElement(AccessPanelCard, { rpcCall: props.rpcCall, onVersion: setPluginVersion, theme: theme }),
-        React.createElement(OverviewCard, { rpcCall: props.rpcCall, theme: theme }),
+        React.createElement(AccessPanelCard, { rpcCall: props.rpcCall, onVersion: setPluginVersion, onStatusChange: setModeSyncKey, theme: theme }),
+        React.createElement(OverviewCard, { rpcCall: props.rpcCall, refreshKey: modeSyncKey, theme: theme }),
         React.createElement(HelpCard, { theme: theme }),
         React.createElement(PeersCard, { rpcCall: props.rpcCall, theme: theme }),
         React.createElement("div", {

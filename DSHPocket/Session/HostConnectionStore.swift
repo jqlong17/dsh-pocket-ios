@@ -25,6 +25,8 @@ final class HostConnectionStore {
     @ObservationIgnored var currentMachineName: String?
     @ObservationIgnored var currentInstanceId: String?
     @ObservationIgnored var connectRollback: (address: String, wasConnected: Bool)?
+    /// 扫码/粘贴新 `dsh-pocket://relay` 时临时激活、尚未落库的中继地址；若被 Pro 门禁拦截取消则清理。
+    @ObservationIgnored var pendingUnpersistedRelayAddress: String?
 
     @ObservationIgnored lazy var probeRunner = EndpointProbeRunner()
     var probeResults: [String: HealthState] = [:]
@@ -43,10 +45,29 @@ final class HostConnectionStore {
         hosts.first { $0.id == currentHostId }?.endpoints ?? savedEndpoints
     }
 
+    private func relayConfigMachineName(for host: DSHHost) -> String? {
+        host.endpoints.lazy
+            .filter { DSHRelayURL.isRelayAddress($0.address) }
+            .compactMap { RelayConnectionManager.shared.loadConfig(for: $0.address)?.name }
+            .compactMap { MachineNamePolicy.resolve(header: $0) }
+            .first
+    }
+
+    func hostDescriptors() -> [HostRegistryPolicy.HostDescriptor] {
+        hosts.map { host in
+            let machine = MachineNamePolicy.resolve(header: host.machine) ?? relayConfigMachineName(for: host)
+            return HostRegistryPolicy.HostDescriptor(
+                id: host.id,
+                isAcp: host.isAcp,
+                endpoints: host.endpoints.map(\.address),
+                instanceId: host.instanceId,
+                machineName: machine
+            )
+        }
+    }
+
     var freePrimaryHostId: String? {
-        HostRegistryPolicy.freePrimaryHostId(in: hosts.map {
-            HostRegistryPolicy.HostDescriptor(id: $0.id, isAcp: $0.isAcp, endpoints: $0.endpoints.map(\.address))
-        })
+        HostRegistryPolicy.freePrimaryHostId(in: hostDescriptors())
     }
 
     func connectedHost(for serverAddress: String) -> DSHHost? {
@@ -113,19 +134,27 @@ final class HostConnectionStore {
            let list = try? JSONDecoder().decode([DSHHost].self, from: data),
            !list.isEmpty {
             hosts = list
+            var migrated = false
+            for idx in hosts.indices where (hosts[idx].machine ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if let relayMachine = relayConfigMachineName(for: hosts[idx]) {
+                    hosts[idx].machine = relayMachine
+                    migrated = true
+                }
+            }
+            let beforeMergeCount = hosts.count
             mergeDuplicateMachines(recordDiagnostic: recordDiagnostic)
-            var migratedAcp = false
+            if hosts.count != beforeMergeCount { migrated = true }
             for idx in hosts.indices where hosts[idx].isAcp {
                 if hosts[idx].kind == nil {
                     hosts[idx].kind = "acp"
-                    migratedAcp = true
+                    migrated = true
                 }
                 if HostRegistryPolicy.isDefaultPlaceholderName(hosts[idx].name) {
                     hosts[idx].name = DSHHost.nextAcpName(existing: hosts)
-                    migratedAcp = true
+                    migrated = true
                 }
             }
-            if migratedAcp { persistHosts() }
+            if migrated { persistHosts() }
         } else if let data = UserDefaults.standard.data(forKey: Self.savedEndpointsKey),
                   let list = try? JSONDecoder().decode([SavedEndpoint].self, from: data),
                   !list.isEmpty {
@@ -226,26 +255,35 @@ final class HostConnectionStore {
                     hosts[hi].name = DSHHost.nextAcpName(existing: hosts)
                 }
             }
-            currentHostId = hosts[hi].id
+            mergeDuplicateMachines(recordDiagnostic: recordDiagnostic)
+            currentHostId = connectedHost(for: normalized)?.id ?? hosts.first?.id
             persistHosts()
             persistCurrentHostId()
             return
         }
 
-        if let machine, !machine.isEmpty,
-           let hi = hosts.firstIndex(where: { $0.machine == machine }) {
+        if let matchedId = HostRegistryPolicy.matchingHostId(
+            in: hostDescriptors(),
+            targetAddress: normalized,
+            targetInstanceId: instanceId,
+            targetMachineName: machine,
+            targetIsAcp: isAcp
+        ), let hi = hosts.firstIndex(where: { $0.id == matchedId }) {
             hosts[hi].endpoints.append(SavedEndpoint(
                 address: normalized,
                 kind: Self.endpointKind(of: normalized),
                 lastUsedAt: now
             ))
             hosts[hi].lastUsedAt = now
+            if let machine, !machine.isEmpty { hosts[hi].machine = machine }
             if let instanceId, !instanceId.isEmpty { hosts[hi].instanceId = instanceId }
             if isAcp { hosts[hi].kind = "acp" }
-            currentHostId = hosts[hi].id
+            let mergedLabel = machine ?? instanceId ?? hosts[hi].name
+            mergeDuplicateMachines(recordDiagnostic: recordDiagnostic)
+            currentHostId = connectedHost(for: normalized)?.id ?? hosts.first?.id
             persistHosts()
             persistCurrentHostId()
-            recordDiagnostic("地址归并到已有主机：\(machine)")
+            recordDiagnostic("地址归并到已有主机：\(mergedLabel)")
             return
         }
 
@@ -334,40 +372,56 @@ final class HostConnectionStore {
 
     @MainActor
     func captureMachineName(from response: URLResponse?, recordDiagnostic: (String) -> Void) {
-        guard let http = response as? HTTPURLResponse,
-              let name = MachineNamePolicy.resolve(header: http.value(forHTTPHeaderField: "x-dsh-machine")),
-              !name.isEmpty else {
-            currentMachineName = nil
-            currentInstanceId = nil
+        guard let http = response as? HTTPURLResponse else { return }
+        if let name = MachineNamePolicy.resolve(header: http.value(forHTTPHeaderField: "x-dsh-machine")),
+           !name.isEmpty {
+            currentMachineName = name
+        } else if currentMachineName == nil {
             recordDiagnostic("配对响应没有机器名头，本次不归属任何已知机器")
-            return
         }
-        currentMachineName = name
         if let headerInstance = InstanceIdentity.normalize(header: http.value(forHTTPHeaderField: "x-dsh-instance")) {
             currentInstanceId = headerInstance
         }
     }
 
     func mergeDuplicateMachines(recordDiagnostic: (String) -> Void) {
-        let groups = HostMerge.duplicateGroups(keys: hosts.map {
-            InstanceIdentity.groupingKey(instanceId: $0.instanceId, machineName: $0.machine)
-        })
+        let groups = HostMerge.duplicateGroups(hosts: hostDescriptors())
         guard !groups.isEmpty else { return }
         let currentIndex = hosts.firstIndex { $0.id == currentHostId }
         let lastUsed = hosts.map(\.lastUsedAt)
-        for group in groups.reversed() {
-            let keeper = HostMerge.keeper(in: group, currentIndex: currentIndex, lastUsedAt: lastUsed)
-            var merged = hosts[keeper].endpoints
-            for index in group where index != keeper {
-                for endpoint in hosts[index].endpoints where !merged.contains(where: { $0.address == endpoint.address }) {
+        let idGroups: [(keeperId: String, memberIds: [String])] = groups.map { group in
+            let keeperIdx = HostMerge.keeper(in: group, currentIndex: currentIndex, lastUsedAt: lastUsed)
+            return (hosts[keeperIdx].id, group.map { hosts[$0].id })
+        }
+        for (keeperId, memberIds) in idGroups {
+            guard let keeperIdx = hosts.firstIndex(where: { $0.id == keeperId }) else { continue }
+            let siblingIds = Set(memberIds).subtracting([keeperId])
+            var merged = hosts[keeperIdx].endpoints
+            for sibling in hosts where siblingIds.contains(sibling.id) {
+                for endpoint in sibling.endpoints where !merged.contains(where: { $0.address == endpoint.address }) {
                     merged.append(endpoint)
                 }
-                hosts[keeper].lastUsedAt = max(hosts[keeper].lastUsedAt, hosts[index].lastUsedAt)
+                hosts[keeperIdx].lastUsedAt = max(hosts[keeperIdx].lastUsedAt, sibling.lastUsedAt)
+                if hosts[keeperIdx].instanceId == nil, let id = sibling.instanceId, !id.isEmpty {
+                    hosts[keeperIdx].instanceId = id
+                }
+                if (hosts[keeperIdx].machine ?? "").isEmpty, let machine = sibling.machine, !machine.isEmpty {
+                    hosts[keeperIdx].machine = machine
+                }
+                if hosts[keeperIdx].port == nil, let port = sibling.port {
+                    hosts[keeperIdx].port = port
+                }
+                if hosts[keeperIdx].kind == nil, let kind = sibling.kind {
+                    hosts[keeperIdx].kind = kind
+                }
             }
-            hosts[keeper].endpoints = merged
-            if let currentIndex, group.contains(currentIndex) { currentHostId = hosts[keeper].id }
-            for index in group.sorted(by: >) where index != keeper { hosts.remove(at: index) }
-            recordDiagnostic("合并了同机器的主机：\(hosts.first(where: { $0.endpoints == merged })?.name ?? "?")")
+            hosts[keeperIdx].endpoints = merged
+            let keeperName = hosts[keeperIdx].name
+            if let cid = currentHostId, siblingIds.contains(cid) {
+                currentHostId = keeperId
+            }
+            hosts.removeAll { siblingIds.contains($0.id) }
+            recordDiagnostic("合并了同机器的主机：\(keeperName)")
         }
     }
 
@@ -381,26 +435,11 @@ final class HostConnectionStore {
         guard let index = hosts.firstIndex(where: { $0.endpoints.contains { $0.address == address } }) else { return }
         if hosts[index].machine != machine {
             hosts[index].machine = machine
-            persistHosts()
             recordDiagnostic("学到机器名：\(machine) → \(DSHURL.redactedAddress(address))")
         }
-        mergeHosts(sharingMachine: machine, recordDiagnostic: recordDiagnostic)
-    }
-
-    @MainActor
-    func mergeHosts(sharingMachine machine: String, recordDiagnostic: (String) -> Void) {
-        let group = hosts.filter { $0.machine == machine }
-        guard group.count > 1,
-              var keep = group.max(by: { $0.lastUsedAt < $1.lastUsedAt }) else { return }
-        var seen = Set<String>()
-        keep.endpoints = group.flatMap(\.endpoints).filter { seen.insert($0.address).inserted }
-        keep.lastUsedAt = group.map(\.lastUsedAt).max() ?? keep.lastUsedAt
-        let removed = Set(group.map(\.id)).subtracting([keep.id])
-        if let cid = currentHostId, removed.contains(cid) { currentHostId = keep.id }
-        hosts = hosts.filter { !removed.contains($0.id) }
-        if let i = hosts.firstIndex(where: { $0.id == keep.id }) { hosts[i] = keep }
+        // 统一走 HostMerge.duplicateGroups(hosts:)：严格校验 instanceId 与 isAcp，绝不把同机 DSH 与 ACP 误合并。
+        mergeDuplicateMachines(recordDiagnostic: recordDiagnostic)
         persistHosts()
-        recordDiagnostic("合并主机：\(machine)，现有 \(hosts.count) 台")
     }
 
     // MARK: - 设备凭证换票与 Cookie 管理
@@ -449,6 +488,28 @@ final class HostConnectionStore {
         guard !Task.isCancelled,
               let token = ConnectionVault.loadDeviceToken(for: address),
               let base = try? ConnectionModel.serverURL(from: address) else { return false }
+        if DSHRelayURL.isRelayAddress(address) {
+            guard let relaySession = RelayConnectionManager.shared.session(for: address) else { return false }
+            do {
+                let (_, http) = try await relaySession.sendHTTP(
+                    method: "POST",
+                    path: "/dsh-pocket-ios/refresh",
+                    headers: ["Content-Type": "application/json", "x-dsh-pocket-device": token],
+                    body: Data("{}".utf8),
+                    timeout: timeout
+                )
+                guard (200..<400).contains(http.statusCode) else { return false }
+                try await relaySession.followAuthRedirectsIfNeeded(from: http)
+                if let machine = http.value(forHTTPHeaderField: "x-dsh-machine"), !machine.isEmpty {
+                    learnMachine(machine, for: address, currentAddress: currentAddress, recordDiagnostic: recordDiagnostic)
+                }
+                if await relaySession.hasAuthCookie() {
+                    authRefreshAttempted = false
+                    return true
+                }
+            } catch { /* 换票失败，由调用方决定回退 */ }
+            return false
+        }
         purgeAuthCookies(for: base)
         var request = URLRequest(url: base.appending(path: "dsh-pocket-ios/refresh"))
         request.httpMethod = "POST"

@@ -34,10 +34,14 @@ extension ConnectionModel {
         !Task.isCancelled && connection.connectionEpoch == epoch
     }
 
-    /// 免费版允许保留并正常使用的唯一主主机 id（优先当前正在连的那台，其次列表第一台）。
+    /// 免费版允许保留并正常使用的唯一主主机 id（跳过 ACP 主机：优先当前已连的非 ACP 主机，其次第一台非 ACP 主机）。
     @MainActor
     var freePrimaryHostId: String? {
-        connectedHost?.id ?? hostStore.hosts.first?.id
+        HostRegistryPolicy.resolveFreePrimaryHostId(
+            connectedHostId: connectedHost?.id,
+            connectedHostIsAcp: connectedHost?.isAcp ?? false,
+            hosts: hostStore.hostDescriptors()
+        )
     }
 
     /// 切换到这台主机是否需要 Pro（免费版支持 1 台 DSH 电脑；第 2 台及以上需买断 Pro）。
@@ -49,19 +53,23 @@ extension ConnectionModel {
     }
 
     /// 新增/连接一个地址是否会超出免费版的「1 台主机」额度。
-    /// 若地址或 instanceId 已归属于现有唯一主机，视为同机换路/重配对，放行。
+    /// 若地址、instanceId 或存量无 instanceId 主机的同类型机器名已归属于现有唯一主机，视为同机换路/重配对，放行。
     @MainActor
-    func wouldExceedFreeHostLimit(targetAddress: String, targetInstanceId: String?) -> Bool {
+    func wouldExceedFreeHostLimit(
+        targetAddress: String,
+        targetInstanceId: String?,
+        targetMachineName: String? = nil,
+        targetIsAcp: Bool = false
+    ) -> Bool {
         guard !demo.isDemoMode, !ProEntitlementStore.shared.isPro else { return false }
-        guard !hostStore.hosts.isEmpty else { return false }
-        let normalized = Self.normalizedAddress(targetAddress)
-        if let existing = hostStore.hosts.first(where: { host in
-            host.endpoints.contains(where: { $0.address == normalized })
-                || (targetInstanceId != nil && host.instanceId == targetInstanceId)
-        }) {
-            return hostStore.hosts.count >= 2 && existing.id != freePrimaryHostId
-        }
-        return true
+        return HostRegistryPolicy.wouldExceedFreeHostLimit(
+            hosts: hostStore.hostDescriptors(),
+            primaryHostId: freePrimaryHostId,
+            targetAddress: Self.normalizedAddress(targetAddress),
+            targetInstanceId: targetInstanceId,
+            targetMachineName: targetMachineName,
+            targetIsAcp: targetIsAcp
+        )
     }
 
     @MainActor
@@ -74,6 +82,10 @@ extension ConnectionModel {
     func rollbackFailedProAttempt() {
         hostStore.pendingPairToken = nil
         hostStore.pendingLoginToken = nil
+        if let tempRelay = hostStore.pendingUnpersistedRelayAddress {
+            hostStore.pendingUnpersistedRelayAddress = nil
+            RelayConnectionManager.shared.removeConfig(for: tempRelay)
+        }
         if let rollback = hostStore.connectRollback {
             connection.serverAddress = rollback.address
             connection.isConnected = rollback.wasConnected
@@ -296,16 +308,22 @@ extension ConnectionModel {
             return (false, L10n.t("请输入电脑地址"))
         }
 
-        // 若粘贴的是带 ?pair= 或 ?token= 的配对链接，走与扫码一致的安全切换路径。
-        if let components = URLComponents(string: trimmedAddress),
-           let items = components.queryItems,
-           items.contains(where: { ($0.name == "pair" || $0.name == "token") && !($0.value ?? "").isEmpty }) {
+        // 若粘贴的是带 ?pair= / ?token= 的配对链接或 dsh-pocket://relay 链接，走与扫码一致的安全切换路径。
+        let isRelayURI = DSHRelayURL.isRelayPairingURI(trimmedAddress)
+        if isRelayURI || (URLComponents(string: trimmedAddress)?.queryItems?.contains(where: {
+            ($0.name == "pair" || $0.name == "token") && !($0.value ?? "").isEmpty
+        }) == true) {
             let ok = await switchConnection(scannedValue: trimmedAddress)
             if ok {
                 demo.isDemoMode = false
                 return (true, nil)
             }
-            return (false, L10n.t("配对链接连接失败，已保持原连接不变。请确认链接未过期且电脑服务正在运行。"))
+            if connection.activeProPaywall != nil {
+                return (false, nil)
+            }
+            let detail = connection.errorMessage
+            connection.errorMessage = nil
+            return (false, detail ?? L10n.t("配对链接连接失败，已保持原连接不变。请确认链接未过期且电脑服务正在运行。"))
         }
 
         let normalizedAddress: String
@@ -339,6 +357,24 @@ extension ConnectionModel {
             return (true, nil)
         }
         if connection.activeProPaywall != nil {
+            let retryAddress = trimmedAddress
+            let retryPin = trimmedPin
+            connection.pendingProAction = { [weak self] in
+                guard let self else { return }
+                Task { _ = await self.switchConnection(manualAddress: retryAddress, pin: retryPin) }
+            }
+            recordDiagnostic("命中 Pro 门禁，保持原连接 \(DSHURL.redactedAddress(previousAddress)) 不中断")
+            hostStore.pendingPairToken = nil
+            hostStore.pendingLoginToken = nil
+            connection.pin = ""
+            connection.serverAddress = previousAddress
+            connection.errorMessage = nil
+            connection.isConnected = wasConnected
+            if wasConnected && !wasDemo && !previousAddress.isEmpty {
+                _ = await restoreSavedSession(for: previousAddress)
+            } else if wasDemo {
+                demo.isDemoMode = true
+            }
             return (false, nil)
         }
 

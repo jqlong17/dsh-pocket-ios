@@ -43,6 +43,7 @@ struct SettingsNavRow: View {
                 .font(.body)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
+                .layoutPriority(1)
             Spacer(minLength: 8)
             if let badge, !badge.isEmpty {
                 Text(badge)

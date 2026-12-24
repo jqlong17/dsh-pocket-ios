@@ -6,6 +6,7 @@
 import { execFile } from 'node:child_process'
 import { tailscaleChildEnv } from '../dsh-auth.js'
 import { existsSync } from 'node:fs'
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { promisify } from 'node:util'
 import { homedir as osHomedir, hostname as osHostname } from 'node:os'
 import { join as joinPath } from 'node:path'
@@ -13,18 +14,56 @@ import { fileURLToPath } from 'node:url'
 import { selectLanIPv4 } from '../lan.js'
 import { CloudflareTunnel } from '../cloudflare.js'
 import { validateNamed } from '../cloudflare-named.js'
+import {
+  DEFAULT_RELAY_URL,
+  buildRelayPairingURI,
+  createRelayClient,
+  generateRelayCredentials,
+  normalizeRelayBaseURL
+} from '../relay.js'
 import { AcpClient, parseAcpCommandSpec } from './acp-client.js'
 import { createDesktopMirror } from './desktop-mirror.js'
 import { createAcpSessionStore } from './acp-session-store.js'
 import { createPocketBridgeServer } from './pocket-server.js'
 import {
   clearDaemonState,
+  fetchDaemonHealth,
   getAcpDaemonStatus,
   installAndStartDaemon,
   requestDaemonPairUrl,
   stopAcpDaemon,
   writeDaemonState
 } from './daemon.js'
+
+/** 独立持久化 ACP 专用 E2EE 中继配置（~/.pocket-acp-bridge/relay.json，0600），与 DSH Desktop 隔离。 */
+export async function readOrCreateAcpRelayConfig(stateDir, relayUrlOverride = null) {
+  const file = joinPath(stateDir, 'relay.json')
+  const desiredRelayUrl = relayUrlOverride
+    ? (normalizeRelayBaseURL(relayUrlOverride) || DEFAULT_RELAY_URL)
+    : null
+  try {
+    const raw = await readFile(file, 'utf8')
+    const parsed = JSON.parse(raw)
+    if (parsed?.roomId && parsed?.token && parsed?.key) {
+      const normalized = {
+        relayUrl: desiredRelayUrl || normalizeRelayBaseURL(parsed.relayUrl || DEFAULT_RELAY_URL) || DEFAULT_RELAY_URL,
+        roomId: String(parsed.roomId),
+        token: String(parsed.token),
+        key: String(parsed.key)
+      }
+      if (desiredRelayUrl && desiredRelayUrl !== parsed.relayUrl) {
+        await writeFile(file, JSON.stringify(normalized, null, 2), { mode: 0o600 })
+        await chmod(file, 0o600).catch(() => {})
+      }
+      return normalized
+    }
+  } catch { /* not created yet */ }
+  const created = generateRelayCredentials({ relayUrl: desiredRelayUrl || DEFAULT_RELAY_URL })
+  await mkdir(stateDir, { recursive: true })
+  await writeFile(file, JSON.stringify(created, null, 2), { mode: 0o600 })
+  await chmod(file, 0o600).catch(() => {})
+  return created
+}
 
 const execFileP = promisify(execFile)
 const ACP_SUBCOMMANDS = new Set(['stop', 'status', 'qr'])
@@ -63,6 +102,9 @@ export function parseAcpArgs(argv = []) {
     tailscalePort: 8444,
     cloudflare: false,
     cloudflareToken: process.env.POCKET_ACP_CLOUDFLARE_TOKEN || null,
+    relay: process.env.POCKET_ACP_NO_RELAY === '1' ? false : true,
+    relayPrimary: false,
+    relayUrl: process.env.POCKET_ACP_RELAY_URL || DEFAULT_RELAY_URL,
     name: process.env.POCKET_ACP_NAME || null,
     cwd: process.env.POCKET_ACP_CWD || process.cwd(),
     command: process.env.ACP_COMMAND || null,
@@ -87,6 +129,9 @@ export function parseAcpArgs(argv = []) {
     else if (a === '--tailscale-port') opts.tailscalePort = Number(argv[++i]) || 8444
     else if (a === '--cloudflare' || a === '--cf') opts.cloudflare = true
     else if (a === '--cloudflare-token' || a === '--cf-token') opts.cloudflareToken = String(argv[++i] || '')
+    else if (a === '--relay') { opts.relay = true; opts.relayPrimary = true }
+    else if (a === '--no-relay') { opts.relay = false; opts.relayPrimary = false }
+    else if (a === '--relay-url') opts.relayUrl = normalizeRelayBaseURL(String(argv[++i] || '')) || opts.relayUrl
     else if (a === '--name') opts.name = String(argv[++i] || '') || opts.name
     else if (a === '--cwd') opts.cwd = String(argv[++i] || opts.cwd)
     else if (a === '--cmd' || a === '--agent') opts.command = String(argv[++i] || '')
@@ -141,13 +186,16 @@ Gemini CLI、Antigravity 等）接入手机上的 DSH Pocket iOS。
 子命令:
   （省略）                      启动桥接服务（加 --daemon 后台常驻并开机自启，推荐）
   status                        查看后台服务运行状态、地址与日志路径
-  qr                            为正在运行的后台服务重新打印配对二维码
+  qr [--relay]                  为正在运行的后台服务重新打印配对二维码（加 --relay 出中继二维码）
   stop                          停止后台服务并取消开机自启
 
 选项:
   -d, --daemon                  后台常驻运行并设为开机自启（macOS 无需 sudo，出码后可关闭终端）
   -p, --port <端口>             本地监听端口（默认 ${DEFAULT_ACP_PORT}）
       --host <地址>             监听网卡（默认 0.0.0.0，支持同 Wi-Fi 局域网直连）
+      --relay                   以 Pocket 中继 (E2EE) 为主二维码（免 VPN；后台默认已常开保底）
+      --no-relay                关闭后台 Pocket 中继 (E2EE) 保底（纯内网/高隐私场景）
+      --relay-url <地址>        自定义中继服务器地址（默认 ${DEFAULT_RELAY_URL}）
       --tailscale               自动通过 Tailscale Serve 暴露 HTTPS（默认端口 8444，外出推荐）
       --tailscale-port <端口>   Tailscale HTTPS 端口（默认 8444）
       --cloudflare              启动 Cloudflare 临时隧道（零配置，重启地址会变）
@@ -175,7 +223,7 @@ Gemini CLI、Antigravity 等）接入手机上的 DSH Pocket iOS。
 `)
 }
 
-async function printPairBanner({ agentLabel, modeLabel, port, publicBase, pin, pairUrl, pngPath, noQr }) {
+async function printPairBanner({ agentLabel, modeLabel, port, publicBase, pin, pairUrl, relaySummary, pngPath, noQr }) {
   console.log('')
   console.log('  DSH Pocket iOS · ACP 多 Agent 桥接已就绪')
   console.log('  ' + '─'.repeat(54))
@@ -183,6 +231,9 @@ async function printPairBanner({ agentLabel, modeLabel, port, publicBase, pin, p
   console.log(`  连接方式  ${modeLabel}`)
   console.log(`  本地端口  127.0.0.1:${port}`)
   console.log(`  电脑地址  ${publicBase}`)
+  if (relaySummary) {
+    console.log(`  中继保底  ${relaySummary}`)
+  }
   console.log(`  访问密码  ${pin}`)
   console.log(`  配对链接  ${pairUrl}`)
   console.log('  ' + '─'.repeat(54))
@@ -237,6 +288,13 @@ export async function runAcpCommand(argv = []) {
       console.log(`  本地端口  127.0.0.1:${info.state.port ?? '—'}`)
       console.log(`  电脑地址  ${info.state.publicBase ?? '—'}`)
     }
+    const relay = info.health?.relay
+    if (relay) {
+      const rState = !relay.enabled
+        ? '已关闭（--no-relay）'
+        : (relay.state === 'connected' ? '在线 ✅' : (relay.state === 'error' ? `重连中 (${relay.error || 'error'})` : '连接中…'))
+      console.log(`  中继保底  ${rState}${relay.roomId ? ` · ${relay.relayUrl} (room=${relay.roomId})` : ''}`)
+    }
     console.log(`  日志文件  ${info.logPath}`)
     if (info.plistPath) console.log(`  自启配置  ${info.plistPath}`)
     console.log('  ' + '─'.repeat(54))
@@ -252,19 +310,27 @@ export async function runAcpCommand(argv = []) {
       process.exitCode = 1
       return
     }
-    const pairUrl = await requestDaemonPairUrl(info.state.port, info.state.publicBase)
+    const wantRelay = Boolean(opts.relayPrimary)
+    const pairUrl = await requestDaemonPairUrl(info.state.port, info.state.publicBase, { relay: wantRelay })
     if (!pairUrl) {
-      console.error('\n⚠️  生成配对链接失败，请检查后台日志：' + info.logPath + '\n')
+      console.error(wantRelay
+        ? '\n⚠️  生成中继配对链接失败（请确认服务未开启 --no-relay）：' + info.logPath + '\n'
+        : '\n⚠️  生成配对链接失败，请检查后台日志：' + info.logPath + '\n')
       process.exitCode = 1
       return
     }
+    const health = await fetchDaemonHealth(info.state.port)
+    const relaySummary = health?.relay?.enabled
+      ? `${health.relay.state === 'connected' ? '在线 ✅' : '连接中…'} · ${health.relay.relayUrl}`
+      : '已关闭'
     await printPairBanner({
       agentLabel: info.state.agentLabel || 'ACP Agent',
-      modeLabel: info.state.modeLabel || '后台常驻',
+      modeLabel: wantRelay ? 'Pocket 中继 (E2EE)' : (info.state.modeLabel || '后台常驻'),
       port: info.state.port,
-      publicBase: info.state.publicBase,
+      publicBase: wantRelay ? (health?.relay?.relayUrl || DEFAULT_RELAY_URL) : info.state.publicBase,
       pin: info.state.pin || '（见首次启动记录）',
       pairUrl,
+      relaySummary,
       pngPath: opts.pngPath,
       noQr: opts.noQr
     })
@@ -291,11 +357,12 @@ export async function runAcpCommand(argv = []) {
       const result = await installAndStartDaemon({ binPath, opts, stateDir })
       await printPairBanner({
         agentLabel: result.state.agentLabel || 'ACP Agent',
-        modeLabel: result.state.modeLabel || '局域网直连',
+        modeLabel: opts.relayPrimary ? 'Pocket 中继 (E2EE)' : (result.state.modeLabel || '局域网直连'),
         port: result.state.port,
-        publicBase: result.state.publicBase,
+        publicBase: opts.relayPrimary ? (opts.relayUrl || DEFAULT_RELAY_URL) : result.state.publicBase,
         pin: result.state.pin,
         pairUrl: result.pairUrl,
+        relaySummary: opts.relay === false ? '已关闭（--no-relay）' : `${opts.relayUrl || DEFAULT_RELAY_URL}（后台常开，支持 acp qr --relay）`,
         pngPath: opts.pngPath,
         noQr: opts.noQr
       })
@@ -306,6 +373,7 @@ export async function runAcpCommand(argv = []) {
       console.log(`  日志文件：${result.logPath}`)
       console.log('  常用管理：')
       console.log('    重新出码  npx dsh-pocket-ios@latest acp qr')
+      console.log('    中继出码  npx dsh-pocket-ios@latest acp qr --relay')
       console.log('    查看状态  npx dsh-pocket-ios@latest acp status')
       console.log('    停止服务  npx dsh-pocket-ios@latest acp stop')
       console.log('')
@@ -355,6 +423,36 @@ export async function runAcpCommand(argv = []) {
     return
   }
 
+  // Pocket E2EE 中继后台保底（默认开启；独立配置 ~/.pocket-acp-bridge/relay.json）
+  let relayCfg = null
+  let relayClient = null
+  const getRelayStatus = () => {
+    if (opts.relay === false) {
+      return { enabled: false, state: 'disabled', relayUrl: opts.relayUrl, roomId: null, clientOnline: false, clientCount: 0, error: null }
+    }
+    const st = relayClient ? relayClient.status() : null
+    return {
+      enabled: true,
+      state: st?.state ?? 'connecting',
+      relayUrl: st?.relayUrl ?? relayCfg?.relayUrl ?? opts.relayUrl,
+      roomId: st?.roomId ?? relayCfg?.roomId ?? null,
+      clientOnline: Boolean(st?.clientOnline),
+      clientCount: Number(st?.clientCount ?? 0),
+      error: st?.error ?? null
+    }
+  }
+  const buildRelayPairUrl = (pairToken) => {
+    if (opts.relay === false || !relayCfg) return null
+    return buildRelayPairingURI({
+      relayUrl: relayCfg.relayUrl,
+      roomId: relayCfg.roomId,
+      token: relayCfg.token,
+      key: relayCfg.key,
+      pairToken,
+      name: resolvedMachineName
+    })
+  }
+
   // 尝试端口绑定（被占用时自动顺延空闲端口）
   let server
   try {
@@ -363,7 +461,9 @@ export async function runAcpCommand(argv = []) {
       port: opts.port,
       machineName: resolvedMachineName,
       sessions,
-      logger
+      logger,
+      getRelayStatus,
+      buildRelayPairUrl
     })
   } catch (err) {
     if (err?.code === 'EADDRINUSE') {
@@ -372,10 +472,30 @@ export async function runAcpCommand(argv = []) {
         port: 0,
         machineName: resolvedMachineName,
         sessions,
-        logger
+        logger,
+        getRelayStatus,
+        buildRelayPairUrl
       })
     } else {
       throw err
+    }
+  }
+
+  if (opts.relay !== false) {
+    try {
+      relayCfg = await readOrCreateAcpRelayConfig(stateDir, opts.relayUrl)
+      relayClient = createRelayClient({
+        relayUrl: relayCfg.relayUrl,
+        roomId: relayCfg.roomId,
+        token: relayCfg.token,
+        key: relayCfg.key,
+        localBaseUrl: `http://127.0.0.1:${server.port}`,
+        log: (msg) => logger.emit('INFO', 'acp.relay', 'log', msg)
+      })
+      relayClient.start()
+      logger.emit('INFO', 'acp.relay', 'started', `room=${relayCfg.roomId} relay=${relayCfg.relayUrl}`)
+    } catch (err) {
+      logger.emit('WARN', 'acp.relay', 'start_failed', String(err?.message ?? err))
     }
   }
 
@@ -452,24 +572,34 @@ export async function runAcpCommand(argv = []) {
     modeLabel,
     agentLabel,
     pin: server.pin,
+    relayEnabled: opts.relay !== false,
+    relayRoomId: relayCfg?.roomId ?? null,
     startedAt: Date.now()
   }).catch(() => {})
 
   const pair = server.createPairToken(publicBase)
+  const displayPairUrl = opts.relayPrimary ? (buildRelayPairUrl(pair.pairToken) || pair.url) : pair.url
+  const displayModeLabel = opts.relayPrimary ? 'Pocket 中继 (E2EE)' : modeLabel
+  const displayPublicBase = opts.relayPrimary ? (relayCfg?.relayUrl || opts.relayUrl) : publicBase
+  const relaySummary = opts.relay === false
+    ? '已关闭（--no-relay）'
+    : `${relayCfg?.relayUrl || opts.relayUrl}（后台常开，可用 acp qr --relay 出码）`
 
   await printPairBanner({
     agentLabel,
-    modeLabel,
+    modeLabel: displayModeLabel,
     port: server.port,
-    publicBase,
+    publicBase: displayPublicBase,
     pin: server.pin,
-    pairUrl: pair.url,
+    pairUrl: displayPairUrl,
+    relaySummary,
     pngPath: opts.pngPath,
     noQr: opts.noQr
   })
 
   console.log('')
   console.log('  全部连接方式命令（加 --daemon 可后台常驻并开机自启，关终端不断连）：')
+  console.log('    Pocket 中继  npx dsh-pocket-ios@latest acp --relay --daemon')
   console.log('    局域网       npx dsh-pocket-ios@latest acp --daemon')
   console.log('    Tailscale    npx dsh-pocket-ios@latest acp --tailscale --daemon')
   console.log('    Cloudflare   npx dsh-pocket-ios@latest acp --cloudflare --daemon')
@@ -482,6 +612,7 @@ export async function runAcpCommand(argv = []) {
     const stop = () => {
       void Promise.allSettled([
         clearDaemonState(stateDir, process.pid),
+        relayClient ? Promise.resolve(relayClient.stop()) : Promise.resolve(),
         cfTunnel ? cfTunnel.stop() : Promise.resolve(),
         server.close(),
         acpClient.close()

@@ -256,6 +256,13 @@ extension ConnectionModel {
             }
             Task { await conversation.coordinator?.setExpectingActivity(false) }
             if !historical {
+                ReviewPromptStore.shared.recordCompletedTurn(
+                    isDemoMode: demo.isDemoMode,
+                    hadFailure: failure != nil
+                )
+                if !demo.isDemoMode, failure == nil {
+                    reviewPromptCandidateTick &+= 1
+                }
                 drainNextQueuedMessageIfNeeded(forSessionId: conversation.sessionId,
                                                triggerTurnEndSequence: sequence)
             }

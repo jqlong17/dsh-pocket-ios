@@ -58,6 +58,14 @@ final class URLBuildingTests: XCTestCase {
     func testNormalizedStoredAddressCleansLegacyAndRejectsGarbage() {
         XCTAssertEqual(DSHURL.normalizedStoredAddress("  192.168.1.10:3081/  "), "http://192.168.1.10:3081")
         XCTAssertEqual(DSHURL.normalizedStoredAddress("wss://host.ts.net:8444/?token=SECRET"), "https://host.ts.net:8444")
+        XCTAssertEqual(
+            DSHURL.normalizedStoredAddress("  dsh-relay://relay.pobbot.com/_ieNNO1Y6sKUlPbXl6CKOYg_  "),
+            "dsh-relay://relay.pobbot.com/_ieNNO1Y6sKUlPbXl6CKOYg_"
+        )
+        XCTAssertEqual(
+            DSHURL.normalizedBase("dsh-relay://relay.pobbot.com/_ieNNO1Y6sKUlPbXl6CKOYg_")?.absoluteString,
+            "dsh-relay://relay.pobbot.com/_ieNNO1Y6sKUlPbXl6CKOYg_"
+        )
         XCTAssertNil(DSHURL.normalizedStoredAddress(nil))
         XCTAssertNil(DSHURL.normalizedStoredAddress(""))
         XCTAssertNil(DSHURL.normalizedStoredAddress("   "))

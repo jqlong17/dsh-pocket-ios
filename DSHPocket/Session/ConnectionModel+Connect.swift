@@ -1,18 +1,7 @@
 // 连接、诊断和引用
 
 import SwiftUI
-import Security
 import DSHKit
-import VisionKit
-import AVFoundation
-import Observation
-import PhotosUI
-import UIKit
-import Photos
-import os
-import AudioToolbox
-import ImageIO
-import UserNotifications
 
 extension ConnectionModel {
 
@@ -33,6 +22,21 @@ extension ConnectionModel {
     @MainActor
     @discardableResult
     func useScannedAddress(_ value: String) -> Bool {
+        // Pocket Relay (E2EE) WebSocket pairing URI: dsh-pocket://relay?relay=...&room=...&token=...&key=...
+        if let relayPairing = DSHRelayPairingURI.parse(value) {
+            let canonical = relayPairing.config.canonicalAddress
+            let alreadyPersisted = hostStore.hosts.contains { host in
+                host.endpoints.contains { $0.address == canonical }
+            }
+            hostStore.pendingUnpersistedRelayAddress = alreadyPersisted ? nil : canonical
+            RelayConnectionManager.shared.activate(config: relayPairing.config)
+            hostStore.pendingPairToken = relayPairing.pairToken
+            connection.pin = ""
+            connection.serverAddress = canonical
+            connection.errorMessage = nil
+            connection.addressNeedsRescan = false
+            return true
+        }
         let normalizedInput = DSHURL.normalizedBase(value)?.absoluteString ?? value
         guard var components = URLComponents(string: normalizedInput),
             let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
@@ -75,25 +79,40 @@ extension ConnectionModel {
     @MainActor
     func switchConnection(scannedValue: String) async -> Bool {
         let previous = connection.serverAddress
+        let wasConnected = connection.isConnected
         guard useScannedAddress(scannedValue) else { return false }
         let target = connection.serverAddress
         guard target != previous else {
             // 扫到的就是当前这台：当作「重新认证」，直接连一次。
             await connect()
-            return connection.isConnected
+            return connection.isConnected && connection.errorMessage == nil
         }
 
         recordDiagnostic("扫码切换：\(DSHURL.redactedAddress(previous)) → \(DSHURL.redactedAddress(target))")
+        connection.isConnected = false
+        hostStore.connectRollback = (previous, wasConnected)
         await connect()
-        if connection.isConnected { return true }
+        if connection.activeProPaywall != nil {
+            hostStore.pendingPairToken = nil
+            hostStore.pendingLoginToken = nil
+            connection.serverAddress = previous
+            connection.isConnected = wasConnected
+            connection.errorMessage = nil
+            return false
+        }
+        if connection.isConnected && connection.serverAddress == target { return true }
 
-        // 失败：回滚。pending token 属于目标机器，清掉，否则会拿去对原机器认证。
+        // 失败：保留目标连接的真实报错文案（例如 Tailscale 未开启），并确保连接态安全回滚到原主机。
+        let failureReason = connection.errorMessage
         recordDiagnostic("扫码切换失败，回滚到 \(DSHURL.redactedAddress(previous))")
         hostStore.pendingPairToken = nil
         hostStore.pendingLoginToken = nil
         connection.serverAddress = previous
-        connection.errorMessage = nil
-        await connect()
+        if wasConnected && !connection.isConnected {
+            connection.errorMessage = nil
+            await connect()
+        }
+        connection.errorMessage = failureReason
         return false
     }
 
@@ -109,6 +128,8 @@ extension ConnectionModel {
             sessionStore.sessions = try await fetchSessions()
             connection.isConnected = true
             connection.errorMessage = nil
+            hostStore.connectRollback = nil
+            persistConnectedState()
             // 恢复成功后补一次机器名：分组依赖它，这条路径以前从不学习，
             // 于是「不打开设置就永远不合组」（2026-11-25 实测）。
             Task { @MainActor in
@@ -127,6 +148,8 @@ extension ConnectionModel {
                 sessionStore.sessions = try await fetchSessions()
                 connection.isConnected = true
                 connection.errorMessage = nil
+                hostStore.connectRollback = nil
+                persistConnectedState()
                 recordDiagnostic("设备凭证换票恢复：\(DSHURL.redactedAddress(address))")
                 return true
             } catch {
@@ -146,7 +169,9 @@ extension ConnectionModel {
         connection.currentServiceKind = nil
         // 扫码/输入地址会先把 serverAddress 改成新地址。失败时必须回滚，
         // 否则界面会出现「已连接 + 新地址」这种假状态，掩盖了没连上的事实。
-        hostStore.connectRollback = (connection.serverAddress, connection.isConnected)
+        if hostStore.connectRollback == nil {
+            hostStore.connectRollback = (connection.serverAddress, connection.isConnected)
+        }
         let url: URL
         do {
             url = try Self.serverURL(from: connection.serverAddress)
@@ -162,26 +187,20 @@ extension ConnectionModel {
             return
         }
         recordDiagnostic("开始连接：\(DSHURL.redacted(url))")
-        // 服务身份优先：先握手拿 instanceId 与 kind（dsh / acp），用于凭证隔离及 Pro 权益门禁。
-        let serviceIdentity = await fetchServiceIdentity(at: url)
-        connection.currentServiceKind = serviceIdentity.kind
-        if let instanceId = serviceIdentity.instanceId {
-            hostStore.currentInstanceId = instanceId
-            ConnectionVault.recordInstanceId(instanceId, for: connection.serverAddress)
-        }
-        // Pro 门禁 ①：ACP 多 Agent 桥接属于 Pro 能力。
-        if !demo.isDemoMode, !ProEntitlementStore.shared.isPro, serviceIdentity.kind == "acp" {
-            rollbackFailedProAttempt()
-            presentProPaywall(.acpBridge)
+        connection.isConnecting = true
+        defer { connection.isConnecting = false }
+        // Relay fast-path: connect over E2EE WebSocket relay (pair token optional when already authenticated).
+        if DSHRelayURL.isRelayAddress(connection.serverAddress) {
+            await connectViaRelay()
             return
         }
-        // Pro 门禁 ②：第 2 台及以上主机属于 Pro 能力（同一台电脑换路由/重配对不受影响）。
-        if !demo.isDemoMode, !ProEntitlementStore.shared.isPro,
-           wouldExceedFreeHostLimit(targetAddress: connection.serverAddress, targetInstanceId: serviceIdentity.instanceId) {
-            rollbackFailedProAttempt()
-            presentProPaywall(.multiHost)
-            return
-        }
+        // 服务身份优先：先探测可达性并拿 instanceId/kind/machineName；网络不可达直接报错，绝不误弹付费墙。
+        let identityFetch = await probeServiceIdentity(at: url)
+        guard handleServiceIdentityAndProGates(
+            identityFetch,
+            targetAddress: connection.serverAddress,
+            fallbackError: URLError(.cannotConnectToHost)
+        ) else { return }
         // 一次性配对：扫码即登录，不需要密码。
         var pairToken = hostStore.pendingPairToken
         if pairToken == nil,
@@ -235,13 +254,9 @@ extension ConnectionModel {
             recordDiagnostic("配对登录成功：会话 \(sessionStore.sessions.count) 个")
             return
             } catch {
-            // 配对分支的失败不只是「二维码过期」：超时、断网也会落到这里。
-            // 以前一律说二维码失效，会把网络问题误报成需要重新配对，所以交给分型判断。
-            let failure = ConnectFailureMessage(error: error, context: .pairing)
-            connection.addressNeedsRescan = failure.needsRescan
-            connection.errorMessage = failure.text
-            recordDiagnostic("配对登录失败 [\(failure.kind.label)]：\(ConnectFailureMessage.diagnosticText(error))")
-            return
+                // 配对分支的失败不只是「二维码过期」：超时、断网也会落到这里，统一走分型与回滚。
+                applyConnectError(error, context: .pairing)
+                return
             }
         }
         if let token = hostStore.pendingLoginToken {
@@ -291,8 +306,6 @@ extension ConnectionModel {
             recordDiagnostic("密码格式无效（长度 \(connection.pin.count)），未发起请求")
             return
         }
-        connection.isConnecting = true
-        defer { connection.isConnecting = false }
         // 登录请求需要跟随 302 回到 `/?dsh-pocket-auth=1`，代理会借此完成 dsh web 的
         // 启动 token 握手并写入 dsh-auth cookie；因此必须跟随重定向，只是要记录是否发生过。
         let recorder = LoginRedirectRecorder()
@@ -389,6 +402,9 @@ extension ConnectionModel {
 
     static func serverURL(from rawValue: String) throws -> URL {
         let value = normalizedAddress(rawValue)
+        if DSHRelayURL.isRelayAddress(value), let relayURL = URL(string: value) {
+            return relayURL
+        }
         guard !value.isEmpty,
             let components = URLComponents(string: value),
             let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
@@ -457,6 +473,7 @@ extension ConnectionModel {
     /// 所以只允许从这一处写——两条成功路径（扫码配对 / 密码登录）都调它。
     @MainActor
     func persistConnectedState() {
+        hostStore.pendingUnpersistedRelayAddress = nil
         // 连上后核对「是不是配对时那台实例」：同一台机器可能跑多个 DSH，
         // 端口被占用时旧地址会指向另一个实例（Issue #1）。不阻断当前 UI，异步核对。
         Task { @MainActor in await verifyInstanceIdentity() }
@@ -466,7 +483,12 @@ extension ConnectionModel {
             // Keychain 供重装后恢复（沙盒会清，Keychain 不会）。
             ConnectionVault.saveAddress(normalized)
         }
-        if let url = try? Self.serverURL(from: connection.serverAddress) {
+        if DSHRelayURL.isRelayAddress(connection.serverAddress) {
+            let addr = connection.serverAddress
+            if let session = RelayConnectionManager.shared.session(for: addr) {
+                Task { if let tok = await session.deviceToken() { ConnectionVault.saveDeviceToken(tok, for: addr) } }
+            }
+        } else if let url = try? Self.serverURL(from: connection.serverAddress) {
             ConnectionVault.saveAuthCookies(from: url, address: connection.serverAddress)
             ConnectionVault.saveDeviceToken(from: url, address: connection.serverAddress)
         }

@@ -20,6 +20,52 @@ public enum HostMerge {
         return buckets.values.filter { $0.count >= 2 }.map { $0.sorted() }.sorted { $0[0] < $1[0] }
     }
 
+    /// 按完整主机描述查找重复分组（支持存量无 `instanceId` 主机与同机同类型有 `instanceId` 主机安全合并）。
+    ///
+    /// 规则：
+    /// 1. `instanceId` 相同的必定归为一组；
+    /// 2. 两个不同的非空 `instanceId` 永不合并（同机多实例隔离）；
+    /// 3. 缺失 `instanceId` 但有 `machineName` 的存量主机，若同 `(isAcp, machineName)` 下
+    ///    至多存在 1 个唯一 `instanceId`，则并入该组；若存在 ≥2 个不同 `instanceId`（归属歧义），
+    ///    不向任何已知 `instanceId` 组合并。
+    public static func duplicateGroups(hosts: [HostRegistryPolicy.HostDescriptor]) -> [[Int]] {
+        var idBuckets: [String: [Int]] = [:]
+        var machineToIds: [String: Set<String>] = [:]
+        var legacyByMachine: [String: [Int]] = [:]
+
+        func machineBucketKey(isAcp: Bool, machineName: String?) -> String? {
+            guard let name = MachineNamePolicy.resolve(header: machineName)?.lowercased() else { return nil }
+            return "\(isAcp ? "acp" : "dsh")::\(name)"
+        }
+
+        for (index, host) in hosts.enumerated() {
+            let iid = InstanceIdentity.normalize(header: host.instanceId)
+            let mKey = machineBucketKey(isAcp: host.isAcp, machineName: host.machineName)
+            if let iid {
+                idBuckets[iid, default: []].append(index)
+                if let mKey {
+                    machineToIds[mKey, default: []].insert(iid)
+                }
+            } else if let mKey {
+                legacyByMachine[mKey, default: []].append(index)
+            }
+        }
+
+        var remainingLegacy: [[Int]] = []
+        for (mKey, indices) in legacyByMachine {
+            let matchingIds = machineToIds[mKey] ?? []
+            if matchingIds.count == 1, let singleId = matchingIds.first {
+                idBuckets[singleId, default: []].append(contentsOf: indices)
+            } else if indices.count >= 2 {
+                remainingLegacy.append(indices.sorted())
+            }
+        }
+
+        var groups = idBuckets.values.filter { $0.count >= 2 }.map { $0.sorted() }
+        groups.append(contentsOf: remainingLegacy)
+        return groups.sorted { $0[0] < $1[0] }
+    }
+
     /// 合并后保留哪一台：优先当前连接的那台，否则最近使用的那台。
     public static func keeper(in group: [Int], currentIndex: Int?, lastUsedAt: [Double]) -> Int {
         if let currentIndex, group.contains(currentIndex) { return currentIndex }

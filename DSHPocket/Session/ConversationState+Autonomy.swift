@@ -62,19 +62,34 @@ extension ConversationState {
     }
 
     @MainActor
-    func handleMessageLongPress(at windowPoint: CGPoint, recordDiagnostic: (String) -> Void) {
-        guard let hit = messageFrames.first(where: { $0.value.contains(windowPoint) }) else { return }
-        guard selectingMessageId != hit.key else { return }
-        messagePressPoint = CGPoint(x: windowPoint.x - hit.value.minX,
-                                    y: windowPoint.y - hit.value.minY)
+    func handleMessageLongPress(
+        at windowPoint: CGPoint,
+        rowID: String? = nil,
+        rowWindowFrame: CGRect? = nil,
+        recordDiagnostic: (String) -> Void
+    ) {
+        let hitId: String
+        let hitFrame: CGRect
+        if let rowID, messages.contains(where: { $0.id == rowID }) {
+            hitId = rowID
+            hitFrame = rowWindowFrame ?? messageFrames[rowID] ?? CGRect(origin: windowPoint, size: .zero)
+        } else if let hit = messageFrames.first(where: { $0.value.contains(windowPoint) }) {
+            hitId = hit.key
+            hitFrame = hit.value
+        } else {
+            return
+        }
+        guard selectingMessageId != hitId else { return }
+        messagePressPoint = CGPoint(x: max(0, windowPoint.x - hitFrame.minX),
+                                    y: max(0, windowPoint.y - hitFrame.minY))
         messagePressWindowPoint = windowPoint
-        messageRenderedHeight = hit.value.height
-        messageSelectionRawOffset = rawOffset(forMessage: hit.key, windowPoint: windowPoint, recordDiagnostic: recordDiagnostic)
-        pendingPressMessageId = hit.key
-        beginMessageSelection(hit.key)
+        messageRenderedHeight = hitFrame.height
+        messageSelectionRawOffset = rawOffset(forMessage: hitId, windowPoint: windowPoint, recordDiagnostic: recordDiagnostic)
+        pendingPressMessageId = hitId
+        beginMessageSelection(hitId)
         let offsetText = messageSelectionRawOffset.map { "\($0)" } ?? "nil"
-        let total = messages.first(where: { $0.id == hit.key })?.text.count ?? 0
-        let runs = messageRunFrames[hit.key]?.count ?? -1
+        let total = messages.first(where: { $0.id == hitId })?.text.count ?? 0
+        let runs = messageRunFrames[hitId]?.count ?? -1
         recordDiagnostic("长按消息进入选择：y=\(Int(messagePressPoint?.y ?? 0))/h\(Int(messageRenderedHeight)) offset=\(offsetText)/\(total) runs=\(runs)")
     }
 

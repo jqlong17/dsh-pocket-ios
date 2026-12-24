@@ -38,7 +38,7 @@ enum PluginMobileAPI {
         var errorDescription: String? {
             switch self {
             case .notAuthenticated: return L10n.t("需要先连接到电脑")
-            case .badResponse(let code): return L10n.t("电脑没有响应（HTTP \(code)）")
+            case .badResponse(let code): return L10n.tf("电脑没有响应（HTTP %d）", code)
             case .empty: return L10n.t("这台电脑上没有支持手机端的插件")
             case .noAggregator(let detail): return detail
             }

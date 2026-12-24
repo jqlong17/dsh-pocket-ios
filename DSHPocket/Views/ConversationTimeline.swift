@@ -1,6 +1,12 @@
 import DSHKit
 import SwiftUI
 
+struct MessageImageGalleryPresentation: Identifiable {
+    let id = UUID()
+    let entries: [FullscreenEntry]
+    let startIndex: Int
+}
+
 struct TimelineRowItem: TimelineRow {
     enum Kind {
         case message(PocketMessage, isCompact: Bool)
@@ -26,9 +32,9 @@ extension ConversationView {
                        model: model,
                        isCompact: isCompact,
                        containerWidth: containerWidth,
-                       onLinkTap: { activeLinkURL = $0 })
+                       onLinkTap: { handleMessageLinkTap($0, in: message) })
                 .environment(\.openURL, OpenURLAction { url in
-                    activeLinkURL = url
+                    handleMessageLinkTap(url, in: message)
                     return .handled
                 })
         case .group(let group, let expanded, let loading):

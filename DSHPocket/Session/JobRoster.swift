@@ -22,13 +22,14 @@ final class JobRoster {
     ///   - sessionId: 订阅哪个会话的任务名单。
     ///   - onRows: 每次收到整份名单时回调（主线程），由调用方写入会话状态。
     @MainActor
-    func start(sessionId: String, socketURL: URL,
+    func start(sessionId: String,
+               connectSocket: @escaping @Sendable () async throws -> DSHWebSocketConnection,
                onRows: @escaping @MainActor ([PocketJob]) -> Void) {
         if subscribedSessionId == sessionId, task != nil { return }
         stop()
         subscribedSessionId = sessionId
         task = Task { [weak self] in
-            await self?.run(sessionId: sessionId, socketURL: socketURL, onRows: onRows)
+            await self?.run(sessionId: sessionId, connectSocket: connectSocket, onRows: onRows)
         }
     }
 
@@ -39,37 +40,35 @@ final class JobRoster {
         subscribedSessionId = nil
     }
 
-    private func run(sessionId: String, socketURL: URL,
+    private func run(sessionId: String,
+                     connectSocket: @escaping @Sendable () async throws -> DSHWebSocketConnection,
                      onRows: @escaping @MainActor ([PocketJob]) -> Void) async {
         var retryDelay: Duration = .seconds(2)
         while !Task.isCancelled {
-            let socket = URLSession.shared.webSocketTask(with: socketURL)
-            socket.resume()
+            var activeSocket: DSHWebSocketConnection?
             let streamId = UUID().uuidString
             let open = StreamOpen(type: "open", streamId: streamId, endpoint: "job/list",
                                   payload: ["args": ["request": ["sessionId": sessionId]]])
             do {
+                let socket = try await connectSocket()
+                activeSocket = socket
                 let data = try JSONEncoder().encode(open)
                 guard let text = String(data: data, encoding: .utf8) else {
                     throw ConnectionError.invalidPayload
                 }
-                try await socket.send(.string(text))
+                try await socket.send(text: text)
                 while !Task.isCancelled {
-                    let message = try await socket.receive()
-                    guard let frameData: Data = {
-                        if case .string(let s) = message { return s.data(using: .utf8) }
-                        if case .data(let d) = message { return d }
-                        return nil
-                    }() else { continue }
+                    let frameData = try await socket.receive()
                     guard let object = try JSONSerialization.jsonObject(with: frameData) as? [String: Any],
                           let value = StreamFrames.itemValue(object, streamId: streamId),
                           let rows = DSHJobRoster.rows(fromValue: value) else { continue }
                     let next = rows.map(PocketJob.init(row:))
                     await MainActor.run { onRows(next) }
                 }
+                socket.cancel()
             } catch {
+                activeSocket?.cancel()
                 if Task.isCancelled { break }
-                socket.cancel(with: .goingAway, reason: nil)
                 do { try await Task.sleep(for: retryDelay) } catch { break }
                 retryDelay = min(retryDelay * 2, .seconds(20))
             }

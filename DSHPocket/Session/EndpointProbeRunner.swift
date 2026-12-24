@@ -156,6 +156,10 @@ final class EndpointProbeRunner {
     /// 按策略探测一条地址。失败一律返回 `.unreachable`，不抛错——
     /// 这是展示用数据，不该让调用方处理异常分支。
     private static func probe(address: String, strategy: ProbeStrategy) async -> (HealthState, String?) {
+        if DSHRelayURL.isRelayAddress(address) {
+            guard strategy != .none else { return (.unreachable, "离线") }
+            return await probeRelay(address: address)
+        }
         guard let url = URL(string: address), let host = url.host else {
             return (.unreachable, "地址解析失败")
         }
@@ -169,6 +173,28 @@ final class EndpointProbeRunner {
                     reachable ? nil : "TCP \(host):\(port) 连接失败")
         case .none:
             return (.unreachable, "离线")
+        }
+    }
+
+    /// 通过 E2EE 中继发送轻量 `whoami` 探测端到端连通性与往返时延（同时验证中继与远端 Mac 在线）。
+    private static func probeRelay(address: String) async -> (HealthState, String?) {
+        guard let relaySession = RelayConnectionManager.shared.session(for: address) else {
+            return (.unreachable, "未找到中继配置")
+        }
+        let started = Date()
+        do {
+            let (_, http) = try await relaySession.sendHTTP(
+                method: "GET",
+                path: "/dsh-pocket-ios/whoami",
+                headers: [:],
+                body: nil,
+                timeout: httpTimeout
+            )
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
+            let state = ConnectionHealthPolicy.summarizeHTTP(statusCode: http.statusCode, rttMs: ms)
+            return (state, state == .unreachable ? "HTTP \(http.statusCode)" : nil)
+        } catch {
+            return (.unreachable, error.localizedDescription)
         }
     }
 

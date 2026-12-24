@@ -73,4 +73,20 @@ final class SessionTimestampLabelTests: XCTestCase {
         let label = make(ms(2026, 12, 2, 14, 5), now: now)
         XCTAssertFalse(label.contains("1970"), "把毫秒当秒会得到 1970：\(label)")
     }
+
+    // 回归：演示模式曾用 Date().timeIntervalSince1970（秒）构造 updatedAt，导致列表全显示 1970年1月22日
+    func testDemoSessionTimestampsAreMillisecondsAndNeverShow1970() {
+        let oneMinuteAgo = DemoModePolicy.sessionUpdatedAtMilliseconds(now: now, secondsAgo: 60)
+        let oneDayAgo = DemoModePolicy.sessionUpdatedAtMilliseconds(now: now, secondsAgo: 86_400)
+        let twoDaysAgo = DemoModePolicy.sessionUpdatedAtMilliseconds(now: now, secondsAgo: 172_800)
+
+        let todayText = make(oneMinuteAgo, now: now)
+        let yesterdayText = make(oneDayAgo, now: now)
+        let olderText = make(twoDaysAgo, now: now)
+
+        XCTAssertTrue(todayText.hasPrefix("今天 "), "1 分钟前的演示会话应显示今天：\(todayText)")
+        XCTAssertTrue(yesterdayText.hasPrefix("昨天 "), "1 天前的演示会话应显示昨天：\(yesterdayText)")
+        XCTAssertFalse(olderText.contains("1970"), "2 天前的演示会话绝不能显示 1970：\(olderText)")
+        XCTAssertTrue(olderText.contains("11月30日"), "2026-12-02 往前 2 天应为 11月30日：\(olderText)")
+    }
 }

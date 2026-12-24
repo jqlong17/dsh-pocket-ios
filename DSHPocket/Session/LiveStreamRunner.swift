@@ -32,10 +32,21 @@ extension ConnectionModel {
                 break
             }
             liveConnection = .connecting
-            let socket = URLSession.shared.webSocketTask(with: socketURL)
-            socket.maximumMessageSize = DSHURLSessionWebSocketTransport.defaultMaximumMessageSize
-            socket.resume()
-            recordDiagnostic("实时连接：发起连接")
+            let isRelay = DSHRelayURL.isRelayAddress(connection.serverAddress)
+            let relaySocket: DSHWebSocketConnection? = isRelay
+                ? try? await RelayConnectionManager.shared.session(for: connection.serverAddress)?.openWebSocket(path: "/api/remote.mux")
+                : nil
+            if isRelay && relaySocket == nil {
+                liveConnection = .reconnecting(attempt: retryCount)
+                retryCount += 1
+                try? await Task.sleep(for: retryDelay)
+                retryDelay = LiveStreamPolicy.nextReconnectDelay(after: retryDelay)
+                continue
+            }
+            let directSocket: URLSessionWebSocketTask? = relaySocket == nil ? URLSession.shared.webSocketTask(with: socketURL) : nil
+            directSocket?.maximumMessageSize = DSHURLSessionWebSocketTransport.defaultMaximumMessageSize
+            directSocket?.resume()
+            recordDiagnostic(relaySocket != nil ? "实时连接（E2EE 中继）：发起连接" : "实时连接：发起连接")
             pocketLogger.info("follow connecting session=\(sessionId) url=\(socketURL.absoluteString)")
             let streamId = UUID().uuidString
             let open = StreamOpen(type: "open", streamId: streamId, endpoint: "session/follow",
@@ -48,22 +59,37 @@ extension ConnectionModel {
                 guard let text = String(data: data, encoding: .utf8) else {
                     throw ConnectionError.invalidPayload
                 }
-                try await socket.send(.string(text))
+                if let relaySocket {
+                    try await relaySocket.send(text: text)
+                } else if let directSocket {
+                    try await directSocket.send(.string(text))
+                }
                 let heartbeat = Task {
                     while !Task.isCancelled {
                         do {
                             try await Task.sleep(for: LiveStreamPolicy.heartbeatInterval)
-                            try await Self.sendPing(socket)
+                            if let directSocket {
+                                try await Self.sendPing(directSocket)
+                            }
                         } catch {
-                            if !Task.isCancelled { socket.cancel(with: .abnormalClosure, reason: nil) }
+                            if !Task.isCancelled {
+                                relaySocket?.cancel()
+                                directSocket?.cancel(with: .abnormalClosure, reason: nil)
+                            }
                             return
                         }
                     }
                 }
                 defer { heartbeat.cancel() }
                 while !Task.isCancelled {
-                    let frame = try await Self.receiveFrame(socket: socket,
-                                                            isTurnRunning: isTurnRunning)
+                    let frame: Data
+                    if let relaySocket {
+                        frame = try await relaySocket.receive()
+                    } else if let directSocket {
+                        frame = try await Self.receiveFrame(socket: directSocket, isTurnRunning: isTurnRunning)
+                    } else {
+                        break
+                    }
                     guard let object = try? JSONSerialization.jsonObject(with: frame) as? [String: Any],
                           let value = StreamFrames.itemValue(object, streamId: streamId) else {
                         NSLog("DSH_DIAG ignored frame type=%@ streamMatch=%@",
@@ -83,7 +109,8 @@ extension ConnectionModel {
                 }
                 if !Task.isCancelled { throw ConnectionError.remote("实时连接已结束") }
             } catch {
-                socket.cancel(with: .goingAway, reason: nil)
+                relaySocket?.cancel()
+                directSocket?.cancel(with: .goingAway, reason: nil)
                 guard !Task.isCancelled else { break }
                 liveConnection = .reconnecting(attempt: retryCount)
                 if (error as? URLError)?.code == .cancelled { return }

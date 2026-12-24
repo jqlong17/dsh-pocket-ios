@@ -416,9 +416,12 @@ struct SelectableMessageText: UIViewRepresentable {
                     .foregroundColor: palette.link,
                     .underlineStyle: NSUnderlineStyle.single.rawValue
                 ]
-                if let rawDest = group(8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   let url = URL(string: rawDest) {
-                    attrs[.link] = url
+                if let rawDest = group(8).map(MarkdownImageDestination.unwrap), !rawDest.isEmpty {
+                    let parsedURL = URL(string: rawDest)
+                        ?? rawDest.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:))
+                    if let parsedURL {
+                        attrs[.link] = parsedURL
+                    }
                 }
                 output.append(NSAttributedString(string: label, attributes: attrs))
             }

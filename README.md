@@ -119,9 +119,9 @@ dsh plugin add dsh-pocket-ios
 - **临时地址（零配置）**：电脑选「Cloudflare」，首次自动下载 `cloudflared` 并开隧道，扫码即连（重启地址会变）。
 - **固定域名（推荐长期使用）**：在面板切换到「固定域名」，填入 Cloudflare 域名与 Zero Trust Tunnel Token（将域名指向 `http://127.0.0.1:3091`），重启地址不变、无 429 限流。
 
-## 连接 Google Antigravity（ACP 桥接）
+## 连接 Claude Code / Codex / Antigravity（通用 ACP 桥接）
 
-除 DSH 外，也支持直连电脑上的 **Google Antigravity（`agy acp`）** 及其他兼容 ACP 协议的 AI 助手（默认端口 `3098`，与 DSH 完全独立）：
+除原生支持 DSH 外，也支持通过标准 **ACP（Agent Client Protocol）** 直连电脑上运行的本地 AI 编程 Agent（包括 **Claude Code、Codex、Gemini CLI、Google Antigravity** 等，默认端口 `3098`，与 DSH 完全独立）：
 
 ```bash
 # 局域网（同 Wi-Fi，后台常驻 + macOS 开机自启，扫码后可关终端）
@@ -144,7 +144,7 @@ npx dsh-pocket-ios@latest acp qr | status | stop
 ## 免费与 DSH Pocket Pro
 
 - **核心免费（永久有效、无广告）**：1 台 DSH 电脑的全部远程聊天、4 种连接方式、扫码免密、审批/提问卡片与后台提醒。
-- **DSH Pocket Pro（一次性买断，无订阅）**：解锁无限多主机管理秒切（第 2 台及以上电脑/云服务器）以及 Antigravity / ACP 多 Agent 桥接。
+- **DSH Pocket Pro（一次买断，国区 ¥28 / 美区 US$9.99，无订阅）**：解锁无限多主机管理秒切（第 2 台及以上电脑/云服务器）以及标准 ACP 多 Agent 桥接（Claude Code / Codex / Gemini CLI / Antigravity 等）。
 
 > 完整中文/英文使用说明：<https://dsh-pocket.pobbot.com/docs>
 

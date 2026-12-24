@@ -18,9 +18,9 @@ struct ConversationMoreMenu: View {
     private var modelMenuTitle: String {
         guard let name = model.selectedModelLabel else { return L10n.t("选择模型") }
         if let effort = model.selectedReasoningLabel {
-            return L10n.t("模型") + "：" + name + " · " + effort
+            return L10n.tf("模型：%@ · %@", name, effort)
         }
-        return L10n.t("选择模型") + "：" + name
+        return L10n.tf("选择模型：%@", name)
     }
 
     var body: some View {

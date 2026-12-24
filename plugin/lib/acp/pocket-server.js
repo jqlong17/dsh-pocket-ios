@@ -118,13 +118,13 @@ function isBlockedFilePath(resolvedPath, stateDir) {
   return false;
 }
 
-async function handleApiFile(req, res, url, stateDir, log) {
+async function handleApiFile(req, res, url, stateDir, homeDir, log) {
   const rawPath = String(url.searchParams.get('path') ?? '').trim();
   if (!rawPath) {
     sendJson(res, 400, { ok: false, error: 'missing path' });
     return;
   }
-  const expanded = rawPath.replace(/^~(?=\/|$)/, homedir());
+  const expanded = rawPath.replace(/^~(?=\/|$)/, homeDir);
   const resolved = resolvePath(expanded);
   if (isBlockedFilePath(resolved, stateDir)) {
     log('WARN', 'api_file_blocked', `ext=${extname(resolved) || 'none'}`);
@@ -180,7 +180,8 @@ async function handleDirList(url, body) {
 export async function createPocketBridgeServer(opts = {}) {
   const host = opts.host ?? '127.0.0.1';
   const port = opts.port ?? 3098;
-  const stateDir = opts.stateDir ?? join(homedir(), '.pocket-acp-bridge');
+  const homeDir = opts.homeDir ?? homedir();
+  const stateDir = opts.stateDir ?? join(homeDir, '.pocket-acp-bridge');
   const pinFile = join(stateDir, 'pin');
   const devicesFile = join(stateDir, 'devices.json');
   const machineLabel = opts.machineName ?? `Antigravity (${osHostname()})`;
@@ -194,10 +195,14 @@ export async function createPocketBridgeServer(opts = {}) {
   const devices = opts.devices instanceof Map ? opts.devices : await loadDevices(devicesFile);
   const pairTokens = new Map();
 
+  const getRelayStatus = typeof opts.getRelayStatus === 'function' ? opts.getRelayStatus : null;
+  const buildRelayPairUrl = typeof opts.buildRelayPairUrl === 'function' ? opts.buildRelayPairUrl : null;
+
   const authHeaders = (issued) => ({
     'set-cookie': [authCookie(issued.auth), deviceCookie(issued.deviceToken)],
     'x-dsh-machine': machineLabel,
-    'access-control-expose-headers': 'x-dsh-machine'
+    'x-dsh-instance': instanceId,
+    'access-control-expose-headers': 'x-dsh-machine, x-dsh-instance'
   });
 
   const issueDevice = (name = 'iOS') => {
@@ -230,12 +235,17 @@ export async function createPocketBridgeServer(opts = {}) {
 
       // 服务身份握手（免认证）：App 用它把设备凭证按 instanceId 归档。
       if (url.pathname === `${CHANNEL}/whoami`) {
-        sendJson(res, 200, { ok: true, value: { instanceId, kind: 'acp', protocol: 1 } });
+        sendJson(res, 200, { ok: true, value: { instanceId, machineName: machineLabel, kind: 'acp', protocol: 1 } }, {
+          'x-dsh-machine': machineLabel,
+          'x-dsh-instance': instanceId,
+          'access-control-expose-headers': 'x-dsh-machine, x-dsh-instance'
+        });
         return;
       }
 
       if (url.pathname === '/health') {
-        sendJson(res, 200, { ok: true, bridge: 'pocket-acp-bridge', hostname: machineLabel });
+        const relay = getRelayStatus ? getRelayStatus() : null;
+        sendJson(res, 200, { ok: true, bridge: 'pocket-acp-bridge', hostname: machineLabel, instanceId, relay });
         return;
       }
 
@@ -246,7 +256,7 @@ export async function createPocketBridgeServer(opts = {}) {
           sendJson(res, 401, { ok: false });
           return;
         }
-        await handleApiFile(req, res, url, stateDir, log);
+        await handleApiFile(req, res, url, stateDir, homeDir, log);
         return;
       }
 
@@ -283,7 +293,24 @@ export async function createPocketBridgeServer(opts = {}) {
       if (endpoint === 'cli.pair') {
         if (req.method !== 'POST') { sendJson(res, 405, { ok: false }); return; }
         if (!isLoopback(req.socket?.remoteAddress)) { sendJson(res, 403, { ok: false }); return; }
+        const wantRelay = body.relay === true || body.mode === 'relay';
         const out = createPairToken(typeof body.base === 'string' ? body.base : null);
+        if (wantRelay) {
+          const relayPairUrl = buildRelayPairUrl ? buildRelayPairUrl(out.pairToken) : null;
+          if (!relayPairUrl) {
+            sendJson(res, 503, { ok: false, error: 'ACP Pocket Relay 未开启（启动时使用了 --no-relay）' });
+            return;
+          }
+          sendJson(res, 200, {
+            ok: true,
+            pairURL: relayPairUrl,
+            url: relayPairUrl,
+            relay: true,
+            expiresAt: out.expiresAt,
+            expiresIn: out.expiresIn
+          });
+          return;
+        }
         sendJson(res, 200, { ok: true, pairURL: out.url, url: out.url, expiresAt: out.expiresAt, expiresIn: out.expiresIn });
         return;
       }

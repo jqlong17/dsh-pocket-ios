@@ -51,6 +51,8 @@ struct AppSettingsSheet: View {
     @State var pendingEndpointDelete: SavedEndpoint?
     /// 扫码切换用。
     @State var showingScanner = false
+    /// 扫码返回后正在握手连接中。
+    @State private var isScanConnecting = false
     /// 手动添加 DSH 机器或连接方式用。
     @State var showingManualConnect = false
     /// 独立的 Antigravity（ACP）连接页。
@@ -91,6 +93,22 @@ struct AppSettingsSheet: View {
 
     private var settingsContent: some View {
         VStack(spacing: 0) {
+            if isScanConnecting {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .tint(PocketTheme.brand)
+                    Text(DSHRelayURL.isRelayAddress(model.connection.serverAddress)
+                         ? L10n.t("正在通过 Pocket 中继建立加密连接…")
+                         : L10n.t("正在连接电脑…"))
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(PocketTheme.brand.opacity(0.10))
+                .accessibilityIdentifier("settings-scan-connecting-banner")
+            }
             List {
                 // ===== 与会话 Tab 统一的纯平分组列表 + 二级详情结构（2026-12-06）=====
                 // 组 1：电脑与连接（主机列表置顶一键切换 + 扫码添加 + 当前连接详情入口）
@@ -253,12 +271,16 @@ struct AppSettingsSheet: View {
             QRScannerView { value in
                 model.recordDiagnostic("settings: 扫码器回调 len=\(value.count) host=\(URL(string: value)?.host ?? "-")")
                 showingScanner = false
+                isScanConnecting = true
                 Task {
+                    defer { isScanConnecting = false }
                     let ok = await model.switchConnection(scannedValue: value)
                     if ok {
                         dismiss()
                     } else if model.connection.activeProPaywall == nil {
-                        switchError = L10n.t("扫码切换失败，已保持原连接不变。确认那台机器的 DSH 在运行、二维码没过期。")
+                        switchError = model.connection.errorMessage
+                            ?? L10n.t("扫码切换失败，已保持原连接不变。确认那台机器的 DSH 在运行、二维码没过期。")
+                        model.connection.errorMessage = nil
                     }
                 }
             }
@@ -311,6 +333,9 @@ extension AppSettingsSheet {
     /// 判据来自 `DSHEndpointPolicy.kind(of:)` 的同一套 host 规则，但这里要更细：
     /// 用户看到「公网」不知道是 Tailscale 还是 Cloudflare，而这两者的排查方向完全不同。
     var connectionKindLabel: String {
+        if DSHRelayURL.isRelayAddress(model.connection.serverAddress) {
+            return L10n.t("Pocket 中继 (E2EE)")
+        }
         guard let url = URL(string: model.connection.serverAddress),
               let host = url.host?.lowercased() else {
             return L10n.t("未知")

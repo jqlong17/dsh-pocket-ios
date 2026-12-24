@@ -29,7 +29,10 @@ struct ConnectView: View {
     @State private var expandedHostIds: Set<String> = []
     /// 待确认删除的单条地址（与设置页行为一致）。
     @State private var pendingEndpointDelete: SavedEndpoint?
+    /// 扫码后非错误引导提示（例如：已填入地址，请输入访问密码）。
     @State private var scanHint: String?
+    /// 主机切换失败的错误弹窗文案（与 scanHint 严格分离，绝不把扫码成功误报为「切换失败」）。
+    @State private var switchErrorMessage: String?
 
 
     private var card: Color { Color(uiColor: .secondarySystemGroupedBackground) }
@@ -40,6 +43,22 @@ struct ConnectView: View {
         ScrollView {
             VStack(spacing: 12) {
                 header
+                if connection.isConnecting {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .tint(brand)
+                        Text(DSHRelayURL.isRelayAddress(connection.serverAddress)
+                             ? L10n.t("正在通过 Pocket 中继建立加密连接…")
+                             : L10n.t("正在连接电脑…"))
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 12)
+                    .background(brand.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityIdentifier("connect-in-progress-banner")
+                }
                 if let error = connection.errorMessage { errorBanner(error) }
                 if let hint = scanHint {
                     HStack(spacing: 8) {
@@ -60,9 +79,7 @@ struct ConnectView: View {
                 // 4. 手动连接（更低频）折叠起来，默认不占首屏
                 if model.hostStore.hosts.isEmpty {
                     scanConnectCard
-                    manualSectionTitle
-                    inputCard
-                    connectButton
+                    manualConnectSection
                 } else {
                     savedEndpointsCard
                     connectButton
@@ -85,22 +102,7 @@ struct ConnectView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(pageBackground.ignoresSafeArea())
-        .sheet(isPresented: $showingScanner) {
-            NavigationStack {
-                QRScannerView { value in
-                    if model.useScannedAddress(value) {
-                        showingScanner = false
-                        // 配对码/认证 URL/PIN 任一命中都直接连接。
-                        if !connection.pin.isEmpty || model.hostStore.pendingPairToken != nil || model.hostStore.pendingLoginToken != nil {
-                            scanHint = nil
-                            Task { await model.connect() }
-                        } else {
-                            // 扫的是「地址型」二维码（EasyTier 走 SOCKS5 时常见）：需要手动输入访问密码。
-                            scanHint = L10n.t("已填入地址，请输入电脑上显示的访问密码")
-                        }
-                    }
-                }
-                    .safeAreaInset(edge: .bottom) {
+        .safeAreaInset(edge: .bottom) {
             if model.hostStore.endpointUndo != nil {
                 HStack(spacing: 10) {
                     Image(systemName: "trash").font(.caption)
@@ -116,9 +118,24 @@ struct ConnectView: View {
                 .padding(.bottom, 8)
             }
         }
-        .navigationTitle(L10n.t("扫描二维码"))
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(L10n.t("完成")) { showingScanner = false } } }
+        .sheet(isPresented: $showingScanner) {
+            NavigationStack {
+                QRScannerView { value in
+                    if model.useScannedAddress(value) {
+                        showingScanner = false
+                        // 配对码/认证 URL/PIN/E2EE 中继 任一命中都直接连接。
+                        if !connection.pin.isEmpty || model.hostStore.pendingPairToken != nil || model.hostStore.pendingLoginToken != nil || DSHRelayURL.isRelayAddress(connection.serverAddress) {
+                            scanHint = nil
+                            Task { await model.connect() }
+                        } else {
+                            // 扫的是「地址型」二维码（EasyTier 走 SOCKS5 时常见）：需要手动输入访问密码。
+                            scanHint = L10n.t("已填入地址，请输入电脑上显示的访问密码")
+                        }
+                    }
+                }
+                .navigationTitle(L10n.t("扫描二维码"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(L10n.t("完成")) { showingScanner = false } } }
             }
         }
         .onAppear { connection.errorMessage = nil }
@@ -148,7 +165,7 @@ struct ConnectView: View {
             }
             Button(L10n.t("取消"), role: .cancel) { deletingHost = nil }
         } message: { host in
-            Text("\(host.name)：\(host.endpoints.count) 条地址")
+            Text(L10n.tf("%@：%d 条地址", host.name, host.endpoints.count))
         }
           .alert(L10n.t("删除这条地址？"), isPresented: Binding(
               get: { pendingEndpointDelete != nil },
@@ -163,12 +180,12 @@ struct ConnectView: View {
               Text(endpoint.address)
           }
           .alert(L10n.t("切换失败"), isPresented: Binding(
-              get: { scanHint != nil },
-              set: { if !$0 { scanHint = nil } }
+              get: { switchErrorMessage != nil },
+              set: { if !$0 { switchErrorMessage = nil } }
           )) {
-              Button(L10n.t("知道了"), role: .cancel) { scanHint = nil }
+              Button(L10n.t("知道了"), role: .cancel) { switchErrorMessage = nil }
           } message: {
-              Text(scanHint ?? "")
+              Text(switchErrorMessage ?? "")
           }
     }
 
@@ -177,11 +194,11 @@ struct ConnectView: View {
     private func connect(to host: DSHHost) {
         if host.id == model.connectedHost?.id, model.connection.isConnected { return }
         if model.connection.switchingHostId == host.id { return }
-        scanHint = nil
+        switchErrorMessage = nil
         Task {
             let outcome = await model.switchHostPreemptible(to: host.id)
             if outcome == .failed {
-                scanHint = L10n.t("连不上 ") + host.name
+                switchErrorMessage = L10n.t("连不上 ") + host.name
                     + L10n.t("，已保持原连接不变。检查那台机器的 DSH 是否在运行。")
             }
         }
@@ -246,14 +263,14 @@ struct ConnectView: View {
                   .padding(.top, 6)
                   .padding(.bottom, 12)
           }
-          .background(card, in: RoundedRectangle(cornerRadius: 12))
+          .background(card, in: RoundedRectangle(cornerRadius: 14))
       }
 
 
     /// 扫码连接（主入口）：三步引导 + 大按钮。
     /// 扫码卡已拆到 ConnectScanCard.swift（纯展示，便于改文案时不必读整页）。
     private var scanConnectCard: some View {
-        ConnectScanCard(showingScanner: $showingScanner)
+        ConnectScanCard(showingScanner: $showingScanner, isConnecting: connection.isConnecting)
     }
 
     private var manualSectionTitle: some View {
@@ -341,7 +358,7 @@ struct ConnectView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
         }
-        .background(card, in: RoundedRectangle(cornerRadius: 12))
+        .background(card, in: RoundedRectangle(cornerRadius: 14))
     }
 
     /// 连接失败的红字。
@@ -384,7 +401,7 @@ struct ConnectView: View {
         .background(Color.red.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
     }
 
-    /// 折叠的手动连接：有历史连接时，它是最低频的入口，默认收起。
+    /// 折叠的手动连接：有历史连接或无主机时均默认收起，保持首屏干净。
     @State private var manualConnectExpanded = false
 
     @ViewBuilder
@@ -396,12 +413,12 @@ struct ConnectView: View {
             }
             .padding(.top, 10)
         } label: {
-            Text(L10n.t("手动输入地址"))
+            Text(L10n.t("手动输入地址或粘贴配对链接"))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
         .padding(14)
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+        .background(card, in: RoundedRectangle(cornerRadius: 14))
     }
 
     private var connectButton: some View {
@@ -437,7 +454,7 @@ struct ConnectView: View {
             .frame(maxWidth: .infinity)
             .frame(height: 48)
             .foregroundStyle(brand)
-            .background(card, in: RoundedRectangle(cornerRadius: 12))
+            .background(card, in: RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
         .accessibilityHint(L10n.t("没有电脑时查看内置示例会话与对话"))

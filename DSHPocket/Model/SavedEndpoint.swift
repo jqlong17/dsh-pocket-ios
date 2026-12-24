@@ -43,7 +43,18 @@ struct SavedEndpoint: Codable, Identifiable, Hashable {
     var instanceId: String?
 
     var id: String { address }
-    var displayName: String { label ?? kind.label }
+    /// 细粒度连接方式展示名（区分 Pocket 中继 / Tailscale / Cloudflare / 局域网 / 公网 / 自定义）。
+    var transportLabel: String {
+        if DSHRelayURL.isRelayAddress(address) {
+            return L10n.t("Pocket 中继 (E2EE)")
+        }
+        if let host = URL(string: address)?.host?.lowercased() {
+            if host.hasSuffix(".ts.net") { return "Tailscale" }
+            if host.hasSuffix(".trycloudflare.com") { return "Cloudflare" }
+        }
+        return kind.label
+    }
+    var displayName: String { label ?? transportLabel }
 }
 
 extension SavedEndpoint.Kind {

@@ -62,4 +62,10 @@ final class InlineMarkdownParserTests: XCTestCase {
         let runs = InlineMarkdownParser.runs(from: "普通一句话，没有标记。")
         XCTAssertEqual(runs, [InlineMarkdownRun(text: "普通一句话，没有标记。")])
     }
+
+    func testLinkWithBalancedParenthesesAndAngleBrackets() {
+        let runs = InlineMarkdownParser.runs(from: "查看 [截图](file:///tmp/Screenshot (1).png) 与 [封面](</tmp/a b (2).jpg>)")
+        let links = runs.compactMap(\.link)
+        XCTAssertEqual(links, ["file:///tmp/Screenshot (1).png", "/tmp/a b (2).jpg"])
+    }
 }

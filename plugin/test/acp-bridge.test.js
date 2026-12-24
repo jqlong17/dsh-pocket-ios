@@ -1025,6 +1025,63 @@ test('Pocket bridge serves authenticated GET /api/file for local Markdown images
   }
 })
 
+test('Pocket bridge /api/file handles Chinese paths, spaces, tilde expansion, and large 1080x1440 PNG/JPG payloads', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-api-file-cjk-'))
+  const stateDir = join(dir, 'state')
+  const cjkDir = join(dir, '中文 图册')
+  await mkdir(cjkDir, { recursive: true })
+
+  // 构造带合法 PNG 头与 1080x1440 IHDR 的中等体积测试图（~512KB）
+  const pngHeader = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x04, 0x38, // width = 1080
+    0x00, 0x00, 0x05, 0xa0, // height = 1440
+    0x08, 0x06, 0x00, 0x00, 0x00
+  ])
+  const largePng = Buffer.concat([pngHeader, Buffer.alloc(512 * 1024, 0xab)])
+  const cjkPngPath = join(cjkDir, '图文 01+封面.png')
+  await writeFile(cjkPngPath, largePng)
+
+  const jpgHeader = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])
+  const largeJpg = Buffer.concat([jpgHeader, Buffer.alloc(256 * 1024, 0xcd)])
+  const tildeJpgPath = join(cjkDir, '封面 1080x1440.jpg')
+  await writeFile(tildeJpgPath, largeJpg)
+
+  const store = { handle: () => null, subscribe: () => () => {} }
+  const srv = await createPocketBridgeServer({ port: 0, stateDir, homeDir: dir, sessions: store })
+  try {
+    const base = `http://127.0.0.1:${srv.port}`
+    const loginRes = await fetch(`${base}/dsh-pocket-ios/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pin: srv.pin })
+    })
+    assert.equal(loginRes.status, 200)
+    const { deviceToken } = await loginRes.json()
+    const headers = { 'x-device-token': deviceToken }
+
+    // 1. 中文 + 空格 + 加号路径（%2B 编码）+ 大体积 PNG
+    const pngRes = await fetch(`${base}/api/file?path=${encodeURIComponent(cjkPngPath)}`, { headers })
+    assert.equal(pngRes.status, 200)
+    assert.equal(pngRes.headers.get('content-type'), 'image/png')
+    assert.equal(Number(pngRes.headers.get('content-length')), largePng.length)
+    const pngBytes = Buffer.from(await pngRes.arrayBuffer())
+    assert.deepEqual(pngBytes, largePng)
+
+    // 2. ~/ 展开 + 中文空格路径 + JPG
+    const tildeQuery = '~/中文 图册/封面 1080x1440.jpg'
+    const jpgRes = await fetch(`${base}/api/file?path=${encodeURIComponent(tildeQuery)}`, { headers })
+    assert.equal(jpgRes.status, 200)
+    assert.equal(jpgRes.headers.get('content-type'), 'image/jpeg')
+    const jpgBytes = Buffer.from(await jpgRes.arrayBuffer())
+    assert.deepEqual(jpgBytes, largeJpg)
+  } finally {
+    await srv.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('Desktop mirror fallback reads annotations/*.pbtxt and conversation_summaries.db titles and filters child/archived conversations', async () => {
   const { DatabaseSync } = await import('node:sqlite')
   const root = await mkdtemp(join(tmpdir(), 'dsh-mirror-titles-'))

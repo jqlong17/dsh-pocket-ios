@@ -6,7 +6,7 @@ import DSHKit
 enum DemoFixtures {
     /// 演示会话列表。标题走 L10n——英文界面的 App Store 截图不能出现中文标题。
     static var demoSessionList: [PocketSession] {
-        let now = Date().timeIntervalSince1970
+        let now = Date()
         #if DEBUG
         if let scaled = DebugLaunch.stressScenarios.first(where: {
             if case .sessions = $0 { return true }
@@ -15,7 +15,7 @@ enum DemoFixtures {
             return (0..<count).map { index in
                 PocketSession(
                     sessionId: "stress-session-\(index)",
-                    updatedAt: now - Double(index * 60),
+                    updatedAt: DemoModePolicy.sessionUpdatedAtMilliseconds(now: now, secondsAgo: Double(index * 60)),
                     running: false,
                     blank: false,
                     title: "压测会话 \(index + 1)",
@@ -25,15 +25,25 @@ enum DemoFixtures {
         }
         #endif
         return [
-            PocketSession(sessionId: "demo-1", updatedAt: now - 60, running: false, blank: false,
+            PocketSession(sessionId: "demo-1",
+                          updatedAt: DemoModePolicy.sessionUpdatedAtMilliseconds(now: now, secondsAgo: 60),
+                          running: false, blank: false,
                           title: L10n.t("做一个 iOS 版 DSH"), cwd: "~/projects/ios-client"),
-            PocketSession(sessionId: "demo-2", updatedAt: now - 3600, running: false, blank: false,
+            PocketSession(sessionId: "demo-2",
+                          updatedAt: DemoModePolicy.sessionUpdatedAtMilliseconds(now: now, secondsAgo: 3600),
+                          running: false, blank: false,
                           title: L10n.t("插件市场里有什么好玩的"), cwd: "~/projects/dsh"),
-            PocketSession(sessionId: "demo-3", updatedAt: now - 7200, running: false, blank: false,
+            PocketSession(sessionId: "demo-3",
+                          updatedAt: DemoModePolicy.sessionUpdatedAtMilliseconds(now: now, secondsAgo: 7200),
+                          running: false, blank: false,
                           title: L10n.t("规划东京 5 天行程"), cwd: "~/Documents/trip"),
-            PocketSession(sessionId: "demo-4", updatedAt: now - 86400, running: false, blank: false,
+            PocketSession(sessionId: "demo-4",
+                          updatedAt: DemoModePolicy.sessionUpdatedAtMilliseconds(now: now, secondsAgo: 86_400),
+                          running: false, blank: false,
                           title: L10n.t("这份体检报告怎么看"), cwd: "~/Documents/health"),
-            PocketSession(sessionId: "demo-5", updatedAt: now - 172800, running: false, blank: false,
+            PocketSession(sessionId: "demo-5",
+                          updatedAt: DemoModePolicy.sessionUpdatedAtMilliseconds(now: now, secondsAgo: 172_800),
+                          running: false, blank: false,
                           title: L10n.t("把会议记录变成行动项"), cwd: "~/Documents/work")
         ]
     }
@@ -105,7 +115,7 @@ enum DemoFixtures {
 
     static var storeShotSessions: [PocketSession] {
         let en = LanguageStore.shared.isEnglish
-        let now = Date().timeIntervalSince1970
+        let now = Date()
         let rows: [(String, String, String, TimeInterval)] = en ? [
             ("shot-chat", "Build an iOS client for DSH", "~/projects/ios-client", 180),
             ("shot-media", "Tighten the Phone access card", "~/projects/dsh-pocket-ios", 2400),
@@ -128,7 +138,9 @@ enum DemoFixtures {
             ("shot-9", "会话列表改成时间线", "~/projects/ios-client", 260000)
         ]
         return rows.map { id, title, cwd, age in
-            PocketSession(sessionId: id, updatedAt: now - age, running: false, blank: false, title: title, cwd: cwd)
+            PocketSession(sessionId: id,
+                          updatedAt: DemoModePolicy.sessionUpdatedAtMilliseconds(now: now, secondsAgo: age),
+                          running: false, blank: false, title: title, cwd: cwd)
         }
     }
 
@@ -196,13 +208,13 @@ enum DemoFixtures {
 
                 想再加什么能力，直接去插件市场里装一个就行。
 
-                > 行内代码（上面打反引号的词）不该有底色：气泡本身有颜色，
-                > 加浅色底会把文字糊成白块。
+                > 所有对话与工具执行都只发生在你自己的电脑上，手机随时接力查看进度与结果。
                 """, isUser: false, sequence: 7)
             ]
         case "demo-2":
+            let gallery = demoInlineImageURLs(english: false)
             return [
-                PocketMessage(demoText: "DSH 的插件市场里都有什么好玩的？", isUser: true, sequence: 1),
+                PocketMessage(demoText: "DSH 的插件市场里都有什么好玩的？顺便给我出几张手机访问界面的预览图。", isUser: true, sequence: 1),
                 PocketMessage(demoText: """
                 DSH 的理念就是「万物皆插件」：连接、工具、界面、技能都能单独装卸。
 
@@ -212,6 +224,13 @@ enum DemoFixtures {
                 | 用量 | dsh-usage | 余额、Token、花费趋势 |
                 | 转写 | parse-convert | 视频/音频转文字、提取字幕 |
                 | 设计 | huashu-design | 高保真原型、幻灯片、动画 |
+
+                下面是刚生成的界面与架构预览：
+
+                [插件架构预览.png](\(gallery.architecture.absoluteString))
+
+                1. [图文-01-手机访问.png](\(gallery.pairing.absoluteString))（扫码配对与固定地址卡片）
+                2. [图文-02-三通道选路.png](\(gallery.routing.absoluteString))（局域网 / Tailscale / 公网自动择优）
 
                 装插件不用改启动器，重启后设置页里就出现新能力。
                 """, isUser: false, sequence: 2)
@@ -335,8 +354,9 @@ enum DemoFixtures {
                 """, isUser: false, sequence: 7)
             ]
         case "demo-2":
+            let gallery = demoInlineImageURLs(english: true)
             return [
-                PocketMessage(demoText: "What is there to play with in the DSH plugin market?",
+                PocketMessage(demoText: "What is there to play with in the DSH plugin market? Also render a few preview cards.",
                               isUser: true, sequence: 1),
                 PocketMessage(demoText: """
                 The whole idea of DSH is that everything is a plugin — connectors, tools, UI, skills all load and unload independently.
@@ -347,6 +367,13 @@ enum DemoFixtures {
                 | dsh-usage | Balance, tokens |
                 | parse-convert | Audio → text |
                 | huashu-design | Prototypes, slides |
+
+                Here are the freshly generated previews:
+
+                [plugin-architecture.png](\(gallery.architecture.absoluteString))
+
+                1. [phone-access-card.png](\(gallery.pairing.absoluteString)) (QR pairing & fixed address)
+                2. [smart-routing-overview.png](\(gallery.routing.absoluteString)) (LAN / Tailscale / Tunnel auto-routing)
 
                 Installing one needs no launcher change — restart and the new capability shows up in settings.
                 """, isUser: false, sequence: 2)
@@ -400,6 +427,88 @@ enum DemoFixtures {
                 Two items had no owner in the notes, so I marked them TBD — tell me and I'll fill them in.
                 """, isUser: false, sequence: 2)
             ]
+        }
+    }
+
+    // MARK: - 演示态内联图片素材（程序绘制写入 Caches，零外链依赖、清晰无穿帮）
+
+    private static func demoInlineImageURLs(english: Bool) -> (architecture: URL, pairing: URL, routing: URL) {
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("dsh-demo-images", isDirectory: true)
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("dsh-demo-images", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let archURL = dir.appendingPathComponent(english ? "plugin-architecture.png" : "插件架构预览.png")
+        let pairURL = dir.appendingPathComponent(english ? "phone-access-card.png" : "图文-01-手机访问.png")
+        let routeURL = dir.appendingPathComponent(english ? "smart-routing-overview.png" : "图文-02-三通道选路.png")
+
+        if !FileManager.default.fileExists(atPath: archURL.path) {
+            let img = renderDemoCard(
+                badge: "DSH POCKET · ARCHITECTURE",
+                title: english ? "Native Client + Plugin Bridge" : "原生客户端 + 插件桥接",
+                rows: english
+                    ? [("iPhone App", "SwiftUI timeline · live stream · inline images"),
+                       ("Bridge", "dsh-pocket-ios · QR pairing · direct & E2EE relay"),
+                       ("Agents", "DSH · Claude Code · Codex · Antigravity")]
+                    : [("iPhone 端", "原生时间线 · 实时流 · 图片内联看图"),
+                       ("连接桥接", "dsh-pocket-ios · 扫码配对 · 直连 / E2EE 中继"),
+                       ("本地 Agent", "DSH · Claude Code · Codex · Antigravity")]
+            )
+            try? img.pngData()?.write(to: archURL, options: .atomic)
+        }
+        if !FileManager.default.fileExists(atPath: pairURL.path) {
+            try? storeShotPicture.pngData()?.write(to: pairURL, options: .atomic)
+        }
+        if !FileManager.default.fileExists(atPath: routeURL.path) {
+            let img = renderDemoCard(
+                badge: "SMART ROUTING",
+                title: english ? "Auto-Pick Fastest Route" : "三通道自动择优",
+                rows: english
+                    ? [("LAN Wi-Fi", "12 ms · Direct local connection"),
+                       ("Tailscale", "38 ms · Fixed HTTPS anywhere"),
+                       ("Cloudflare", "74 ms · Zero-config fallback tunnel")]
+                    : [("局域网 Wi-Fi", "12 ms · 同网段毫秒级直连"),
+                       ("Tailscale", "38 ms · 外出固定 HTTPS 地址"),
+                       ("Cloudflare", "74 ms · 免配置公网兜底隧道")]
+            )
+            try? img.pngData()?.write(to: routeURL, options: .atomic)
+        }
+        return (archURL, pairURL, routeURL)
+    }
+
+    private static func renderDemoCard(badge: String, title: String, rows: [(String, String)]) -> UIImage {
+        let size = CGSize(width: 960, height: 640)
+        let brand = UIColor(red: 0.08, green: 0.48, blue: 0.37, alpha: 1)
+        return UIGraphicsImageRenderer(size: size).image { _ in
+            UIColor(red: 0.95, green: 0.96, blue: 0.97, alpha: 1).setFill()
+            UIBezierPath(rect: CGRect(origin: .zero, size: size)).fill()
+            UIColor.white.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 40, y: 40, width: 880, height: 560), cornerRadius: 32).fill()
+
+            badge.draw(at: CGPoint(x: 84, y: 82), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 22, weight: .semibold),
+                .foregroundColor: brand
+            ])
+            title.draw(at: CGPoint(x: 84, y: 120), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 42, weight: .bold),
+                .foregroundColor: UIColor.black
+            ])
+
+            for (idx, row) in rows.enumerated() {
+                let y = CGFloat(210 + idx * 118)
+                UIColor(red: 0.96, green: 0.97, blue: 0.98, alpha: 1).setFill()
+                UIBezierPath(roundedRect: CGRect(x: 84, y: y, width: 792, height: 96), cornerRadius: 20).fill()
+                brand.setFill()
+                UIBezierPath(roundedRect: CGRect(x: 108, y: y + 26, width: 10, height: 44), cornerRadius: 5).fill()
+                row.0.draw(at: CGPoint(x: 138, y: y + 18), withAttributes: [
+                    .font: UIFont.systemFont(ofSize: 26, weight: .semibold),
+                    .foregroundColor: UIColor.black
+                ])
+                row.1.draw(at: CGPoint(x: 138, y: y + 54), withAttributes: [
+                    .font: UIFont.systemFont(ofSize: 22, weight: .regular),
+                    .foregroundColor: UIColor.darkGray
+                ])
+            }
         }
     }
 }

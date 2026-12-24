@@ -8,7 +8,13 @@ public enum DSHURL {
     public static func normalizedBase(_ address: String) -> URL? {
         var cleaned = stripInvisibleAndWhitespace(address)
         guard !cleaned.isEmpty else { return nil }
+        if DSHRelayURL.isRelayAddress(cleaned), let relayURL = URL(string: cleaned) {
+            return relayURL
+        }
         let lower = cleaned.lowercased()
+        if lower.hasPrefix("\(DSHRelayConfig.canonicalScheme)://") {
+            return URL(string: cleaned)
+        }
         if lower.hasPrefix("wss://") {
             cleaned = "https://" + cleaned.dropFirst(6)
         } else if lower.hasPrefix("ws://") {
@@ -32,7 +38,12 @@ public enum DSHURL {
     /// 规范化已保存或迁移来的历史地址：自动去空白、补 `http://`、`ws(s)://` 映射并剥离 query/fragment/末尾孤立 `/`。
     /// 无法解析成合法 http(s) 地址（包括空串、`"http://"` 等）时返回 `nil`。
     public static func normalizedStoredAddress(_ address: String?) -> String? {
-        guard let address, let url = normalizedBase(address) else { return nil }
+        guard let address else { return nil }
+        let cleaned = stripInvisibleAndWhitespace(address)
+        if DSHRelayURL.isRelayAddress(cleaned), let relayURL = URL(string: cleaned) {
+            return relayURL.absoluteString
+        }
+        guard let url = normalizedBase(cleaned) else { return nil }
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let host = components.host, !host.isEmpty else { return nil }
         components.query = nil

@@ -78,7 +78,7 @@ struct HostRowView: View {
                     }
                 }
                 if let endpoint = host.preferredEndpoint {
-                    Text("\(endpoint.address) · \(endpoint.kind.label)")
+                    Text("\(endpoint.transportLabel) · \(endpoint.address)")
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -144,10 +144,10 @@ struct HostRowView: View {
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(isActive ? PocketTheme.brandText : Color.secondary.opacity(0.45))
                 .frame(width: 20, alignment: .center)
-            Text(endpoint.kind.label)
+            Text(endpoint.transportLabel)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-                .frame(width: 46, alignment: .leading)
+                .fixedSize(horizontal: true, vertical: false)
             Text(endpoint.address)
                 .font(.caption.monospaced())
                 .foregroundStyle(isActive ? .primary : .secondary)

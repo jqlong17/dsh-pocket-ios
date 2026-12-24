@@ -108,7 +108,7 @@ struct OnboardingView: View {
     private var welcomePage: some View {
         ScrollView {
             VStack(spacing: 20) {
-                Image(systemName: "desktopcomputer.and.iphone")
+                Image(systemName: "laptopcomputer.and.iphone")
                     .font(.largeTitle)
                     .imageScale(.large)
                     .foregroundStyle(PocketTheme.brand)
@@ -127,7 +127,7 @@ struct OnboardingView: View {
                 VStack(spacing: 12) {
                     highlightRow("bolt.fill", L10n.t("任务不中断"), L10n.t("Mac 上那轮对话继续跑，手机只是另一个窗口。"))
                     highlightRow("arrow.triangle.2.circlepath", L10n.t("随时切回"), L10n.t("换设备、换网络都不用重来。"))
-                    highlightRow("lock.fill", L10n.t("只连你自己的机器"), L10n.t("不经过我们的服务器，对话与代码只留在你自己的电脑。"))
+                    highlightRow("lock.fill", L10n.t("只连你自己的机器"), L10n.t("直连优先；启用 Pocket 中继 (E2EE) 时仅转发端到端加密密文，我们无法解密也不存储内容。"))
                 }
                 .padding(16)
                 .background(Color(uiColor: .secondarySystemBackground),
@@ -210,7 +210,7 @@ struct OnboardingView: View {
                 pageTitle(L10n.t("换设备、换工作区，都不用重来"),
                           subtitle: L10n.t("电脑上的目录可以直接加成工作区；随时切回原来那轮对话。"))
                 VStack(spacing: 0) {
-                    ForEach(Array(["dsh-pocket-ios", "onto", L10n.t("投资分析")].enumerated()), id: \.offset) { index, name in
+                    ForEach(Array(["dsh-pocket-ios", "my-project", L10n.t("投资分析")].enumerated()), id: \.offset) { index, name in
                         HStack(spacing: 10) {
                             Image(systemName: index == 0 ? "folder.fill" : "folder")
                                 .foregroundStyle(index == 0 ? PocketTheme.brand : .secondary)
@@ -249,7 +249,7 @@ struct OnboardingView: View {
                                 .foregroundStyle(index == 0 ? PocketTheme.brand : .secondary)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(row.0).font(.subheadline)
-                                Text(index == 0 ? "https://ruska…ts.net" : "https://dsh-…:8443")
+                                Text(index == 0 ? "https://my-mac.tailnet.ts.net" : "https://dev-box.example.com:8443")
                                     .font(.caption2).foregroundStyle(.secondary)
                             }
                             Spacer()
@@ -275,14 +275,14 @@ struct OnboardingView: View {
         ScrollView {
             VStack(spacing: 14) {
                 pageTitle(L10n.t("你的数据怎么走"),
-                          subtitle: L10n.t("继续之前，请了解这一点：内容只发到你自己那台 DSH 主机。"))
+                          subtitle: L10n.t("继续之前，请了解这一点：内容只发到你自己那台电脑主机（DSH 或 ACP Agent）。"))
                 VStack(alignment: .leading, spacing: 12) {
                     privacyRow(L10n.t("发什么"),
                                L10n.t("消息文本、你选的图片、会话上下文（含你选的工作区内容）。不发通讯录、定位、相册全量。"))
                     privacyRow(L10n.t("发给谁"),
-                               L10n.t("只发到你自己运行、扫码配对的那台 DSH 主机；我们不运营中转，也不存你的内容。"))
+                               L10n.t("默认直连你自己运行、扫码配对的 DSH 或 ACP 主机；如启用 Pocket 中继 (E2EE)，中继仅转发端到端加密密文，我们无法解密也不存储内容。"))
                     privacyRow(L10n.t("之后的 AI"),
-                               L10n.t("那台主机上你配置的模型提供方处理内容（例如 DeepSeek），App 无法更改。"))
+                               L10n.t("那台主机上你配置的 AI 编程 Agent 与模型提供方处理内容（例如 DeepSeek、Claude、Codex 等），App 无法更改。"))
                 }
                 .padding(16)
                 .background(Color(uiColor: .secondarySystemBackground),

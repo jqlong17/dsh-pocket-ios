@@ -1,7 +1,7 @@
 {
   "name": "dsh-pocket-ios",
-  "version": "0.9.14",
-  "description": "给 DSH 设置页加「手机访问（iOS）」：局域网 / Cloudflare / Tailscale / EasyTier 四种连接方式可切换，扫码即连；内置 npx dsh-pocket-ios acp 一键桥接 Claude Code / Codex / Gemini CLI / Antigravity 等标准 ACP 编程 Agent",
+  "version": "0.10.0",
+  "description": "给 DSH 设置页加「手机访问（iOS）」：Pocket E2EE 中继默认常开保底 + 局域网 / Tailscale / Cloudflare / EasyTier 多通道并行，扫码即连；内置 npx dsh-pocket-ios acp 一键桥接 Claude Code / Codex / Gemini CLI / Antigravity 等标准 ACP 编程 Agent（同样支持免 VPN 中继直连）",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

@@ -10,6 +10,8 @@ public enum ConnectRoute: String, Equatable, Sendable {
     case tailscale
     /// Cloudflare quick tunnel：`*.trycloudflare.com`。**重启就换地址**。
     case cloudflare
+    /// PobBot E2EE WebSocket Relay：`dsh-relay://<host>/<room_id>`。
+    case relay
     /// 自有域名 / 反代。地址由用户掌握，通常不变。
     case otherPublic
     case unknown
@@ -32,6 +34,7 @@ public enum DSHConnectFailurePolicy {
         let url = URL(string: raw) ?? URL(string: "http://\(raw)")
         guard let url, let host = url.host?.lowercased(), !host.isEmpty else { return .unknown }
 
+        if url.scheme?.lowercased() == DSHRelayConfig.canonicalScheme { return .relay }
         if host == "localhost" || host.hasSuffix(".local") { return .lan }
         if host.hasSuffix(".trycloudflare.com") { return .cloudflare }
         if host.hasSuffix(".ts.net") { return .tailscale }

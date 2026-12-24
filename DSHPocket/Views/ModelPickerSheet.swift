@@ -79,7 +79,7 @@ struct ModelPickerSheet: View {
                                     Text(option.model)
                                     if option.hasReasoning {
                                         Text("·")
-                                        Text(L10n.t("\(option.reasoningEfforts.count) 档推理"))
+                                        Text(L10n.tf("%d 档推理", option.reasoningEfforts.count))
                                     }
                                 }
                                 .font(.caption)

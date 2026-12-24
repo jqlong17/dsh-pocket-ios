@@ -177,6 +177,7 @@ struct ConnectedView: View {
         if session.running { return L10n.t("正在运行") }
         let label = SessionTimestampLabel.make(
             lastActivityMilliseconds: session.updatedAt,
+            locale: LanguageStore.shared.isEnglish ? Locale(identifier: "en_US") : Locale(identifier: "zh_Hans_CN"),
             todayLabel: L10n.t("今天"),
             yesterdayLabel: L10n.t("昨天"))
         return label.isEmpty ? L10n.t("对话记录") : label

@@ -190,19 +190,47 @@ private extension View {
     }
 }
 
-/// 图片块：独立视图处理远程图片 URL 解析与缩略图展示。
+/// Markdown 图片解析上下文（通过 SwiftUI Environment 传入，保持 MarkdownRenderer/MarkdownBody Equatable）。
+struct MarkdownImageResolverContext {
+    let resolveURL: (String) -> URL?
+    let allImageURLs: [URL]
+
+    static let `default` = MarkdownImageResolverContext(
+        resolveURL: { destination in
+            MarkdownImageDestination.resolveURL(destination: destination, serverURL: nil, cwd: nil)
+        },
+        allImageURLs: []
+    )
+}
+
+private struct MarkdownImageResolverKey: EnvironmentKey {
+    static let defaultValue: MarkdownImageResolverContext = .default
+}
+
+extension EnvironmentValues {
+    var markdownImageContext: MarkdownImageResolverContext {
+        get { self[MarkdownImageResolverKey.self] }
+        set { self[MarkdownImageResolverKey.self] = newValue }
+    }
+}
+
+/// 图片块：统一接入 `markdownImageContext`，完整支持 `file://`、绝对路径、相对 `cwd`、`~/` 与 `http(s)://`。
 private struct MarkdownImageBlock: View {
     let destination: String
     let alt: String
     let tint: Color
+    @Environment(\.markdownImageContext) private var imageContext
 
     var body: some View {
-        if let url = URL(string: destination), let scheme = url.scheme?.lowercased(),
-           scheme == "http" || scheme == "https" {
-            RemoteMarkdownImage(url: url, caption: alt.isEmpty ? nil : alt, allImageURLs: [])
-                .frame(maxWidth: 300, alignment: .leading)
+        if let url = imageContext.resolveURL(destination) {
+            RemoteMarkdownImage(
+                url: url,
+                caption: alt.isEmpty ? nil : alt,
+                allImageURLs: imageContext.allImageURLs
+            )
+            .frame(maxWidth: 300, alignment: .leading)
         } else {
-            Text(alt.isEmpty ? "[图片]" : "[图片] \(alt)")
+            Text(alt.isEmpty ? L10n.t("[图片]") : "\(L10n.t("[图片]")) \(alt)")
                 .font(.footnote)
                 .foregroundStyle(tint.opacity(0.6))
         }

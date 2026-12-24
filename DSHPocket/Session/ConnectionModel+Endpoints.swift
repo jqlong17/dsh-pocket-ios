@@ -65,7 +65,9 @@ extension ConnectionModel {
         return MarkdownImageDestination.resolveURL(
             destination: destination,
             serverURL: base,
-            cwd: sessionStore.selected?.cwd
+            cwd: sessionStore.selected?.cwd,
+            isDemoMode: demo.isDemoMode,
+            localFileExists: { FileManager.default.fileExists(atPath: $0) }
         )
     }
 
@@ -203,6 +205,23 @@ extension ConnectionModel {
     @MainActor
     func probeSessions(at url: URL, timeout: TimeInterval = 5) async -> Bool {
         if Task.isCancelled { return false }
+        if DSHRelayURL.isRelayAddress(url.absoluteString) {
+            guard let relaySession = RelayConnectionManager.shared.session(for: url.absoluteString) else {
+                return false
+            }
+            do {
+                let (_, http) = try await relaySession.sendHTTP(
+                    method: "GET",
+                    path: "/dsh-pocket-ios/whoami",
+                    headers: [:],
+                    body: nil,
+                    timeout: timeout
+                )
+                return http.statusCode < 500
+            } catch {
+                return false
+            }
+        }
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         if let (_, response) = try? await URLSession.shared.data(for: request),

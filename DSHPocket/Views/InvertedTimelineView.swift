@@ -18,7 +18,7 @@ public protocol TimelineRow: Identifiable where ID == String {
 
 /// 纯 UI 交互与生命周期回调（不携带任何业务类型）。
 public struct InvertedTimelineCallbacks {
-    public var onLongPress: (CGPoint) -> Void
+    public var onLongPress: (_ windowPoint: CGPoint, _ rowID: String?, _ rowWindowFrame: CGRect?) -> Void
     public var onTapBackground: () -> Void
     public var onScrollState: (_ isAtBottom: Bool, _ isUserInteracting: Bool) -> Void
     public var onReachOldestEdge: () -> Void
@@ -27,7 +27,7 @@ public struct InvertedTimelineCallbacks {
     public var onProgrammaticScrollToBottom: () -> Void
 
     public init(
-        onLongPress: @escaping (CGPoint) -> Void = { _ in },
+        onLongPress: @escaping (_ windowPoint: CGPoint, _ rowID: String?, _ rowWindowFrame: CGRect?) -> Void = { _, _, _ in },
         onTapBackground: @escaping () -> Void = {},
         onScrollState: @escaping (_ isAtBottom: Bool, _ isUserInteracting: Bool) -> Void = { _, _ in },
         onReachOldestEdge: @escaping () -> Void = {},
@@ -444,7 +444,14 @@ public final class InvertedTimelineViewController<Row: TimelineRow, RowContent: 
     @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
         guard recognizer.state == .began else { return }
         let windowPoint = recognizer.location(in: nil)
-        callbacks.onLongPress(windowPoint)
+        let tablePoint = recognizer.location(in: tableView)
+        let indexPath = tableView.indexPathForRow(at: tablePoint)
+        let rowID = indexPath.flatMap { dataSource?.itemIdentifier(for: $0) }
+        let rowFrame: CGRect? = indexPath.flatMap { ip in
+            guard let cell = tableView.cellForRow(at: ip) else { return nil }
+            return cell.convert(cell.bounds, to: nil)
+        }
+        callbacks.onLongPress(windowPoint, rowID, rowFrame)
     }
 
     public func gestureRecognizer(

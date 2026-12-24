@@ -49,7 +49,8 @@ struct ProcessRow: View {
             seen.insert(step.label)
             labels.append(step.label)
         }
-        let joined = labels.prefix(3).joined(separator: "、")
+        let separator = LanguageStore.shared.isEnglish ? ", " : "、"
+        let joined = labels.prefix(3).joined(separator: separator)
         return "\(L10n.t("过程")) · \(L10n.tf("%d 步", group.steps.count)) · \(joined)"
     }
 

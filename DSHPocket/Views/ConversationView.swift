@@ -1,18 +1,11 @@
 // ConversationView
 
 import SwiftUI
-import Security
+import StoreKit
 import DSHKit
-import VisionKit
-import AVFoundation
 import Observation
 import PhotosUI
 import UIKit
-import Photos
-import os
-import AudioToolbox
-import ImageIO
-import UserNotifications
 
 
 struct ConversationView: View {
@@ -51,7 +44,9 @@ struct ConversationView: View {
     @FocusState private var composerFocused: Bool
     @State private var copiedToast: String?
     @State var activeLinkURL: URL?
+    @State var previewImageGallery: MessageImageGalleryPresentation?
     @State private var showingModelPicker = false
+    @Environment(\.requestReview) private var requestReview
 
     private var unreadReplies: Int {
         guard let mark = unreadSinceSequence else { return 0 }
@@ -227,6 +222,28 @@ struct ConversationView: View {
         .messageLinkActions(activeURL: $activeLinkURL) { toast in
             showCopied(toast)
         }
+        .fullScreenCover(item: $previewImageGallery) { gallery in
+            FullscreenImageViewer(entries: gallery.entries, startIndex: gallery.startIndex)
+        }
+        .onChange(of: model.reviewPromptCandidateTick) { _, _ in
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.2))
+                guard !Task.isCancelled else { return }
+                let isComposing = composerFocused
+                    || !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !model.draftImages.isEmpty
+                let hasError = model.connection.errorMessage != nil
+                    || model.conversationError != nil
+                    || !(boundConversation?.turnFailures.isEmpty ?? true)
+                if ReviewPromptStore.shared.consumeIfEligible(
+                    isDemoMode: model.demo.isDemoMode,
+                    hasActiveError: hasError,
+                    isComposing: isComposing
+                ) {
+                    requestReview()
+                }
+            }
+        }
         .task {
             if model.modelGroups.isEmpty { await model.loadModelCatalog() }
             await model.loadBusyEnterPreference()
@@ -269,8 +286,8 @@ struct ConversationView: View {
 
     private var timelineCallbacks: InvertedTimelineCallbacks {
         InvertedTimelineCallbacks(
-            onLongPress: { windowPoint in
-                model.handleMessageLongPress(at: windowPoint)
+            onLongPress: { windowPoint, rowID, rowFrame in
+                model.handleMessageLongPress(at: windowPoint, rowID: rowID, rowWindowFrame: rowFrame)
             },
             onTapBackground: {
                 composerFocused = false
@@ -335,6 +352,27 @@ struct ConversationView: View {
                 boundConversation?.openTrace?.recordScrollToBottom()
             }
         )
+    }
+
+    func handleMessageLinkTap(_ url: URL, in message: PocketMessage) {
+        if MarkdownImageDestination.isImageDestination(url.absoluteString),
+           let resolved = model.markdownImageURL(for: url.absoluteString) {
+            var allURLs = model.messageImageURLs(for: message.text)
+            if !allURLs.contains(resolved) {
+                allURLs.append(resolved)
+            }
+            let startIndex = allURLs.firstIndex(of: resolved) ?? 0
+            let entries = allURLs.map { target in
+                FullscreenEntry(
+                    id: ImageSourceKey.remote(target),
+                    source: RemoteURLByteSource(url: target),
+                    preview: nil
+                )
+            }
+            previewImageGallery = MessageImageGalleryPresentation(entries: entries, startIndex: startIndex)
+            return
+        }
+        activeLinkURL = url
     }
 
     func handleProcessToggle(_ group: PocketStepGroup) {

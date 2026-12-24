@@ -98,6 +98,21 @@ struct HostDetailSettingsView: View {
                     Text(connectionKindLabel)
                         .foregroundStyle(.secondary)
                 }
+                if DSHRelayURL.isRelayAddress(model.connection.serverAddress),
+                   let relayConfig = RelayConnectionManager.shared.loadConfig(for: model.connection.serverAddress) {
+                    LabeledContent(L10n.t("中继服务器")) {
+                        Text(relayConfig.relayURL)
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    LabeledContent(L10n.t("加密方式")) {
+                        Text(L10n.t("AES-256-GCM 端到端加密"))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 LabeledContent(L10n.t("状态")) {
                     HStack(spacing: 6) {
                         Circle()
@@ -156,7 +171,7 @@ struct HostDetailSettingsView: View {
                         .symbolRenderingMode(.hierarchical)
                         .foregroundStyle(isActive ? PocketTheme.brandText : Color.secondary.opacity(0.45))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(endpoint.kind.label)
+                        Text(endpoint.transportLabel)
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(.primary)
                         Text(endpoint.address)

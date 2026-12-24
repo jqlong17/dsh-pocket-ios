@@ -37,6 +37,8 @@ final class ConnectionModel {
     /// 不在设置页里直接弹 fullScreenCover —— 那个 sheet 一收起，cover 会被立刻带走
     /// （2026-11-27 真机实测：弹起来马上就关）。
     var replayOnboardingRequested = false
+    /// 真实远程回复成功完成时递增，触发 ConversationView 按 ReviewPromptPolicy 温和评估原生评分请求。
+    var reviewPromptCandidateTick = 0
     /// 是否显示工具过程（「过程 · N 步」）。
     ///
     /// 关（默认）= 精简模式：不显示过程、最近 10 条完整 Markdown、更早的纯文本、
@@ -395,12 +397,19 @@ final class ConnectionModel {
         activeConversation?.stepGroups ?? []
     }
 
-    /// 用 DSHKit 构建的协议客户端（共享 URLSession cookie）。
+    /// 用 DSHKit 构建的协议客户端（共享 URLSession cookie，或走 Pocket 中继 (E2EE)）。
     var syncClient: DSHClient? {
         guard let url = try? Self.serverURL(from: connection.serverAddress) else { return nil }
+        let token = ConnectionVault.loadDeviceToken(for: connection.serverAddress)
+        if DSHRelayURL.isRelayAddress(connection.serverAddress),
+           let relaySession = RelayConnectionManager.shared.session(for: connection.serverAddress) {
+            return DSHClient(baseURL: url,
+                             deviceToken: token,
+                             http: DSHRelayHTTPTransport(session: relaySession),
+                             webSocket: DSHRelayWebSocketTransport(session: relaySession))
+        }
         // 记忆等自有端点用长期设备凭证认证：App 在 refresh 之后不稳定带 dsh-auth cookie。
-        return DSHClient(baseURL: url,
-                         deviceToken: ConnectionVault.loadDeviceToken(for: connection.serverAddress))
+        return DSHClient(baseURL: url, deviceToken: token)
     }
 
     /// 唯一 RPC 取用口：协议实现在 DSHKit，这里只按当前地址构造客户端。

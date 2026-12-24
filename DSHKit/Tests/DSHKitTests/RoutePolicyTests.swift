@@ -71,4 +71,27 @@ final class RoutePolicyTests: XCTestCase {
         XCTAssertEqual(RoutePolicy.choose(from: [a, b], preference: .lanFirst), "https://a.ts.net")
         XCTAssertEqual(RoutePolicy.choose(from: [b, a], preference: .lanFirst), "https://a.ts.net")
     }
+
+    func testRelayIsAutomaticFallbackBehindLanAndDirectPublic() {
+        let lan = candidate("http://192.168.1.10:3091", kind: .lan, reachable: false, rtt: nil)
+        let ts = candidate("https://mac.tail.ts.net", kind: .publicNetwork, reachable: true, rtt: 120)
+        let relay = candidate("dsh-relay://relay.pobbot.com/RoomAbCdEf12345678", kind: .publicNetwork, reachable: true, rtt: 40)
+
+        // Tailscale 直连可达时优先于中继（即便中继 RTT 更低）
+        XCTAssertEqual(RoutePolicy.choose(from: [lan, ts, relay], preference: .lanFirst), "https://mac.tail.ts.net")
+
+        // Tailscale 与 LAN 均不可达时，自动无感容灾回退到 Pocket 中继
+        let tsDown = candidate("https://mac.tail.ts.net", kind: .publicNetwork, reachable: false, rtt: nil)
+        XCTAssertEqual(
+            RoutePolicy.choose(from: [lan, tsDown, relay], preference: .lanFirst),
+            "dsh-relay://relay.pobbot.com/RoomAbCdEf12345678"
+        )
+
+        // 回到局域网时优先切回 LAN
+        let lanUp = candidate("http://192.168.1.10:3091", kind: .lan, reachable: true, rtt: 25)
+        XCTAssertEqual(
+            RoutePolicy.choose(from: [lanUp, tsDown, relay], preference: .lanFirst),
+            "http://192.168.1.10:3091"
+        )
+    }
 }

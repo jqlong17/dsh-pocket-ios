@@ -140,7 +140,7 @@ final class DemoSessionController {
         model.messages.append(PocketMessage(demoText: outgoingText, isUser: true, sequence: nextSequence))
         nextSequence += 1
         model.messages.append(PocketMessage(
-            demoText: DemoModePolicy.simulatedReplyText,
+            demoText: L10n.t(DemoModePolicy.simulatedReplyText),
             isUser: false,
             sequence: nextSequence
         ))

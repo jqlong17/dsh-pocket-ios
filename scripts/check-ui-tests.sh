@@ -12,7 +12,35 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
-SIM="${DSH_UI_SIM:-2BD221E6-CFAA-4E90-8BEB-E7392ACCCB19}"
+detect_iphone_sim() {
+  xcrun simctl list devices available -j 2>/dev/null | python3 -c '
+import sys, json
+data = json.load(sys.stdin)
+booted, fallback = [], []
+for runtime, devices in data.get("devices", {}).items():
+    if "iOS" not in runtime:
+        continue
+    for d in devices:
+        if not d.get("isAvailable"):
+            continue
+        if "iPhone" not in d.get("name", ""):
+            continue
+        if d.get("state") == "Booted":
+            booted.append(d["udid"])
+        else:
+            fallback.append(d["udid"])
+print((booted or fallback or [""])[0])
+'
+}
+
+SIM="${DSH_UI_SIM:-}"
+if [ -z "$SIM" ] || ! xcrun simctl list devices available 2>/dev/null | grep -q "$SIM"; then
+  SIM="$(detect_iphone_sim)"
+fi
+if [ -z "$SIM" ]; then
+  echo "  ❌ 找不到可用的 iPhone Simulator（可用 DSH_UI_SIM=<udid> 手动指定）"
+  exit 1
+fi
 LOG=/tmp/ui-gate.log
 echo "  模拟器: $SIM"
 

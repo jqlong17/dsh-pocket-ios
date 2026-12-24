@@ -56,7 +56,7 @@ final class DemoFlowUITests: XCTestCase {
         let app = launchDemoHosts(settings: true)
         let navBar = app.navigationBars.firstMatch
         XCTAssertTrue(navBar.waitForExistence(timeout: 15), "设置页导航栏未出现")
-        let firstHeader = app.staticTexts["电脑与连接"].firstMatch
+        let firstHeader = app.staticTexts["DSH 电脑与连接"].firstMatch
         XCTAssertTrue(firstHeader.waitForExistence(timeout: 10), "设置页首组标题未出现")
 
         // inline 导航栏高度紧凑（<= 64pt），不得退回高 ~96pt 的 .large 大标题栏导致切 Tab 跳动
@@ -82,8 +82,8 @@ final class DemoFlowUITests: XCTestCase {
             tabBar.frame.minY - 10,
             "设置根列表底边 \(settingsList.frame.maxY) 距离底部 TabBar(\(tabBar.frame.minY)) 不足 10pt 缓冲"
         )
-        // 可见文字标签不得与 TabBar 相交
-        for label in ["外观与阅读", "提醒与发送", "语言"] {
+        // 首屏可见文字标签不得与 TabBar 相交
+        for label in ["DSH 电脑与连接", "ACP 多 Agent", "外观与阅读"] {
             let text = app.staticTexts[label].firstMatch
             XCTAssertTrue(text.waitForExistence(timeout: 3), "设置项「\(label)」未显示")
             XCTAssertFalse(
@@ -91,6 +91,12 @@ final class DemoFlowUITests: XCTestCase {
                 "设置项「\(label)」(\(text.frame)) 与底部 TabBar(\(tabBar.frame)) 重叠"
             )
         }
+
+        // ACP 多 Agent 独立入口应位于设置根页
+        let acpRow = app.buttons["settings-acp-connect-row"].firstMatch.exists
+            ? app.buttons["settings-acp-connect-row"].firstMatch
+            : app.staticTexts["连接 ACP Agent"].firstMatch
+        XCTAssertTrue(acpRow.waitForExistence(timeout: 3), "设置页应显示「连接 ACP Agent」入口")
 
         // 扫码添加下方应有「手动添加」入口，点击可弹出地址/密码表单并正常取消关闭
         let manualAdd = app.buttons["settings-manual-add-row"].firstMatch.exists
@@ -100,9 +106,17 @@ final class DemoFlowUITests: XCTestCase {
         manualAdd.tap()
         XCTAssertTrue(app.textFields["manual-add-address"].waitForExistence(timeout: 5), "手动添加弹窗的地址输入框未出现")
         XCTAssertTrue(app.buttons["manual-add-submit"].waitForExistence(timeout: 3), "手动添加弹窗的连接按钮未出现")
-        XCTAssertTrue(app.buttons["manual-add-copy-acp-cmd"].waitForExistence(timeout: 3), "手动添加弹窗的反重力一键命令复制按钮未出现")
         app.buttons["manual-add-cancel"].tap()
         XCTAssertTrue(firstHeader.waitForExistence(timeout: 5), "关闭手动添加弹窗后应回到设置页")
+
+        // 向下滚动后，底部「语言」项也应正常可见且不与 TabBar 重叠
+        settingsList.swipeUp()
+        let langText = app.staticTexts["语言"].firstMatch
+        XCTAssertTrue(langText.waitForExistence(timeout: 5), "滚动后设置项「语言」未显示")
+        XCTAssertFalse(
+            langText.frame.intersects(tabBar.frame),
+            "设置项「语言」(\(langText.frame)) 与底部 TabBar(\(tabBar.frame)) 重叠"
+        )
     }
 
     private func launchDemo(session: String = "demo-1", failedMessage: Bool = false) -> XCUIApplication {
@@ -269,7 +283,7 @@ final class DemoFlowUITests: XCTestCase {
         XCTAssertLessThan(sent.frame.minY, reply.frame.minY, "用户消息应排在回复上方")
     }
 
-    /// B 方案回归：平时是旧渲染；长按该条切换为可选中文本并选中手指下的词。
+    /// A 方案回归：平时是富文本渲染；长按该条直接进入可选中文本并显示底部操作条（不再弹「选择文本」菜单）。
     func testLongPressSwitchesToSelectableText() {
         let app = XCUIApplication()
         app.launchEnvironment["DSH_DEMO"] = "1"
@@ -278,68 +292,112 @@ final class DemoFlowUITests: XCTestCase {
         app.launch()
         let before = XCTAttachment(screenshot: app.screenshot()); before.name = "before"; before.lifetime = .keepAlways; add(before)
         // 选一条靠后的文字（引用行），用来验证定位不是永远落在第一行
-        let target = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "加浅色底")).firstMatch
+        let target = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "手机随时接力")).firstMatch
         XCTAssertTrue(target.waitForExistence(timeout: 15), "示例消息没出现")
         target.press(forDuration: 0.8)
-        let select = app.buttons["选择文本"].firstMatch
-        XCTAssertTrue(select.waitForExistence(timeout: 5), "长按没有弹出菜单")
-        select.tap()
         let textView = app.textViews["message-selectable-text"].firstMatch
-        XCTAssertTrue(textView.waitForExistence(timeout: 5), "选「选择文本」后没有切换")
+        XCTAssertTrue(textView.waitForExistence(timeout: 5), "长按后没有直接进入可选中文本态")
+        XCTAssertTrue(app.buttons["完成"].firstMatch.waitForExistence(timeout: 3), "选择态底部「完成」操作按钮未出现")
         let after = XCTAttachment(screenshot: app.screenshot()); after.name = "after"; after.lifetime = .keepAlways; add(after)
     }
 
-    /// 回归：已选中一条消息时，长按另一条应切换过去（不是没反应）。
+    /// 回归：已选中一条消息时，长按另一条应直接切换过去（不是没反应）。
     func testLongPressSwitchesSelectionToAnotherMessage() {
         let app = XCUIApplication()
         app.launchEnvironment["DSH_DEMO"] = "1"
         app.launchEnvironment["DSH_RESET"] = "1"
         app.launchEnvironment["DSH_OPEN"] = "demo-1"
         app.launch()
-        let first = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "加浅色底")).firstMatch
+        let first = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "手机随时接力")).firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 15), "第一条消息没出现")
         first.press(forDuration: 0.8)
-        let menuSelect = app.buttons["选择文本"].firstMatch
-        XCTAssertTrue(menuSelect.waitForExistence(timeout: 5), "第一条长按没有菜单")
-        menuSelect.tap()
         let selectable = app.textViews["message-selectable-text"].firstMatch
         XCTAssertTrue(selectable.waitForExistence(timeout: 5), "第一条没有进入选择模式")
-        XCTAssertTrue(((selectable.value as? String) ?? "").contains("加浅色底"), "进入的不是第一条")
+        XCTAssertTrue(((selectable.value as? String) ?? "").contains("手机随时接力"), "进入的不是第一条")
 
         // 换一条**真正不同**的消息（「搞定了…」和「加浅色底…」是同一条消息里的两段）
         let second = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "万物皆插件")).firstMatch
         XCTAssertTrue(second.waitForExistence(timeout: 5), "第二条消息没出现")
         second.press(forDuration: 0.8)
-        let menuSelect2 = app.buttons["选择文本"].firstMatch
-        XCTAssertTrue(menuSelect2.waitForExistence(timeout: 5), "第二条长按没有菜单")
-        menuSelect2.tap()
         let switched = app.textViews["message-selectable-text"].firstMatch
         XCTAssertTrue(switched.waitForExistence(timeout: 5), "第二条没有进入选择模式")
-        XCTAssertTrue(((switched.value as? String) ?? "").contains("万物皆插件"), "选择没有切换到第二条")
+        let switchedPred = NSPredicate(format: "value CONTAINS %@", "万物皆插件")
+        expectation(for: switchedPred, evaluatedWith: switched)
+        waitForExpectations(timeout: 5)
     }
 
-    /// 回归：进入选择模式后，长按正文应该是「选词」，不能再弹回长按菜单。
+    /// 回归：进入选择模式后，长按正文应该是「选词」，不能弹回旧菜单也不能打断选择态。
     func testLongPressInsideSelectionDoesNotShowMenu() {
         let app = XCUIApplication()
         app.launchEnvironment["DSH_DEMO"] = "1"
         app.launchEnvironment["DSH_RESET"] = "1"
         app.launchEnvironment["DSH_OPEN"] = "demo-1"
         app.launch()
-        let target = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "加浅色底")).firstMatch
+        let target = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "手机随时接力")).firstMatch
         XCTAssertTrue(target.waitForExistence(timeout: 15), "示例消息没出现")
         target.press(forDuration: 0.8)
-        let select = app.buttons["选择文本"].firstMatch
-        XCTAssertTrue(select.waitForExistence(timeout: 5), "长按没有弹出菜单")
-        select.tap()
         let textView = app.textViews["message-selectable-text"].firstMatch
         XCTAssertTrue(textView.waitForExistence(timeout: 5), "没有进入选择模式")
 
-        // 选择模式内再长按：菜单不应出现，文本视图要还在
+        // 选择模式内再长按：旧菜单不应出现，文本视图要还在
         textView.press(forDuration: 0.9)
         XCTAssertFalse(app.buttons["选择文本"].waitForExistence(timeout: 1.5),
-                       "选择模式里长按又弹出了菜单")
+                       "选择模式里长按又弹出了旧菜单")
         XCTAssertTrue(app.textViews["message-selectable-text"].firstMatch.exists,
-                      "选择模式被菜单打断")
+                      "选择模式被意外打断")
+    }
+
+    /// 真实 App 层端到端中继配对回归：启动真实 App → 进设置 → 手动添加 → 输入实时 dsh-pocket://relay 配对链接 → 连接 → 走完扫码同源链路且不崩溃、真正进入已连接态。
+    /// 需要外部传入 TEST_RUNNER_LIVE_RELAY_PAIR_URI，否则跳过。
+    func testPocketRelayRealPairingEndToEnd() throws {
+        guard let uri = ProcessInfo.processInfo.environment["LIVE_RELAY_PAIR_URI"], !uri.isEmpty else {
+            throw XCTSkip("未提供 LIVE_RELAY_PAIR_URI")
+        }
+        let app = XCUIApplication()
+        app.launchEnvironment["DSH_RESET"] = "1"
+        app.launchEnvironment["DSH_NO_NOTIF_PROMPT"] = "1"
+        app.launch()
+
+        let acceptBtn = app.buttons["同意并继续"].firstMatch
+        if acceptBtn.waitForExistence(timeout: 4) {
+            acceptBtn.tap()
+        }
+
+        let settingsTab = app.tabBars.buttons["设置"].firstMatch
+        XCTAssertTrue(settingsTab.waitForExistence(timeout: 10), "底部设置 Tab 未出现")
+        settingsTab.tap()
+
+        let manualRow = app.buttons["settings-manual-add-row"].firstMatch.exists
+            ? app.buttons["settings-manual-add-row"].firstMatch
+            : app.staticTexts["手动添加"].firstMatch
+        XCTAssertTrue(manualRow.waitForExistence(timeout: 8), "设置页未出现「手动添加」入口")
+        manualRow.tap()
+
+        let addressField = app.textFields["manual-add-address"].firstMatch
+        XCTAssertTrue(addressField.waitForExistence(timeout: 5), "未出现地址输入框")
+        addressField.tap()
+        addressField.typeText(uri)
+
+        let submitBtn = app.buttons["manual-add-submit"].firstMatch
+        XCTAssertTrue(submitBtn.waitForExistence(timeout: 5), "未出现「连接」提交按钮")
+        XCTAssertTrue(submitBtn.isEnabled, "输入配对链接后「连接」按钮应为可点状态")
+        submitBtn.tap()
+
+        // 必须不崩溃，且弹窗在 25s 内关闭并成功回到设置页 / 会话页且无「地址格式不对」红字
+        let closed = NSPredicate(format: "exists == false")
+        expectation(for: closed, evaluatedWith: submitBtn)
+        waitForExpectations(timeout: 25)
+
+        let sessionsTab = app.tabBars.buttons["会话"].firstMatch
+        XCTAssertTrue(sessionsTab.waitForExistence(timeout: 8), "连接后未回到主 TabBar（可能闪退）")
+        sessionsTab.tap()
+
+        // 给 workspace/follow 和 remote events 2 秒运行时间，确认不发生延迟 WebSocket 崩溃
+        sleep(2)
+        XCTAssertTrue(app.state == .runningForeground, "连接后 App 应保持前台运行不崩溃")
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "地址格式不对")).firstMatch.exists,
+                       "中继连接后不应出现「地址格式不对」红字")
+        XCTAssertFalse(app.buttons["扫一扫，连接电脑"].exists, "应已进入已连接会话页，而非停留在未连接扫码页")
     }
 
 }

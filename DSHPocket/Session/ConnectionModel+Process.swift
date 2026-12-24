@@ -24,8 +24,13 @@ extension ConnectionModel {
 
     /// 滚动视图上的长按：委托给当前会话自治实例定位并进入选择态。
     @MainActor
-    func handleMessageLongPress(at windowPoint: CGPoint) {
-        activeConversation?.handleMessageLongPress(at: windowPoint, recordDiagnostic: { [weak self] in self?.recordDiagnostic($0) })
+    func handleMessageLongPress(at windowPoint: CGPoint, rowID: String? = nil, rowWindowFrame: CGRect? = nil) {
+        activeConversation?.handleMessageLongPress(
+            at: windowPoint,
+            rowID: rowID,
+            rowWindowFrame: rowWindowFrame,
+            recordDiagnostic: { [weak self] in self?.recordDiagnostic($0) }
+        )
     }
 
     @MainActor
@@ -177,9 +182,9 @@ extension ConnectionModel {
         guard !demo.isDemoMode, let session = sessionStore.selected,
               let conversation = sessionStore.conversations[session.sessionId] else { return }
         guard !jobRoster.isRunning else { return }
-        guard let base = URL(string: connection.serverAddress),
-              let socketURL = Self.webSocketURL(from: base, path: "api/remote.mux") else { return }
-        jobRoster.start(sessionId: session.sessionId, socketURL: socketURL) { [weak conversation] rows in
+        guard let client = try? rpcClient else { return }
+        jobRoster.start(sessionId: session.sessionId,
+                        connectSocket: { try await client.connectWebSocket() }) { [weak conversation] rows in
             // 名单写回会话状态；订阅器本身不持有业务数据（见 JobRoster 注释）。
             conversation?.jobs = rows
         }
@@ -303,18 +308,54 @@ extension ConnectionModel {
         }
     }
 
-    /// 当前会话里全部 Markdown 内嵌图片（按消息顺序），供全屏左右翻页。
-    ///
-    /// 只收 `.image` 段：文本段里的行内图片在 Markdown 解析阶段就已经是图片段了。
+    /// 提取单条消息中的全部可渲染图片 URL（包含独占行图片/图片链接与正文/列表混排的图片链接），按首次出现顺序去重。
+    func messageImageURLs(for text: String) -> [URL] {
+        var seen = Set<String>()
+        var urls: [URL] = []
+
+        func appendIfNew(_ url: URL) {
+            if seen.insert(url.absoluteString).inserted {
+                urls.append(url)
+            }
+        }
+
+        for segment in markdownSegments(text) {
+            if case .image(let url, _) = segment {
+                appendIfNew(url)
+            }
+        }
+        for link in MarkdownImageLinks.extract(from: text) {
+            if let url = markdownImageURL(for: link.destination) {
+                appendIfNew(url)
+            }
+        }
+        return urls
+    }
+
+    /// 提取需要展示在消息底部缩略图画廊条中的混排图片链接（自动排除已在正文中以独立图片段渲染的 URL）。
+    func inlineImageGalleryItems(for text: String, excluding renderedSegmentURLs: Set<String>) -> [InlineImageGalleryItem] {
+        var seen = renderedSegmentURLs
+        var items: [InlineImageGalleryItem] = []
+        for link in MarkdownImageLinks.extract(from: text) {
+            guard let url = markdownImageURL(for: link.destination) else { continue }
+            guard seen.insert(url.absoluteString).inserted else { continue }
+            let trimmedLabel = link.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            let fallbackName = (MarkdownImageDestination.localFilePath(from: link.destination)
+                .map { URL(fileURLWithPath: $0).lastPathComponent })
+                ?? url.lastPathComponent
+            let label = trimmedLabel.isEmpty ? fallbackName : trimmedLabel
+            items.append(InlineImageGalleryItem(id: url.absoluteString, url: url, label: label))
+        }
+        return items
+    }
+
+    /// 当前会话里全部 Markdown 内嵌图片（按消息顺序，含独立图与混排图片链接），供全屏左右翻页。
     var conversationMarkdownImageURLs: [URL] {
         var seen = Set<String>()
         var urls: [URL] = []
         for message in messages where !message.isPending {
-            for segment in markdownSegments(message.text) {
-                if case .image(let url, _) = segment, !seen.contains(url.absoluteString) {
-                    seen.insert(url.absoluteString)
-                    urls.append(url)
-                }
+            for url in messageImageURLs(for: message.text) where seen.insert(url.absoluteString).inserted {
+                urls.append(url)
             }
         }
         return urls

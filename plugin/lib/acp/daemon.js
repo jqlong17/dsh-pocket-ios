@@ -53,6 +53,11 @@ export function buildDaemonForwardArgs(opts = {}) {
   if (opts.cloudflare) args.push('--cloudflare')
   if (opts.cloudflareToken) args.push('--cloudflare-token', String(opts.cloudflareToken))
   if (opts.publicUrl) args.push('--url', String(opts.publicUrl))
+  if (opts.relay === false) args.push('--no-relay')
+  else if (opts.relayPrimary) args.push('--relay')
+  if (opts.relayUrl && opts.relayUrl !== 'wss://relay.pobbot.com') {
+    args.push('--relay-url', String(opts.relayUrl))
+  }
   if (opts.name) args.push('--name', String(opts.name))
   if (opts.cwd) args.push('--cwd', String(opts.cwd))
   if (opts.command) args.push('--cmd', String(opts.command))
@@ -148,19 +153,36 @@ export function isProcessAlive(pid) {
   }
 }
 
-export async function requestDaemonPairUrl(port, publicBase) {
+export async function requestDaemonPairUrl(port, publicBase, { relay = false } = {}) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 3000)
   try {
+    const payload = relay
+      ? { relay: true }
+      : (publicBase ? { base: publicBase } : {})
     const res = await fetch(`http://127.0.0.1:${port}/dsh-pocket-ios/cli.pair`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(publicBase ? { base: publicBase } : {}),
+      body: JSON.stringify(payload),
       signal: controller.signal
     })
     if (!res.ok) return null
     const data = await res.json()
     return typeof data?.url === 'string' && data.url ? data.url : null
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function fetchDaemonHealth(port) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 3000)
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/health`, { signal: controller.signal })
+    if (!res.ok) return null
+    return await res.json()
   } catch {
     return null
   } finally {
@@ -177,12 +199,12 @@ async function readLogTail(logPath, maxLines = 12) {
   }
 }
 
-async function waitForDaemonReady(stateDir, minStartedAt, { timeoutMs = 40_000, logPath } = {}) {
+async function waitForDaemonReady(stateDir, minStartedAt, { timeoutMs = 40_000, logPath, relay = false } = {}) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     const state = await readDaemonState(stateDir)
     if (state && state.port && Number(state.startedAt || 0) >= minStartedAt - 1000 && isProcessAlive(state.pid)) {
-      const pairUrl = await requestDaemonPairUrl(state.port, state.publicBase)
+      const pairUrl = await requestDaemonPairUrl(state.port, state.publicBase, { relay })
       if (pairUrl) return { state, pairUrl }
     }
     await new Promise((r) => setTimeout(r, 350))
@@ -234,7 +256,7 @@ export async function installAndStartDaemon({
     await execFileP('launchctl', ['bootstrap', domain, plistPath], { timeout: 8000 })
     await execFileP('launchctl', ['kickstart', '-k', `${domain}/${ACP_DAEMON_LABEL}`], { timeout: 8000 }).catch(() => {})
 
-    const { state, pairUrl } = await waitForDaemonReady(stateDir, startedAt, { logPath })
+    const { state, pairUrl } = await waitForDaemonReady(stateDir, startedAt, { logPath, relay: Boolean(opts.relayPrimary) })
     return { state, pairUrl, plistPath, logPath, autoStart: true }
   }
 
@@ -251,7 +273,7 @@ export async function installAndStartDaemon({
   } finally {
     await outHandle.close()
   }
-  const { state, pairUrl } = await waitForDaemonReady(stateDir, startedAt, { logPath })
+  const { state, pairUrl } = await waitForDaemonReady(stateDir, startedAt, { logPath, relay: Boolean(opts.relayPrimary) })
   return { state, pairUrl, plistPath: null, logPath, autoStart: false }
 }
 
@@ -288,9 +310,13 @@ export async function getAcpDaemonStatus({ stateDir, home = osHomedir(), platfor
   const autoStartInstalled = Boolean(plistPath && existsSync(plistPath))
   const alive = Boolean(state?.pid && isProcessAlive(state.pid))
   let reachable = false
+  let health = null
   if (alive && state?.port) {
     const pairUrl = await requestDaemonPairUrl(state.port, state.publicBase)
     reachable = Boolean(pairUrl)
+    if (reachable) {
+      health = await fetchDaemonHealth(state.port)
+    }
   }
   return {
     running: alive && reachable,
@@ -298,6 +324,7 @@ export async function getAcpDaemonStatus({ stateDir, home = osHomedir(), platfor
     autoStartInstalled,
     plistPath,
     logPath: acpDaemonLogPath(stateDir),
-    state
+    state,
+    health
   }
 }

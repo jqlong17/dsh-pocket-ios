@@ -202,7 +202,8 @@ extension AppSettingsSheet {
     private var appearanceSummary: String {
         let appearance = AppearancePreference(rawValue: appearanceRaw) ?? .system
         let textSize = TextSizePreference(rawValue: textSizeRaw) ?? .small
-        return "\(appearance.title) · \(textSize.title)"
+        let appearanceLabel = (appearance == .system && LanguageStore.shared.isEnglish) ? "Auto" : appearance.title
+        return "\(appearanceLabel) · \(textSize.title)"
     }
 
     private var busyEnterSummary: String {

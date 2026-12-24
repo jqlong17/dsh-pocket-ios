@@ -60,4 +60,36 @@ final class MarkdownSegmentsTests: XCTestCase {
         XCTAssertEqual(seen, "./my shots/a b.png")
     }
 
+    func testStandaloneImageLinkSplitsIntoImageSegment() {
+        let md = "结果如下：\n[封面.jpg](file:///Users/ruska/cover.jpg)\n请查收。"
+        let segments = MarkdownSegments.split(md) { dest in
+            MarkdownImageDestination.resolveURL(destination: dest, serverURL: self.base, cwd: nil)
+        }
+        XCTAssertEqual(segments.count, 3)
+        guard case .text(let first) = segments[0],
+              case .image(let url, let caption) = segments[1],
+              case .text(let last) = segments[2] else {
+            return XCTFail("独立图片链接应拆为图片段：\(segments)")
+        }
+        XCTAssertEqual(first, "结果如下：")
+        XCTAssertEqual(caption, "封面.jpg")
+        XCTAssertTrue(url.absoluteString.contains("/api/file?path="))
+        XCTAssertEqual(last, "请查收。")
+    }
+
+    func testStandaloneNonImageLinkAndCodeFenceStayText() {
+        let md = """
+        [文档](https://example.com/guide)
+
+        ```markdown
+        [代码内.png](file:///tmp/a.png)
+        ![代码内图](file:///tmp/b.png)
+        ```
+        """
+        let segments = MarkdownSegments.split(md) { dest in
+            MarkdownImageDestination.resolveURL(destination: dest, serverURL: self.base, cwd: nil)
+        }
+        XCTAssertEqual(segments, [.text(md)])
+    }
+
 }

@@ -66,6 +66,8 @@ struct ConnectFailureMessage: Equatable {
     init(error: Error, context: Context = .general, address: String? = nil) {
         if let connectionError = error as? ConnectionError {
             self = Self.from(connectionError, context: context, address: address)
+        } else if let relayError = error as? DSHRelayError {
+            self = Self.from(relayError)
         } else if let urlError = error as? URLError {
             self = Self.from(urlError, address: address)
         } else if error is CancellationError {
@@ -191,8 +193,40 @@ private extension ConnectFailureMessage {
                     needsRescan: false)
     }
 
+    /// Pocket 中继 (E2EE) 传输层错误。
+    static func from(_ error: DSHRelayError) -> ConnectFailureMessage {
+        switch error {
+        case .timeout, .notConnected:
+            return Self(.transient,
+                        L10n.t("中继连接超时或电脑暂不在线。请确认电脑端 DSH 正在运行且已开启 Pocket 中继，稍后再试。"),
+                        needsRescan: false)
+        case .invalidKey, .invalidConfig, .decryptionFailed, .unsupportedVersion:
+            return Self(.invalidAddress,
+                        L10n.t("中继配对密钥无效或已变更，请回电脑重新扫码配对。"),
+                        needsRescan: true)
+        case .upstreamError(let msg):
+            return Self(.transient,
+                        L10n.tf("电脑那边回了错误：%@。先点「连接」重试一次；反复出现就回电脑重新扫码配对。", msg),
+                        needsRescan: false)
+        case .frameTooShort, .invalidChunkHeader, .chunkCountMismatch, .messageTooLarge:
+            return Self(.transient,
+                        L10n.t("网络暂时不通。等几秒再点「连接」就行，不用重新配对。"),
+                        needsRescan: false)
+        }
+    }
+
     /// URLSession 的网络错误。先处理证书/地址，再复用 DSHNetworkErrorPolicy 判断瞬时故障。
     static func from(_ error: URLError, address: String? = nil) -> ConnectFailureMessage {
+        if DSHConnectFailurePolicy.route(of: address) == .tailscale {
+            switch error.code {
+            case .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .timedOut:
+                return Self(.transient,
+                            L10n.t("连不上这个 Tailscale 地址。请确认手机上的 Tailscale 已开启并登录同一账号，且电脑端 DSH 正在运行，然后再试。"),
+                            needsRescan: false)
+            default:
+                break
+            }
+        }
         switch error.code {
         case .timedOut:
             return Self(.transient,

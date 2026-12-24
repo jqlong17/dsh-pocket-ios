@@ -83,33 +83,26 @@ final class SessionAPI {
     @MainActor
     func fetchWorkspaceFlags() async throws -> (archived: Set<String>, pinned: [String]) {
         guard let providers else { throw ConnectionError.invalidPayload }
-        let socket = URLSession.shared.webSocketTask(with: try providers.socketURL())
+        let socket = try await providers.client().connectWebSocket()
         let streamId = UUID().uuidString
         let open = StreamOpen(type: "open", streamId: streamId, endpoint: "workspace/follow",
                               payload: ["args": [:]])
         // 5 秒拿不到基线就当失败：列表刷新不该被一个后台流拖住。
         let timeout = Task {
             try? await Task.sleep(for: .seconds(5))
-            if !Task.isCancelled { socket.cancel(with: .goingAway, reason: nil) }
+            if !Task.isCancelled { socket.cancel() }
         }
         defer {
             timeout.cancel()
-            socket.cancel(with: .goingAway, reason: nil)
+            socket.cancel()
         }
-        socket.resume()
         let encoded = try JSONEncoder().encode(open)
         guard let requestText = String(data: encoded, encoding: .utf8) else {
             throw ConnectionError.invalidPayload
         }
-        try await socket.send(.string(requestText))
+        try await socket.send(text: requestText)
         while true {
-            let frame = try await socket.receive()
-            let data: Data
-            switch frame {
-            case .data(let bytes): data = bytes
-            case .string(let text): data = Data(text.utf8)
-            @unknown default: continue
-            }
+            let data = try await socket.receive()
             // 帧结构判断在 DSHKit（可测）；这里只处理结果。
             switch WorkspaceBaseline.decode(frame: data, streamId: streamId) {
             case .skip:

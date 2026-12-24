@@ -29,3 +29,24 @@ export function pickCloudflareConfig(raw) {
     credentialsFile: trim(source.credentialsFile),
   };
 }
+
+/**
+ * 是否开启「Pocket 中继 (E2EE) 后台常开保底」。
+ * 默认 true：无论当前面板展示 LAN / Tailscale / Cloudflare / EasyTier，
+ * 后台都保持 E2EE 中继长连接作为跨网容灾保底；仅当用户显式设为 false 时关闭。
+ */
+export function resolveRelayAlwaysOn(config) {
+  if (config && typeof config === 'object' && typeof config.relayAlwaysOn === 'boolean') {
+    return config.relayAlwaysOn;
+  }
+  return true;
+}
+
+/**
+ * 给定当前展示模式 `mode` 与持久化开关 `relayAlwaysOn`，判断后台是否应保活 Pocket 中继。
+ * - `mode === 'relay'` 时必须运行；
+ * - `relayAlwaysOn !== false`（默认 true）时，切到任何其它模式都保持中继不断开。
+ */
+export function shouldKeepRelayRunning({ mode, relayAlwaysOn = true } = {}) {
+  return mode === 'relay' || relayAlwaysOn !== false;
+}

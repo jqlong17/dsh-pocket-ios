@@ -51,4 +51,9 @@ public enum DemoModePolicy {
     public static func stressSessionCwd(at index: Int) -> String {
         index % 7 == 0 ? "~/projects/stress" : "~/projects/other"
     }
+
+    /// 把「距今多少秒」换算成 DSH 协议要求的**毫秒**时间戳（避免写秒导致会话列表显示 1970 年）。
+    public static func sessionUpdatedAtMilliseconds(now: Date = Date(), secondsAgo: TimeInterval) -> Double {
+        (now.timeIntervalSince1970 - secondsAgo) * 1000
+    }
 }

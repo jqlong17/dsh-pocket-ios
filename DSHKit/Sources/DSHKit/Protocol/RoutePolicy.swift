@@ -44,9 +44,16 @@ public enum RoutePolicy {
         let reachable = candidates.filter { $0.reachable }
         guard !reachable.isEmpty else { return nil }
 
+        // 优先级：1) 局域网直连 → 2) 公网直连/Tailscale/Cloudflare → 3) Pocket 中继 (E2EE) 自动容灾保底。
         let lanReachable = reachable.filter { $0.kind == .lan }
-        let pool = lanReachable.isEmpty ? reachable : lanReachable
-        return sortByLatency(pool).first?.address
+        if !lanReachable.isEmpty {
+            return sortByLatency(lanReachable).first?.address
+        }
+        let directReachable = reachable.filter { !DSHRelayURL.isRelayAddress($0.address) }
+        if !directReachable.isEmpty {
+            return sortByLatency(directReachable).first?.address
+        }
+        return sortByLatency(reachable).first?.address
     }
 
     /// RTT 小的在前；没有 RTT 的排在最后（可选中，但优先级最低）。

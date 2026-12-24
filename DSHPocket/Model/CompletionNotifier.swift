@@ -42,10 +42,10 @@ final class CompletionNotifier: NSObject, UNUserNotificationCenterDelegate {
         // 通知展开/Apple Watch 上会出现「回复」输入框。
         let reply = UNTextInputNotificationAction(
             identifier: Self.replyActionID,
-            title: "回复",
+            title: L10n.t("回复"),
             options: [],
-            textInputButtonTitle: "发送",
-            textInputPlaceholder: "回复 DSH…"
+            textInputButtonTitle: L10n.t("发送"),
+            textInputPlaceholder: L10n.t("回复 DSH…")
         )
         let category = UNNotificationCategory(
             identifier: Self.replyCategoryID,
@@ -74,13 +74,13 @@ final class CompletionNotifier: NSObject, UNUserNotificationCenterDelegate {
         // 首次要发通知时才问授权：这时候用户已经用起来了，弹框有上下文。
         requestPermission()
         let content = UNMutableNotificationContent()
-        content.title = title.isEmpty ? "对话已完成" : title
+        content.title = title.isEmpty ? L10n.t("对话已完成") : title
         // 正文优先显示「AI 说了什么」——用户真正想知道的是内容，而不是「完成了」这件事。
         let trimmedPreview = preview.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedPreview.isEmpty {
             content.body = trimmedPreview
         } else {
-            content.body = title.isEmpty ? "等待你的回复" : "「\(title)」等待你的回复"
+            content.body = title.isEmpty ? L10n.t("等待你的回复") : L10n.tf("「%@」等待你的回复", title)
         }
         content.sound = .default
         content.categoryIdentifier = Self.replyCategoryID

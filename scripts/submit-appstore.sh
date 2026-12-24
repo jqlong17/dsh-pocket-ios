@@ -94,24 +94,54 @@ say "关联 build ..."
 api PATCH "/appStoreVersions/$VER_ID/relationships/build" \
   "{\"data\":{\"type\":\"builds\",\"id\":\"$BUILD_ID\"}}" >/dev/null
 
-# ── 3. whatsNew（可选）──────────────────────────────────────────
+# ── 3. whatsNew（可选：支持按语言目录/多文件匹配，防止中文覆盖全部语言）──
 if [[ -n "$NOTES_FILE" ]]; then
-  [[ -f "$NOTES_FILE" ]] || die "找不到说明文件 $NOTES_FILE"
+  [[ -e "$NOTES_FILE" ]] || die "找不到说明文件或目录 $NOTES_FILE"
   say "写入 whatsNew（来源 ${NOTES_FILE}）"
   LOCS=$(api GET "/appStoreVersions/$VER_ID/appStoreVersionLocalizations")
   printf '%s' "$LOCS" | python3 -c '
-import sys, json, pathlib
+import sys, json, pathlib, re
+
 d = json.load(sys.stdin)
-text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+source = pathlib.Path(sys.argv[1])
+
+def resolve_text_for_locale(src: pathlib.Path, locale: str):
+    if src.is_dir():
+        candidates = [
+            src / f"whatsnew-{locale}.txt",
+            src / f"whatsnew-{locale}.md",
+            src / f"{locale}.txt",
+            src / f"{locale}.md",
+        ]
+        for c in candidates:
+            if c.is_file():
+                return c.read_text(encoding="utf-8").strip(), str(c)
+        return None, None
+    # 单文件若是 whatsnew-<locale>.(txt|md)，自动在同目录按 locale 匹配其它语言文件
+    m = re.match(r"^(whatsnew-)([A-Za-z]{2,3}(?:-[A-Za-z0-9]+)*)(\.(?:txt|md))$", src.name)
+    if m:
+        prefix, _, ext = m.groups()
+        sibling = src.parent / f"{prefix}{locale}{ext}"
+        if sibling.is_file():
+            return sibling.read_text(encoding="utf-8").strip(), str(sibling)
+        return None, None
+    return src.read_text(encoding="utf-8").strip(), str(src)
+
 for l in d.get("data", []):
-    vid = l["id"]; loc = l["attributes"].get("locale", "")
+    vid = l["id"]
+    loc = l["attributes"].get("locale", "")
+    text, used = resolve_text_for_locale(source, loc)
+    if not text:
+        print(f"SKIP\t{vid}\t{loc}", file=sys.stderr)
+        continue
     body = {"data": {"type": "appStoreVersionLocalizations", "id": vid, "attributes": {"whatsNew": text}}}
     pathlib.Path(f"/tmp/whatsnew_{vid}.json").write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
-    print(vid)
-' "$NOTES_FILE" | while read -r vid; do
+    print(f"{vid}\t{loc}\t{used}")
+' "$NOTES_FILE" | while IFS=$'\t' read -r vid loc used; do
     [[ -z "$vid" ]] && continue
+    say "  · ${loc} ← ${used}"
     curl -sS --max-time 40 -X PATCH -H "Authorization: Bearer $JWT" -H "Content-Type: application/json" \
-      -d @"/tmp/whatsnew_$vid.json" "$API_BASE/appStoreVersionLocalizations/$vid" >/dev/null || true
+      -d @"/tmp/whatsnew_${vid}.json" "$API_BASE/appStoreVersionLocalizations/$vid" >/dev/null || true
   done
 fi
 

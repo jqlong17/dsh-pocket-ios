@@ -47,33 +47,23 @@ extension ConnectionModel {
             return []
         }
         DiagFileLog.log("ws-load start url=\(url.absoluteString)")
-        // 必须用 shared：WebSocket 建连要带登录后的认证 cookie，
-        // 而 ephemeral session 不共享 cookie storage → 认证失败 → 连不上（踩过）。
-        let socket = URLSession.shared.webSocketTask(with: url)
-        socket.resume()
-        defer { socket.cancel(with: .goingAway, reason: nil) }
-
         let streamId = UUID().uuidString
         let open = StreamOpen(type: "open", streamId: streamId, endpoint: "workspace/follow",
                               payload: ["args": [:]] as [String: Any])
         guard let encoded = try? JSONEncoder().encode(open),
               let text = String(data: encoded, encoding: .utf8) else { return [] }
         do {
-            try await socket.send(.string(text))
+            let socket = try await client.connectWebSocket()
+            defer { socket.cancel() }
+            try await socket.send(text: text)
             // 首帧可能是 stream 的 open 确认（type=open）而不是 baseline，
             // 所以要一直读到「type=item 且 streamId 匹配」的那一帧。最多等 20 帧/3 秒。
             for _ in 0..<20 {
-                guard let message = await Self.receiveWithTimeout(socket, seconds: 3) else {
+                guard let frameData = await Self.receiveWithTimeout(socket, seconds: 3) else {
                     lastWorkspaceLoadError = "读帧超时（3 秒）"
                     return []
                 }
-                let frameData: Data? = {
-                    if case .string(let s) = message { return s.data(using: .utf8) }
-                    if case .data(let d) = message { return d }
-                    return nil
-                }()
-                guard let frameData,
-                      let object = try JSONSerialization.jsonObject(with: frameData) as? [String: Any] else {
+                guard let object = try JSONSerialization.jsonObject(with: frameData) as? [String: Any] else {
                     continue
                 }
                 if let error = object["error"] {
@@ -248,9 +238,9 @@ extension ConnectionModel {
 
     /// `socket.receive()` 本身没有超时：连接没就绪时会一直挂着，用户看到的就是「点了没反应」。
     /// 用 race 包一层，超时返回 nil 让调用方重试。
-    private static func receiveWithTimeout(_ socket: URLSessionWebSocketTask,
-                                           seconds: Int) async -> URLSessionWebSocketTask.Message? {
-        await withTaskGroup(of: URLSessionWebSocketTask.Message?.self) { group in
+    private static func receiveWithTimeout(_ socket: DSHWebSocketConnection,
+                                           seconds: Int) async -> Data? {
+        await withTaskGroup(of: Data?.self) { group in
             group.addTask {
                 try? await socket.receive()
             }

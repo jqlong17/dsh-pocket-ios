@@ -1,0 +1,4 @@
+"NSCameraUsageDescription" = "扫描 DSH Pocket 二维码以自动填写电脑连接地址。";
+"NSLocalNetworkUsageDescription" = "连接到运行 DSH 或 ACP 桥接的电脑，以在手机上查看和遥控 AI 编程会话。";
+"NSPhotoLibraryAddUsageDescription" = "保存会话中的图片到相册。";
+"NSPhotoLibraryUsageDescription" = "从相册选择图片添加到对话。";

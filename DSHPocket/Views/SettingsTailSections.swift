@@ -108,8 +108,13 @@ final class ProEntitlementStore {
         }
     }
 
-    func loadProduct() async {
-        guard proProduct == nil, !isLoadingProduct else { return }
+    func resetMessages() {
+        statusMessage = nil
+        errorMessage = nil
+    }
+
+    func loadProduct(force: Bool = false) async {
+        guard (force || proProduct == nil), !isLoadingProduct else { return }
         isLoadingProduct = true
         defer { isLoadingProduct = false }
         if let fetched = try? await Product.products(for: [Self.proProductId]).first {
@@ -133,10 +138,10 @@ final class ProEntitlementStore {
 
     @discardableResult
     func purchase() async -> Bool {
-        guard !isPurchasing else { return false }
+        guard !isPurchasing, !isRestoring else { return false }
         errorMessage = nil
         statusMessage = nil
-        if proProduct == nil { await loadProduct() }
+        if proProduct == nil { await loadProduct(force: true) }
         guard let product = proProduct else {
             errorMessage = L10n.t("Pro 商品正在 App Store 同步中，请稍后再试。")
             return false
@@ -174,7 +179,7 @@ final class ProEntitlementStore {
 
     @discardableResult
     func restorePurchases() async -> Bool {
-        guard !isRestoring else { return false }
+        guard !isRestoring, !isPurchasing else { return false }
         errorMessage = nil
         statusMessage = nil
         isRestoring = true
@@ -251,9 +256,9 @@ struct ProPaywallSheet: View {
                                        title: L10n.t("多台电脑与服务器秒切"),
                                        subtitle: L10n.t("家里 Mac、公司电脑与云服务器随时一键切换，会话与工作区各自隔离"))
                             Divider().padding(.leading, 36)
-                            featureRow(icon: "bolt.horizontal.circle",
-                                       title: L10n.t("后台断线续连与完整审批流"),
-                                       subtitle: L10n.t("切后台或换网络自动续连，工具执行、文件变更与终端命令随时在手机端审批"))
+                            featureRow(icon: "square.grid.2x2",
+                                       title: L10n.t("多引擎与多环境完全隔离"),
+                                       subtitle: L10n.t("同时接入 DSH 与多个 ACP 编程 Agent，各主机的会话、目录与连接通道互不干扰"))
                             Divider().padding(.leading, 36)
                             featureRow(icon: "checkmark.circle",
                                        title: L10n.t("一次买断，无订阅月费"),
@@ -281,17 +286,15 @@ struct ProPaywallSheet: View {
                     Button {
                         Task {
                             if await pro.purchase() {
-                                let action = model.connection.pendingProAction
-                                model.connection.pendingProAction = nil
-                                model.connection.activeProPaywall = nil
-                                dismiss()
-                                action?()
+                                completeUnlockAndDismiss()
                             }
                         }
                     } label: {
                         HStack(spacing: 8) {
-                            if pro.isPurchasing { ProgressView().tint(.white) }
-                            Text(L10n.tf("解锁 Pro · %@（一次买断）", pro.proProduct?.displayPrice ?? "¥28"))
+                            if pro.isPurchasing || pro.isLoadingProduct {
+                                ProgressView().tint(.white)
+                            }
+                            Text(purchaseButtonTitle)
                                 .fontWeight(.semibold)
                         }
                         .frame(maxWidth: .infinity)
@@ -299,18 +302,14 @@ struct ProPaywallSheet: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .tint(PocketTheme.brand)
-                    .disabled(pro.isPurchasing)
+                    .disabled(pro.isPurchasing || pro.isRestoring || pro.isLoadingProduct)
                     .accessibilityIdentifier("pro-paywall-purchase-button")
                     .padding(.top, 6)
 
                     Button {
                         Task {
                             if await pro.restorePurchases() {
-                                let action = model.connection.pendingProAction
-                                model.connection.pendingProAction = nil
-                                model.connection.activeProPaywall = nil
-                                dismiss()
-                                action?()
+                                completeUnlockAndDismiss()
                             }
                         }
                     } label: {
@@ -323,7 +322,7 @@ struct ProPaywallSheet: View {
                         .frame(height: 28)
                     }
                     .buttonStyle(.plain)
-                    .disabled(pro.isRestoring)
+                    .disabled(pro.isPurchasing || pro.isRestoring)
                     .accessibilityIdentifier("pro-paywall-restore-button")
 
                     Text(L10n.t("单台 DSH 电脑的核心连接与聊天功能永久免费。购买通过 Apple App Store 一次性结算，无自动续费。"))
@@ -346,11 +345,39 @@ struct ProPaywallSheet: View {
                     }
                 }
             }
+            .onAppear {
+                pro.resetMessages()
+            }
+            .onDisappear {
+                pro.resetMessages()
+            }
+            .onChange(of: pro.isPro) { _, unlocked in
+                if unlocked { completeUnlockAndDismiss() }
+            }
             .task {
                 await pro.loadProduct()
                 await pro.refreshEntitlements()
+                if pro.isPro { completeUnlockAndDismiss() }
             }
         }
+    }
+
+    private var purchaseButtonTitle: String {
+        if pro.isLoadingProduct && pro.proProduct == nil {
+            return L10n.t("正在加载价格…")
+        }
+        if let price = pro.proProduct?.displayPrice {
+            return L10n.tf("解锁 Pro · %@（一次买断）", price)
+        }
+        return L10n.t("解锁 Pro（一次买断）")
+    }
+
+    private func completeUnlockAndDismiss() {
+        let action = model.connection.pendingProAction
+        model.connection.pendingProAction = nil
+        model.connection.activeProPaywall = nil
+        dismiss()
+        action?()
     }
 
     private func featureRow(icon: String, title: String, subtitle: String) -> some View {

@@ -2,49 +2,74 @@
 
 import SwiftUI
 
-/// 首次使用前必须看过的数据与隐私说明（App Review 5.1.1(i) / 5.1.2(i)，2026-11-27 被拒）。
-///
-/// 为什么必须做成**显式授权**而不是只放隐私政策链接：
-/// 审核明确要求「disclose what data / who / permission before sending」，
-/// 只写在隐私政策或服务条款里不算。所以这里在发送任何内容前先让用户确认。
-///
-/// 我们不是「把数据卖给第三方」的产品：App 只连你**自己**运行的 DSH 主机，
-/// 由那台机器上你配置的模型提供方处理消息。这一点必须对用户和审核都说清楚。
+/// 首次使用前必须看过的数据与隐私说明（App Review 5.1.1(i) / 5.1.2(i)）。
 struct PrivacyConsentSheet: View {
-    /// 用户点了「同意并继续」。
     let onAccept: () -> Void
-    /// 用户点了「暂不」。
     let onDecline: () -> Void
     @Environment(\.dismiss) private var dismiss
 
-    private let sections: [(String, String)] = [
-        (L10n.t("会发送哪些数据"),
-         L10n.t("你输入的消息文本、你主动选择的图片、以及会话上下文（含你选择的工作区路径与其中的文本）。不发送通讯录、定位、相册全量、设备标识或广告数据。")),
-        (L10n.t("发送给谁"),
-         L10n.t("只发送给你自己运行的 DSH 主机（扫码配对时你指定的那台电脑或服务器）。我们不运营任何中转服务器，也不收集你的内容。")),
-        (L10n.t("之后的 AI 处理"),
-         L10n.t("那台 DSH 主机上配置的模型提供方（例如 DeepSeek）会处理这些内容。具体是哪一家，由你在自己的 DSH 里配置，App 无法更改。")),
-        (L10n.t("我们保存什么"),
-         L10n.t("账号、主机地址与设备凭证保存在你的设备钥匙串/本地；我们没有任何服务端存储你的对话内容。")),
+    private var brand: Color { PocketTheme.brand }
+    private var card: Color { Color(uiColor: .secondarySystemGroupedBackground) }
+    private var pageBackground: Color { Color(uiColor: .systemGroupedBackground) }
+
+    private let sections: [(icon: String, title: String, body: String)] = [
+        ("arrow.up.doc",
+         "会发送哪些数据",
+         "你输入的消息文本、你主动选择的图片、以及会话上下文（含你选择的工作区路径与其中的文本）。不发送通讯录、定位、相册全量、设备标识或广告数据。"),
+        ("lock.shield",
+         "发送给谁",
+         "默认直连你自己运行的 DSH 主机；如你主动选用「Pocket 中继 (E2EE)」，中继服务器仅转发端到端加密的密文帧，我们无法解密，也不存储或收集你的内容。"),
+        ("cpu",
+         "之后的 AI 处理",
+         "那台 DSH 主机上配置的模型提供方（例如 DeepSeek）会处理这些内容。具体是哪一家，由你在自己的 DSH 里配置，App 无法更改。"),
+        ("internaldrive",
+         "我们保存什么",
+         "账号、主机地址与设备凭证保存在你的设备钥匙串/本地；我们没有任何服务端存储你的对话内容。"),
     ]
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 14) {
                     Text(L10n.t("在你开始使用前，请了解数据如何流动"))
                         .font(.headline)
-                    ForEach(sections, id: \.0) { title, body in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(title).font(.subheadline.weight(.semibold))
-                            Text(body).font(.footnote).foregroundStyle(.secondary)
+                        .padding(.horizontal, 2)
+
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(sections.enumerated()), id: \.element.title) { index, item in
+                            if index > 0 {
+                                Divider().padding(.leading, 48)
+                            }
+                            HStack(alignment: .top, spacing: 12) {
+                                Image(systemName: item.icon)
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(brand)
+                                    .frame(width: 28, height: 28)
+                                    .background(brand.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(L10n.t(item.title))
+                                        .font(.subheadline.weight(.semibold))
+                                    Text(L10n.t(item.body))
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(14)
                         }
                     }
+                    .background(card, in: RoundedRectangle(cornerRadius: 14))
+
                     Text(L10n.t("继续即表示你同意按上述方式处理数据。你可以随时在「设置 → 数据与隐私」里撤回。"))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
                 }
-                .padding(18)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
             }
+            .background(pageBackground.ignoresSafeArea())
             .navigationTitle(L10n.t("数据与隐私"))
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) {
@@ -53,21 +78,33 @@ struct PrivacyConsentSheet: View {
                         onAccept()
                         dismiss()
                     } label: {
-                        Text(L10n.t("同意并继续")).frame(maxWidth: .infinity)
+                        Text(L10n.t("同意并继续"))
+                            .fontWeight(.semibold)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 50)
+                            .foregroundStyle(.white)
+                            .background(brand, in: RoundedRectangle(cornerRadius: 12))
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("privacy-accept")
+
                     Button {
                         onDecline()
                         dismiss()
                     } label: {
-                        Text(L10n.t("暂不同意")).frame(maxWidth: .infinity)
+                        Text(L10n.t("暂不同意"))
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .foregroundStyle(.secondary)
+                            .background(card, in: RoundedRectangle(cornerRadius: 12))
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("privacy-decline")
                 }
-                .padding(.horizontal, 18)
-                .padding(.bottom, 8)
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 10)
                 .background(.bar)
             }
         }

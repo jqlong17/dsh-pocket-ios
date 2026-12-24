@@ -147,12 +147,11 @@ enum ConnectionVault {
     /// 端口变化不改变「这是哪台电脑」，所以不该参与身份判断；
     /// 真正的隔离靠 host 不同（局域网 IP / ts.net / 隧道域名各不相同）。
     private static func vaultKey(_ address: String) -> String {
-        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed), let host = url.host else {
-            // 解析不出来就退化成原文（去掉会破坏 Keychain 的字符）
-            return trimmed.replacingOccurrences(of: "/", with: "_")
-        }
-        return host
+        DSHVaultKeyPolicy.legacyHostKey(for: address)
+    }
+
+    private static func instanceMapKey(_ address: String) -> String {
+        DSHVaultKeyPolicy.instanceMapKey(for: address)
     }
 
     /// 旧版 key（host-port）。只用于读取历史凭证，读到后迁移到新 key。
@@ -199,8 +198,8 @@ enum ConnectionVault {
     private static let hostInstanceDefaultsKey = "vault.hostInstanceIds"
 
     private static func instanceId(for address: String) -> String? {
-        let map = UserDefaults.standard.dictionary(forKey: hostInstanceDefaultsKey) as? [String: String]
-        return map?[vaultKey(address)]
+        let map = (UserDefaults.standard.dictionary(forKey: hostInstanceDefaultsKey) as? [String: String]) ?? [:]
+        return DSHVaultKeyPolicy.lookupInstanceId(for: address, in: map)
     }
 
     /// 按实例身份算 Keychain 槽位。与 host / 端口 / 网络路径全都无关。
@@ -208,17 +207,28 @@ enum ConnectionVault {
         "\(deviceServiceBase).iid.\(instanceId)"
     }
 
-    /// 记录「这个地址背后是哪个服务实例」，并把 host 槽里的旧凭证迁到实例槽。
-    /// 老插件没有 whoami，调用方拿不到 instanceId 时不会走到这里。
+    /// 记录「这个地址背后是哪个服务实例」（区分非默认端口如 `:8444`），
+    /// 仅在不存在同域名其他服务冲突时才把旧裸 host 槽凭证迁到实例槽，避免 DSH 与 ACP 互相覆盖。
     static func recordInstanceId(_ id: String, for address: String) {
         guard !id.isEmpty, !address.isEmpty else { return }
-        var map = (UserDefaults.standard.dictionary(forKey: hostInstanceDefaultsKey) as? [String: String]) ?? [:]
-        let host = vaultKey(address)
-        guard map[host] != id else { return }
-        map[host] = id
-        UserDefaults.standard.set(map, forKey: hostInstanceDefaultsKey)
-        if let legacy = read(service: deviceService(address)) {
+        let existing = (UserDefaults.standard.dictionary(forKey: hostInstanceDefaultsKey) as? [String: String]) ?? [:]
+        let key = instanceMapKey(address)
+        guard existing[key] != id else { return }
+        let (updated, shouldMigrate) = DSHVaultKeyPolicy.recordInstanceId(id, for: address, in: existing)
+        UserDefaults.standard.set(updated, forKey: hostInstanceDefaultsKey)
+        if shouldMigrate, let legacy = read(service: deviceService(address)) {
             write(legacy, service: deviceService(instanceId: id))
+        }
+    }
+
+    /// 直接保存指定的长期设备凭证（供 Pocket 中继等不经过 `HTTPCookieStorage` 的传输层使用）。
+    static func saveDeviceToken(_ token: String, for address: String) {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let iid = instanceId(for: address) {
+            write(trimmed, service: deviceService(instanceId: iid))
+        } else {
+            write(trimmed, service: deviceService(address))
         }
     }
 
@@ -228,11 +238,7 @@ enum ConnectionVault {
         let token = HTTPCookieStorage.shared.cookies(for: url)?
             .first { $0.name == "dsh-pocket-device" || $0.name == "dsh-acp-device" }?.value
         guard let token, !token.isEmpty else { return }
-        if let iid = instanceId(for: address) {
-            write(token, service: deviceService(instanceId: iid))
-        } else {
-            write(token, service: deviceService(address))
-        }
+        saveDeviceToken(token, for: address)
     }
 
     /// 取某个地址的设备凭证。地址为 nil 时返回 nil（没有地址就无从查起）。

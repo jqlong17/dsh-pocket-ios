@@ -35,6 +35,7 @@ public enum DSHEndpointPolicy {
 
     public static func kind(of address: String) -> DSHEndpointKind {
         guard let url = URL(string: address), let host = url.host?.lowercased() else { return .custom }
+        if url.scheme?.lowercased() == DSHRelayConfig.canonicalScheme { return .publicNetwork }
         if host == "localhost" || host.hasSuffix(".local") { return .lan }
         let parts = host.split(separator: ".").compactMap { Int($0) }
         if parts.count == 4 {

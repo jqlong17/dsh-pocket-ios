@@ -27,3 +27,82 @@ public enum InstanceIdentity {
         return machine
     }
 }
+
+/// 服务身份握手结果（`/dsh-pocket-ios/whoami`），同时适用于 HTTP 直连与 E2EE 中继。
+public struct DSHServiceIdentity: Equatable, Sendable {
+    public let instanceId: String?
+    public let kind: String?
+    public let machineName: String?
+
+    public init(instanceId: String? = nil, kind: String? = nil, machineName: String? = nil) {
+        self.instanceId = instanceId
+        self.kind = kind
+        self.machineName = machineName
+    }
+
+    /// 解析 `/dsh-pocket-ios/whoami` 的 JSON 响应体与 HTTP 响应头。
+    ///
+    /// 兼容当前运行中的旧版插件：即使 JSON body 里只有 `instanceId`/`kind`，
+    /// 也能从 `x-dsh-machine` 与 `x-dsh-instance` 响应头里提取完整身份。
+    public static func parse(data: Data, headers: [String: String]) -> DSHServiceIdentity {
+        let normalizedHeaders = Dictionary(
+            headers.map { ($0.key.lowercased(), $0.value) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let value = root?["value"] as? [String: Any]
+        let bodyId = InstanceIdentity.normalize(header: value?["instanceId"] as? String)
+        let headerId = InstanceIdentity.normalize(header: normalizedHeaders["x-dsh-instance"])
+        let rawKind = (value?["kind"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let kind = (rawKind?.isEmpty == false) ? rawKind : nil
+        let bodyMachine = MachineNamePolicy.resolve(header: value?["machineName"] as? String)
+        let headerMachine = MachineNamePolicy.resolve(header: normalizedHeaders["x-dsh-machine"])
+        return DSHServiceIdentity(
+            instanceId: bodyId ?? headerId,
+            kind: kind,
+            machineName: bodyMachine ?? headerMachine
+        )
+    }
+}
+
+/// 服务身份握手（`/dsh-pocket-ios/whoami`）的探测结果。
+///
+/// 严格区分「网络/传输层不可达」与「服务端可达」：
+/// - `.unreachable`：DNS 失败、Tailscale 未开启、超时、断网、中继不可达、或 5xx 网关/隧道断连。
+///   此时绝不能触发 Pro 付费墙（`.multiHost` / `.acpBridge`），必须按真实网络错误中止并提示用户。
+/// - `.reachable(identity, statusCode)`：服务端已响应（200 正常解析；4xx 老插件无 `/whoami` 时仍尽力提取响应头）。
+public enum DSHServiceIdentityProbe: Equatable, Sendable {
+    case reachable(identity: DSHServiceIdentity, statusCode: Int)
+    case unreachable(description: String)
+
+    public var allowsProGateEvaluation: Bool {
+        if case .reachable = self { return true }
+        return false
+    }
+
+    public var identity: DSHServiceIdentity? {
+        if case .reachable(let identity, _) = self { return identity }
+        return nil
+    }
+
+    /// 根据 HTTP 状态码、响应体与响应头构造探测结果：
+    /// - 200：解析 JSON body + 响应头；
+    /// - 5xx（含 502/503/504/530 等代理/隧道断连）：若无任何身份头，视为上游不可达（`.unreachable`）；
+    /// - 其余非 200（如老版插件 404）：视为服务端可达，忽略错误体并尽力提取 `x-dsh-*` 响应头。
+    public static func fromHTTPResponse(
+        statusCode: Int,
+        data: Data,
+        headers: [String: String]
+    ) -> DSHServiceIdentityProbe {
+        if statusCode == 200 {
+            return .reachable(identity: DSHServiceIdentity.parse(data: data, headers: headers), statusCode: statusCode)
+        }
+        let headerIdentity = DSHServiceIdentity.parse(data: Data(), headers: headers)
+        if (500..<600).contains(statusCode)
+            && headerIdentity.instanceId == nil
+            && headerIdentity.machineName == nil {
+            return .unreachable(description: "HTTP \(statusCode)")
+        }
+        return .reachable(identity: headerIdentity, statusCode: statusCode)
+    }
+}

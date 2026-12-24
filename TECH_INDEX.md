@@ -63,7 +63,11 @@
 | --- | --- | --- |
 | **用户发的图 / 附件** | `DSHPocket/Views/AttachmentThumbnail.swift` | 走 `attachmentId`，DSH 附件接口 |
 | **markdown 里的 http(s) 图** | `DSHPocket/Views/RemoteMarkdownImage.swift` | 直接用该 URL |
-| **markdown 里的本地路径** | `ConnectionModel+Endpoints.swift` · `markdownImageURL` | 转成 `/api/file?path=<绝对路径>`，**需要登录态（未登录返回 401，不是 404）** |
+| **markdown 里的本地路径** | `ConnectionModel+Endpoints.swift` · `markdownImageURL` | 转成 `/api/file?path=<绝对路径或~/>`，**需要登录态（未登录返回 401，不是 404）** |
+| **图片地址判定与规范化** | `DSHKit/Sources/DSHKit/Protocol/MarkdownImageDestination.swift` · `isImageDestination` | 扩展名白名单 + `~/` / `file://localhost` / `#L` 锚点 / 含中文空格远程图规范化 |
+| **图片链接提取器** | `DSHKit/Sources/DSHKit/Protocol/MarkdownImageLinks.swift` · `MarkdownImageLinks` | 提取独占行与混排 `[label](dest)` 图片链接（跳过代码块/反引号、去重、不与 `![alt]` 重复） |
+| **混排图片缩略图画廊条** | `DSHPocket/Views/InlineImageGalleryStrip.swift` · `InlineImageGalleryStrip` | 消息底部横向缩略图条，复用 `RemoteMarkdownImage` 与 `ImagePipeline` 缓存，点按全屏看图 |
+| **全屏图片缩放查看器** | `DSHPocket/Views/FullscreenImageViewer.swift` · `FullscreenImageViewer` | `UIScrollView` 双指缩放/平移/双击复位、下滑关闭、邻近页内存窗口、分享与相册保存 |
 
 - 取字节与缓存：`DSHPocket/Model/ImagePipeline.swift` · `ImagePipeline` / `ThumbnailDiskCache`
 - 字节来源抽象：`DSHPocket/Model/ImageSources.swift` · `AttachmentByteSource` / `RemoteURLByteSource`
@@ -106,6 +110,8 @@
 | 自动持久化的开关 | `DSHPocket/Session/ConnectionModel.swift` · `showToolProcess` / `autoRouteEnabled`（`didSet`） | 直接赋值即落盘 |
 | 手动持久化的开关 | `ConnectionModel+Sessions.swift` · `toggleCompletionAlerts` | 改它**必须**走这个方法，直接赋值不落盘 |
 | 密钥/凭证 | `DSHPocket/Support/AppSupport.swift` · `PinKeychain` / `ConnectionVault` | Keychain 封装 |
+| 温和原生好评引导策略 | `DSHKit/Sources/DSHKit/UI/ReviewPromptPolicy.swift` · `ReviewPromptPolicy` | 非 Demo + ≥5 轮真实回复 + 无错 + 非输入态 + 90 天冷却 + 同版本不重复，App 侧走 `ReviewPromptStore` + StoreKit 原生 `requestReview` |
+| 好评引导持久化 | `DSHPocket/Support/ReviewPromptStore.swift` · `ReviewPromptStore` | 读写 `ReviewPromptPolicy.State` 并驱动 `ConversationView` 原生评分请求 |
 
 ## 9. 诊断与遥测
 

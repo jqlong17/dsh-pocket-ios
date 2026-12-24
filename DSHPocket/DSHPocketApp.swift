@@ -52,9 +52,11 @@ struct DSHPocketApp: App {
                     )
                 }
                 .onAppear {
-                    // 授权与介绍合并进引导最后一页：启动只判断「是否已完成引导」。
-                    // 已同意但没看过引导的人，也要看引导（介绍是新的）。
-                    showingOnboarding = !OnboardingStore.hasSeen
+                    // 跳过多页产品介绍轮播，新用户直达 2 步连接页；仅在未同意隐私条款时弹一次轻量授权。
+                    if !PrivacyConsent.hasAccepted {
+                        showingConsent = true
+                    }
+                    OnboardingStore.hasSeen = true
                 }
                 .fullScreenCover(isPresented: $showingOnboarding) {
                     OnboardingView { demo in

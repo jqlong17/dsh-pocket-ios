@@ -43,6 +43,13 @@ import { promisify } from 'node:util'
 import QRCode from 'qrcode'
 import { CloudflareTunnel, findCloudflared } from './cloudflare.js'
 import { listSubdirectories } from './dir-list.js'
+import {
+  DEFAULT_RELAY_URL,
+  buildRelayPairingURI,
+  createRelayClient,
+  generateRelayCredentials,
+  normalizeRelayBaseURL,
+} from './relay.js'
 import { selectLanIPv4, lanEntryUrl } from './lan.js'
 import { findEasytier, readWireGuardPortal, normalizeWireGuardConfig, clientAddressFrom, coreCommand, randomNetwork, shadowrocketConf, installServiceCommand, uninstallServiceCommand, EASYTIER_DAEMON_LABEL } from './easytier.js'
 
@@ -145,7 +152,7 @@ const PERSISTED_PORT_FILE = join(LOG_DIR, 'proxy-port')
 
 // 实例身份（Issue #1）：跨重启稳定的 instanceId，供客户端归组与校验。
 import { validateNamed } from './cloudflare-named.js'
-import { mergeModeConfig, pickCloudflareConfig } from './mode-config.js'
+import { mergeModeConfig, pickCloudflareConfig, resolveRelayAlwaysOn, shouldKeepRelayRunning } from './mode-config.js'
 import { isNewer } from './update-check.js'
 import { normalizeDNSName, resolvedUrl, servePointsToPort } from './tailscale-url.js'
 import { loadOrCreateInstance as loadInstance, recordPort as recordInstancePort,
@@ -1083,12 +1090,77 @@ async function pluginUpdateStatus() {
   return value
 }
 
-const MODES = ['lan', 'tailscale', 'cloudflare', 'easytier']
+const MODES = ['relay', 'lan', 'tailscale', 'cloudflare', 'easytier']
 const MODE_LABELS = {
   cloudflare: 'Cloudflare',
   lan: '局域网',
   tailscale: 'Tailscale',
   easytier: 'EasyTier',
+  relay: 'Pocket 中继 (E2EE)',
+}
+
+/** E2EE WebSocket Relay client (lazy singleton; active when mode === 'relay'). */
+let relayClient = null
+let relayConfigCache = null
+
+function relayConfigFile() {
+  return join(LOG_DIR, 'relay.json')
+}
+
+async function readOrCreateRelayConfig() {
+  if (relayConfigCache) return relayConfigCache
+  const file = relayConfigFile()
+  try {
+    const raw = await readFile(file, 'utf8')
+    const parsed = JSON.parse(raw)
+    if (parsed?.roomId && parsed?.token && parsed?.key) {
+      const normalized = {
+        relayUrl: normalizeRelayBaseURL(parsed.relayUrl || DEFAULT_RELAY_URL) || DEFAULT_RELAY_URL,
+        roomId: String(parsed.roomId),
+        token: String(parsed.token),
+        key: String(parsed.key),
+      }
+      relayConfigCache = normalized
+      return normalized
+    }
+  } catch { /* not created yet */ }
+  const created = generateRelayCredentials({ relayUrl: DEFAULT_RELAY_URL })
+  relayConfigCache = created
+  try {
+    await mkdir(LOG_DIR, { recursive: true })
+    await writeFile(file, JSON.stringify(created, null, 2), { mode: 0o600 })
+  } catch { /* ignore write failure */ }
+  return created
+}
+
+async function saveRelayConfig(next) {
+  relayConfigCache = next
+  await mkdir(LOG_DIR, { recursive: true })
+  await writeFile(relayConfigFile(), JSON.stringify(next, null, 2), { mode: 0o600 })
+}
+
+async function ensureRelayClient(port) {
+  const cfg = await readOrCreateRelayConfig()
+  const localBaseUrl = `http://127.0.0.1:${port}`
+  if (relayClient) {
+    const st = relayClient.status()
+    if (st.relayUrl === cfg.relayUrl && st.roomId === cfg.roomId) {
+      relayClient.start()
+      return relayClient
+    }
+    relayClient.stop()
+    relayClient = null
+  }
+  relayClient = createRelayClient({
+    relayUrl: cfg.relayUrl,
+    roomId: cfg.roomId,
+    token: cfg.token,
+    key: cfg.key,
+    localBaseUrl,
+    log: (msg) => void logLine(msg),
+  })
+  relayClient.start()
+  return relayClient
 }
 
 /** 当前选中的模式（进程内）。持久化见 readMode/saveMode。 */
@@ -1174,8 +1246,45 @@ async function writeModeFile(next) {
 }
 
 async function saveMode(mode) {
-  // 合并而不是覆盖：原来的 `{ mode }` 会把命名隧道配置一起抹掉（用户切一次模式就得重填）
+  // 合并而不是覆盖：原来的 `{ mode }` 会把命名隧道配置与中继常开开关一起抹掉
   await writeModeFile(mergeModeConfig(await readModeFile(), { mode }))
+}
+
+async function readRelayAlwaysOn() {
+  return resolveRelayAlwaysOn(await readModeFile())
+}
+
+async function saveRelayAlwaysOn(enabled) {
+  await writeModeFile(mergeModeConfig(await readModeFile(), { relayAlwaysOn: Boolean(enabled) }))
+}
+
+async function reconcileRelayStandby({ mode = currentMode, port = proxyPort, relayAlwaysOn } = {}) {
+  const keepRunning = shouldKeepRelayRunning({ mode, relayAlwaysOn })
+  if (keepRunning) {
+    if (port) return ensureRelayClient(port)
+    return relayClient
+  }
+  if (relayClient) {
+    relayClient.stop()
+  }
+  return null
+}
+
+function buildRelaySummary({ relayAlwaysOn, cfg, client }) {
+  const st = client ? client.status() : null
+  const state = st
+    ? (st.state === 'idle' ? (relayAlwaysOn ? 'connecting' : 'disabled') : st.state)
+    : (relayAlwaysOn ? 'connecting' : 'disabled')
+  return {
+    alwaysOn: Boolean(relayAlwaysOn),
+    running: Boolean(st && st.state !== 'idle'),
+    state,
+    relayUrl: st?.relayUrl ?? cfg?.relayUrl ?? DEFAULT_RELAY_URL,
+    roomId: st?.roomId ?? cfg?.roomId ?? null,
+    clientOnline: Boolean(st?.clientOnline),
+    clientCount: Number(st?.clientCount ?? 0),
+    error: st?.error ?? null,
+  }
 }
 
 /** Cloudflare 隧道实例（端口取自 dsh web 的监听端口）。 */
@@ -1413,6 +1522,21 @@ async function modeStatus() {
   // 之前只在 tailscaleStatus 里返回，切到 modeStatus 后漏了 → 面板显示「—」（用户反馈）。
   const pin = await readPin()
   const modeFileData = await readModeFile()
+  const relayAlwaysOn = resolveRelayAlwaysOn(modeFileData)
+  let relayCfg = null
+  if (shouldKeepRelayRunning({ mode: currentMode, relayAlwaysOn }) && proxyPort) {
+    try {
+      relayCfg = await readOrCreateRelayConfig()
+      if (!relayClient || relayClient.status().state === 'idle') {
+        await ensureRelayClient(proxyPort)
+      }
+    } catch (error) {
+      await logLine(`relay standby ensure failed: ${error?.message ?? error}`)
+    }
+  } else if (relayConfigCache) {
+    relayCfg = relayConfigCache
+  }
+  const relaySummary = buildRelaySummary({ relayAlwaysOn, cfg: relayCfg, client: relayClient })
   const base = {
     // 临时/固定两种地址都要可切换：把已保存的命名隧道配置一起返回，面板才能预填。
     cloudflare: pickCloudflareConfig(modeFileData.cloudflare),
@@ -1420,6 +1544,8 @@ async function modeStatus() {
     // 以前只在旧的 tailscaleStatus() 里返回，换到 modeStatus 后漏了 → App 拿不到机器名，
     // 每次新地址都建一台主机（2026-11-25 实测：同一台 Mac 出现 DSH 1/3/4）。
     machineName: osHostname(),
+    relayAlwaysOn,
+    relay: relaySummary,
     // 实例身份与端口：degraded 表示「请求端口被占用、已换端口」——必须让用户看见。
     instanceId: (() => {
       const state = currentInstance()
@@ -1595,6 +1721,35 @@ async function modeStatus() {
       // 配对码（面板上方大二维码）本来就是 http://10.14.14.1:3091/?pair=xxx，
       // 手机代理配好后扫它即可自动登录。这里要把顺序讲清楚，否则用户会以为只能手填密码。
       hint: `先在手机代理里加载下方订阅（一次性），之后扫上方二维码即自动连接 http://${virtualHost}:${proxyPort}，无需密码。`,
+    }
+  }
+
+  if (currentMode === 'relay') {
+    if (!proxyPort) {
+      return { ...base, address: null, qr: null, state: 'error', error: '拿不到 dsh web 端口' }
+    }
+    const cfg = await readOrCreateRelayConfig()
+    const client = await ensureRelayClient(proxyPort)
+    const st = client.status()
+    const address = buildRelayPairingURI({
+      relayUrl: cfg.relayUrl,
+      roomId: cfg.roomId,
+      token: cfg.token,
+      key: cfg.key,
+      name: osHostname(),
+    })
+    const qr = await QRCode.toDataURL(address, { margin: 1, width: 360 })
+    const relayState = st.state === 'connected' ? 'ready' : (st.state === 'error' ? 'error' : 'starting')
+    return {
+      ...base,
+      address,
+      qr,
+      state: relayState,
+      error: st.error ?? null,
+      relay: buildRelaySummary({ relayAlwaysOn, cfg, client }),
+      hint: st.state === 'connected'
+        ? '已接入 Pocket 中继 (E2EE)（无需 VPN / Tailscale）。手机扫码即可跨网直连。'
+        : '正在连接 Pocket 中继 (E2EE)…',
     }
   }
 
@@ -1844,6 +1999,19 @@ function logAccess(req, res) {
   } catch { /* 日志失败不影响请求 */ }
 }
 
+  const rewriteApiFileTildePath = (reqUrl) => {
+    if (!reqUrl || !reqUrl.startsWith('/api/file?')) return reqUrl
+    try {
+      const parsed = new URL(reqUrl, 'http://127.0.0.1')
+      const raw = parsed.searchParams.get('path')
+      if (raw && /^~(?=\/|$)/.test(raw)) {
+        parsed.searchParams.set('path', raw.replace(/^~(?=\/|$)/, homedir()))
+        return `${parsed.pathname}${parsed.search}`
+      }
+    } catch { /* 保持原路径 */ }
+    return reqUrl
+  }
+
   const server = createServer((req, res) => {
     logAccess(req, res)
     try {
@@ -1853,7 +2021,7 @@ function logAccess(req, res) {
       }
       const proxyReq = httpRequest({
         host: '127.0.0.1', port: dshPort, method: req.method,
-        path: req.url, headers: forwardHeaders(req.headers),
+        path: rewriteApiFileTildePath(req.url), headers: forwardHeaders(req.headers),
       }, (proxyRes) => {
         // 与 upgrade 同一个坑：上游读到一半断开时 proxyRes 会抛 ECONNRESET，
         // 不接管就会打死整个 host。
@@ -1957,7 +2125,17 @@ function logAccess(req, res) {
           try {
             serveConfigured = Boolean(parseServeStatus(await tailscale(['serve', 'status'])).url)
           } catch { /* tailscale 不可用时忽略 */ }
-          if ((await readMode()) === 'tailscale' || serveConfigured) {
+          const [savedMode, relayAlwaysOn] = await Promise.all([readMode(), readRelayAlwaysOn()])
+          currentMode = savedMode
+          if (shouldKeepRelayRunning({ mode: savedMode, relayAlwaysOn })) {
+            try {
+              await ensureRelayClient(proxyPort)
+              await logLine(`启动自动保活 Pocket 中继 (E2EE)（mode=${savedMode}, relayAlwaysOn=${relayAlwaysOn}）`)
+            } catch (error) {
+              await logLine(`启动拉起 Pocket 中继失败: ${error?.message ?? error}`)
+            }
+          }
+          if (savedMode === 'tailscale' || serveConfigured) {
             const serve = await ensureTailscaleServe(proxyPort)
             await logLine(`监听后就绪对齐 serve: ${serve.ok ? serve.url : serve.error}（端口 ${proxyPort}）`)
             // 证书未就绪/未登录时不放弃：按退避节奏重试，直到成功或用尽次数。
@@ -1975,6 +2153,7 @@ function logAccess(req, res) {
     // DSH 退出/重载时必须显式停掉 cloudflared，否则它变成孤儿进程一直挂着：
     // 反复重启会累积多个隧道（每轮换一个域名），既浪费又让人以为「地址老在变」。
     try { void cloudflareFor(proxyPort).stop() } catch { /* 忽略 */ }
+    try { relayClient?.stop(); relayClient = null } catch { /* 忽略 */ }
   }
 }
 
@@ -2319,6 +2498,8 @@ export function apply(ctx) {
                 error: status.error,
                 pinSet: status.pinSet,
                 modes: MODES,
+                relayAlwaysOn: status.relayAlwaysOn,
+                relay: status.relay,
                 // 服务器没有面板：CLI 靠这个字段判断「已安装的插件是哪个版本」。
                 version: await readPluginVersion(),
               },
@@ -2371,10 +2552,15 @@ export function apply(ctx) {
             return
           }
           let requested = urlObject.searchParams.get('mode') ?? ''
-          if (!requested) {
+          let relayAlwaysOnParam = urlObject.searchParams.get('relayAlwaysOn')
+          if (!requested || relayAlwaysOnParam === null) {
             try {
               const raw = await readRawBody(req)
-              requested = String(JSON.parse(raw || '{}')?.mode ?? '')
+              const parsed = JSON.parse(raw || '{}')
+              if (!requested && parsed?.mode !== undefined) requested = String(parsed.mode)
+              if (relayAlwaysOnParam === null && typeof parsed?.relayAlwaysOn === 'boolean') {
+                relayAlwaysOnParam = parsed.relayAlwaysOn
+              }
             } catch { /* 用 query 里的 */ }
           }
           if (!MODES.includes(requested)) {
@@ -2384,12 +2570,29 @@ export function apply(ctx) {
           if (currentMode === 'cloudflare' && requested !== 'cloudflare' && cloudflareTunnel) {
             scheduleCloudflareStop('切换到 ' + requested)
           }
+          if (relayAlwaysOnParam !== null) {
+            const enabled = relayAlwaysOnParam === true || relayAlwaysOnParam === 'true' || relayAlwaysOnParam === '1'
+            await saveRelayAlwaysOn(enabled)
+          }
           currentMode = requested
           await saveMode(requested)
+          const relayAlwaysOn = await readRelayAlwaysOn()
+          await reconcileRelayStandby({ mode: requested, port: proxyPort, relayAlwaysOn }).catch((error) => {
+            void logLine(`cli.mode relay reconcile failed: ${error?.message ?? error}`)
+          })
           const status = await modeStatus()
           send(res, 200, {
             type: 'server-response',
-            result: { ok: true, value: { mode: status.mode, state: status.state, address: status.address } },
+            result: {
+              ok: true,
+              value: {
+                mode: status.mode,
+                state: status.state,
+                address: status.address,
+                relayAlwaysOn: status.relayAlwaysOn,
+                relay: status.relay,
+              },
+            },
           })
           return
         }
@@ -2447,7 +2650,20 @@ export function apply(ctx) {
           }
           const pairToken = generatePairToken()
           pairTokens.set(pairToken, { expiresAt: Date.now() + PAIR_TTL_MS })
-          const pairURL = `${status.address}/?pair=${encodeURIComponent(pairToken)}`
+          let pairURL
+          if (status.mode === 'relay') {
+            const cfg = await readOrCreateRelayConfig()
+            pairURL = buildRelayPairingURI({
+              relayUrl: cfg.relayUrl,
+              roomId: cfg.roomId,
+              token: cfg.token,
+              key: cfg.key,
+              pairToken,
+              name: osHostname(),
+            })
+          } else {
+            pairURL = `${status.address}/?pair=${encodeURIComponent(pairToken)}`
+          }
           await logLine(`cli pair token created: ${pairURL.replace(/pair=([^&]{6})[^&]*/, 'pair=$1…')}`)
           send(res, 200, {
             type: 'server-response',
@@ -2490,7 +2706,12 @@ export function apply(ctx) {
             const status = await modeStatus()
             send(res, 200, {
               ok: true,
-              value: { instanceId: status.instanceId, kind: 'dsh', protocol: 1 },
+              value: {
+                instanceId: status.instanceId,
+                machineName: status.machineName,
+                kind: 'dsh',
+                protocol: 1,
+              },
             })
           } catch (error) {
             await logLine(`whoami failed: ${error?.message ?? error}`)
@@ -2562,7 +2783,13 @@ function guessProto(req, host) {
             await logLine(`device token issue failed: ${error?.message ?? error}`)
           }
           await logLine('pair login ok')
-          const headers = { location: target, 'cache-control': 'no-store' }
+          const inst = currentInstance()
+          const headers = {
+            location: target,
+            'cache-control': 'no-store',
+            'x-dsh-machine': osHostname(),
+          }
+          if (inst?.id) headers['x-dsh-instance'] = inst.id
           if (deviceCookie.length) headers['set-cookie'] = deviceCookie
           res.writeHead(302, headers)
           res.end()
@@ -2934,11 +3161,15 @@ function guessProto(req, host) {
             send(res, 200, { type: 'server-response', rpcId, result: { ok: false, error: { code: 'bad-request', message: `unknown mode ${next}` } } })
             return
           }
-          // 互斥：切走之前先把上一种停掉，避免两个隧道进程同时跑
+          // Cloudflare 临时隧道按空闲定时回收；Pocket 中继默认后台常开保底，不再因切换模式被拆台。
           if (currentMode === 'cloudflare' && next !== 'cloudflare' && cloudflareTunnel) {
             scheduleCloudflareStop('切换到 ' + next)
           }
           currentMode = next
+          const relayAlwaysOn = await readRelayAlwaysOn()
+          void reconcileRelayStandby({ mode: next, port: proxyPort, relayAlwaysOn }).catch((error) => {
+            void logLine(`relay reconcile failed: ${error?.message ?? error}`)
+          })
           // 切回 Cloudflare：取消空闲停止并立刻异步拉起隧道，不等下一次轮询。
           if (next === 'cloudflare') {
             cancelCloudflareStop()
@@ -3013,6 +3244,46 @@ function guessProto(req, host) {
           send(res, 200, { type: 'server-response', rpcId, result: { ok: true, value } })
           return
         }
+        if (endpoint === 'relay.config') {
+          const args = body?.payload?.args ?? body?.payload ?? body?.args ?? body ?? {}
+          const existing = await readOrCreateRelayConfig()
+          let next = { ...existing }
+          let credsChanged = false
+          if (typeof args.relayUrl === 'string' && args.relayUrl.trim()) {
+            const normalized = normalizeRelayBaseURL(args.relayUrl)
+            if (!normalized) {
+              send(res, 200, { type: 'server-response', rpcId, result: { ok: false, error: { code: 'bad-request', message: 'Invalid relayUrl' } } })
+              return
+            }
+            if (normalized !== next.relayUrl) {
+              next.relayUrl = normalized
+              credsChanged = true
+            }
+          }
+          if (args.regenerate === true) {
+            next = generateRelayCredentials({ relayUrl: next.relayUrl })
+            credsChanged = true
+          }
+          if (credsChanged) {
+            await saveRelayConfig(next)
+          }
+          const alwaysOnPatch = typeof args.alwaysOn === 'boolean'
+            ? args.alwaysOn
+            : (typeof args.relayAlwaysOn === 'boolean' ? args.relayAlwaysOn : null)
+          if (alwaysOnPatch !== null) {
+            await saveRelayAlwaysOn(alwaysOnPatch)
+            await logLine(`relayAlwaysOn -> ${alwaysOnPatch}`)
+          }
+          const relayAlwaysOn = await readRelayAlwaysOn()
+          if (credsChanged && relayClient) {
+            relayClient.stop()
+            relayClient = null
+          }
+          await reconcileRelayStandby({ mode: currentMode, port: proxyPort, relayAlwaysOn })
+          const value = await modeStatus()
+          send(res, 200, { type: 'server-response', rpcId, result: { ok: true, value } })
+          return
+        }
         if (endpoint === 'pair.create') {
           const pairToken = generatePairToken()
           // 60 秒太短：从「看到二维码」到「手机上点开链接」要经过拿手机、开相机、
@@ -3022,6 +3293,22 @@ function guessProto(req, host) {
           // 按当前连接方式取地址：Cloudflare 用 quick 隧道，Tailscale 用固定地址，
           // 都没有时回退到请求 Host（局域网直连）。
             let status = await modeStatus()
+            if (status.mode === 'relay') {
+              const cfg = await readOrCreateRelayConfig()
+              if (proxyPort) await ensureRelayClient(proxyPort)
+              const pairURL = buildRelayPairingURI({
+                relayUrl: cfg.relayUrl,
+                roomId: cfg.roomId,
+                token: cfg.token,
+                key: cfg.key,
+                pairToken,
+                name: osHostname(),
+              })
+              const qr = await QRCode.toDataURL(pairURL, { margin: 1, width: 360 })
+              await logLine(`pair token created (relay): room=${cfg.roomId} relay=${cfg.relayUrl}`)
+              send(res, 200, { type: 'server-response', rpcId, result: { ok: true, value: { url: pairURL, qr, expiresIn: PAIR_TTL_MS / 1000 } } })
+              return
+            }
             // 这里必须**立刻返回**，不能等隧道：DSH 的 RPC 有超时，
             // 一旦阻塞超过它，面板会报 “invalid server-response failure”（2026-11-25 实测）。
             // 所以：没就绪 / 没探测通过 → 回 { retry: true }，由面板每 2 秒重试。
