@@ -400,4 +400,36 @@ final class DemoFlowUITests: XCTestCase {
         XCTAssertFalse(app.buttons["扫一扫，连接电脑"].exists, "应已进入已连接会话页，而非停留在未连接扫码页")
     }
 
+    /// 联调：点对话里的本地 md 链接 → 预览页出现。
+    /// 需要 LIVE_SERVER / LIVE_PIN / LIVE_SESSION_ID（否则跳过）。
+    func testLiveMarkdownFilePreview() throws {
+        var env = ProcessInfo.processInfo.environment
+        // xcodebuild 不一定把 shell env 传给 test runner；读一个本机 JSON 兜底。
+        if env["LIVE_SERVER"] == nil,
+           let data = FileManager.default.contents(atPath: "/tmp/live_test_env.json"),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String] {
+            env.merge(obj) { _, new in new }
+        }
+        guard let session = env["LIVE_SESSION_ID"], !session.isEmpty,
+              let server = env["LIVE_SERVER"], !server.isEmpty else {
+            throw XCTSkip("未提供 LIVE_SERVER / LIVE_SESSION_ID")
+        }
+        let app = XCUIApplication()
+        app.launchEnvironment["DSH_SERVER"] = server
+        app.launchEnvironment["DSH_PIN"] = env["LIVE_PIN"] ?? ""
+        app.launchEnvironment["DSH_OPEN"] = session
+        app.launch()
+        let linkText = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "面向Agent的CLI设计.md")).firstMatch
+        XCTAssertTrue(linkText.waitForExistence(timeout: 30), "含 md 链接的消息没出现")
+        let link = app.links.containing(NSPredicate(format: "label CONTAINS %@", "面向Agent的CLI设计.md")).firstMatch
+        if link.exists { link.tap() } else { linkText.tap() }
+        let title = app.staticTexts["2026-12-24-面向Agent的CLI设计.md"]
+        let appeared = title.waitForExistence(timeout: 15)
+        if !appeared { print("TREE<<<\(app.debugDescription)>>>TREE") }
+        XCTAssertTrue(appeared, "预览标题没出现")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "面向 Agent 的 CLI 设计")).firstMatch.waitForExistence(timeout: 15),
+                      "预览正文没渲染出来")
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "md-preview-live"; shot.lifetime = .keepAlways; add(shot)
+    }
+
 }

@@ -80,10 +80,8 @@ struct MarkdownFilePreviewSheet: View {
             return
         }
         do {
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 20
-            // 选中继要用中继 transport（dsh-relay:// 是自定义 scheme，URLSession 不认）。
-            let (data, response) = try await httpTransport(for: url).data(for: request)
+            // 按连接方式选 transport，并手动跟随 DSH /api/file 的 302（带 v 版本号）。
+            let (data, response) = try await fetchFileFollowingRedirects(url)
             let status = response.statusCode
             guard (200..<300).contains(status) else {
                 errorMessage = L10n.tf("电脑回了 HTTP %d：文件可能已经被删除或改名。", status)

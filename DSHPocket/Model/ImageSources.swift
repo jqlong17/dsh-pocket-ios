@@ -51,7 +51,7 @@ struct RemoteURLByteSource: ImageByteSource {
 
     func data(maxPixel: Int) async throws -> Data {
         let started = Date()
-        let (data, response) = try await httpTransport(for: url).data(for: URLRequest(url: url))
+        let (data, response) = try await fetchFileFollowingRedirects(url)
         if !(200..<300).contains(response.statusCode) {
             throw ImageSourceError.badStatus(response.statusCode)
         }
@@ -59,6 +59,13 @@ struct RemoteURLByteSource: ImageByteSource {
         imageLog.info("remote fetch url=\(url.lastPathComponent, privacy: .public) maxPixel=\(maxPixel) http=\(ms)ms bytes=\(data.count)")
         return data
     }
+}
+
+/// 读电脑上的文件（`api/file`）：按连接方式选 transport，并**手动跟随 302**。
+/// DSH 的 /api/file 第一次请求必然 302 到 `?path=…&v=<版本>`；URLSession 会自动跟，
+/// 中继 transport 不会。两条链路都走这里就一致了。
+func fetchFileFollowingRedirects(_ url: URL, timeout: TimeInterval = 20) async throws -> (Data, HTTPURLResponse) {
+    try await dshFetchFollowingRedirects(url: url, transport: httpTransport(for: url), timeout: timeout)
 }
 
 /// 按 URL 选 HTTP transport：`dsh-relay://` 是自定义 scheme，`URLSession.shared` 认不出
