@@ -126,3 +126,10 @@ public extension DSHRelaySession {
         }
     }
 }
+
+/// 底层网络错误要带 code：VPN / 代理下失败的分型（-1001 超时 / -1003 DNS /
+/// -1004 连不上 / -1202 TLS）只靠 localizedDescription 分不出来。
+func dshRelaySocketErrorDescription(_ error: Error) -> String {
+    let ns = error as NSError
+    return "\(ns.domain) \(ns.code): \(ns.localizedDescription)"
+}

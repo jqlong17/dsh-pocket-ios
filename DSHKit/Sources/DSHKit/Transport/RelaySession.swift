@@ -184,7 +184,7 @@ public actor DSHRelaySession {
                 keepaliveTask = nil
                 reassembler.clear()
                 failAllPending(DSHRelayError.notConnected)
-                updateState(DSHRelaySessionState(connected: false, hostOnline: false, hostCount: 0, lastError: error.localizedDescription))
+                updateState(DSHRelaySessionState(connected: false, hostOnline: false, hostCount: 0, lastError: dshRelaySocketErrorDescription(error)))
                 scheduleReconnect()
             }
             return false

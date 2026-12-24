@@ -395,7 +395,14 @@ extension ConnectionModel {
             persistConnectedState()
             recordDiagnostic("Pocket 中继 (E2EE) 连接成功：会话 \(sessionStore.sessions.count) 个")
         } catch {
+            // 把底层 socket 错误（URLSession 的 domain/code）记下来并带到界面上：
+            // 开着 VPN 失败时，只有「中继超时」这一个笼统文案，分不清是 DNS、TLS 还是路由。
+            let socketError = await relaySession.state.lastError
+            recordDiagnostic("中继连接失败：\(ConnectFailureMessage.diagnosticText(error))｜socket=\(socketError ?? "无")")
             applyConnectError(error, context: .pairing)
+            if let socketError, !socketError.isEmpty {
+                connection.errorMessage = (connection.errorMessage ?? "") + "\n（中继网络：\(socketError)）"
+            }
         }
     }
 }
