@@ -20,6 +20,8 @@ struct MessageRow: View {
     private var assistantContentWidth: CGFloat { BubbleWidthPolicy.assistantContentWidth(containerWidth: containerWidth) }
     @State private var previewItem: PreviewImageItem?
     @State private var copied = false
+    /// 选择态里 UITextView 当前选中的文本（空 = 没选，引用整条）。
+    @State private var selectedText = ""
     /// 只在"复制成功"时递增，触发原生触感反馈。
     @State private var copyHapticTick = 0
     private var isSelecting: Bool { model.selectingMessageId == message.id }
@@ -70,7 +72,9 @@ struct MessageRow: View {
                                   initialSelectionPoint: model.messagePressPoint,
                                   renderedHeight: model.messageRenderedHeight,
                                   initialSelectionOffset: model.messageSelectionRawOffset,
-                                  onLinkTap: onLinkTap)
+                                  onLinkTap: onLinkTap,
+                                  onSelectionChange: { selectedText = $0 },
+                                  onQuoteSelection: { quoteSelected($0) })
         } else if isCompact {
             compactContent
         } else if message.isUser, let quoted = leadingQuote {
@@ -471,38 +475,19 @@ struct MessageRow: View {
                 if !message.isUser { Spacer(minLength: BubbleWidthPolicy.assistantBubbleTrailingGap) }
             }
             if isSelecting {
-                // 选择态底部操作条：复制整条 / 完成 / 引用（整条消息）。
-                HStack(spacing: 16) {
-                    selectionAction(copied ? L10n.t("已复制") : L10n.t("复制整条"),
-                                    systemImage: copied ? "checkmark" : "doc.on.doc") {
-                        UIPasteboard.general.string = message.text
-                        copyHapticTick &+= 1
-                        copied = true
-                        AccessibilityAnnouncer.announce(L10n.t("已复制整条消息"))
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .seconds(1.5))
-                            copied = false
-                        }
-                    }
-                    selectionAction(L10n.t("完成"), systemImage: "checkmark") {
-                        model.selectingMessageId = nil
-                    }
-                    if !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        selectionAction(L10n.t("引用"), systemImage: "quote.bubble") {
-                            model.beginQuote(message)
-                            model.selectingMessageId = nil
-                        }
-                        .accessibilityIdentifier("message-selection-quote")
-                    }
-                }
-                .padding(.top, 2)
-                .accessibilityIdentifier("message-selection-actions")
+                MessageSelectionBar(message: message, model: model,
+                                    selectedText: $selectedText,
+                                    copied: $copied,
+                                    copyHapticTick: $copyHapticTick)
             }
             if message.isPending, let state = model.pendingSendState(for: message) {
                 PendingSendStatusView(message: message, model: model, state: state)
             }
         }
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
+        .onChange(of: model.selectingMessageId) { _, id in
+            if id == message.id { selectedText = "" }
+        }
         // 长按不再弹菜单：ConversationView 识别到长按后直接进入选择态（A 方案）。
         // 「复制整条 / 完成 / 引用」位于选择态底部的操作条。
         .sensoryFeedback(.success, trigger: copyHapticTick)
@@ -511,18 +496,13 @@ struct MessageRow: View {
         }
     }
 
-    /// 选择态底部的一个小动作按钮（复制整条 / 完成 / 引用）。
-    @ViewBuilder
-    private func selectionAction(_ title: String, systemImage: String,
-                                 action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.caption.weight(.semibold))
-                .labelStyle(.titleAndIcon)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
+    /// 有选区就只引用选中的那一段，没选区才引用整条。
+    private func quoteSelected(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        model.beginQuote(message, text: trimmed.isEmpty ? message.text : trimmed)
+        model.selectingMessageId = nil
     }
+
 }
 
 

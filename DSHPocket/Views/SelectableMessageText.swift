@@ -29,6 +29,10 @@ struct SelectableMessageText: UIViewRepresentable {
     var initialSelectionOffset: Int?
     /// 点击正文内链接的回调（弹出打开/复制菜单）。
     var onLinkTap: ((URL) -> Void)? = nil
+    /// 当前选中的文本（用于「引用」按钮只引用选中的那一段）。
+    var onSelectionChange: (String) -> Void = { _ in }
+    /// 系统编辑菜单里的「引用」动作（与「拷贝」并列）。
+    var onQuoteSelection: (String) -> Void = { _ in }
 
     @AppStorage(TextSizePreference.storageKey) private var textSizeRaw = TextSizePreference.small.rawValue
 
@@ -64,11 +68,18 @@ struct SelectableMessageText: UIViewRepresentable {
         return UIFontMetrics(forTextStyle: textStyle).scaledFont(for: mono, compatibleWith: trait)
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(onLinkTap: onLinkTap) }
+    func makeCoordinator() -> Coordinator {
+        let coordinator = Coordinator(onLinkTap: onLinkTap)
+        coordinator.onSelectionChange = onSelectionChange
+        coordinator.onQuoteSelection = onQuoteSelection
+        return coordinator
+    }
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var didLocate = false
         var onLinkTap: ((URL) -> Void)?
+        var onSelectionChange: ((String) -> Void)?
+        var onQuoteSelection: ((String) -> Void)?
 
         init(onLinkTap: ((URL) -> Void)?) {
             self.onLinkTap = onLinkTap
@@ -113,6 +124,8 @@ struct SelectableMessageText: UIViewRepresentable {
 
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.onLinkTap = onLinkTap
+        context.coordinator.onSelectionChange = onSelectionChange
+        context.coordinator.onQuoteSelection = onQuoteSelection
         view.traitOverrides.preferredContentSizeCategory = contentSizeCategory
         let attributed = attributed(markdown, isUser: isUser)
         if view.attributedText.string != attributed.string

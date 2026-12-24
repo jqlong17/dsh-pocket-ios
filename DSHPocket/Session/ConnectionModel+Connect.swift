@@ -426,8 +426,8 @@ extension ConnectionModel {
     }
 
     @MainActor
-    func beginQuote(_ message: PocketMessage) {
-        let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    func beginQuote(_ message: PocketMessage, text selectedText: String? = nil) {
+        let text = (selectedText ?? message.text).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         withAnimation(PocketMotion.animation(.easeInOut(duration: 0.18))) {
             outbox.pendingQuote = PendingQuote(

@@ -99,6 +99,8 @@
 		A1B2C3D4E5F60718293A4D14 /* MemorySessionPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D13 /* MemorySessionPickerSheet.swift */; };
 		A1B2C3D4E5F60718293A4D18 /* MemoryDataActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D17 /* MemoryDataActions.swift */; };
 		A1B2C3D4E5F60718293A4D20 /* MemoryAutoTasksSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D19 /* MemoryAutoTasksSection.swift */; };
+		A1B2C3D4E5F60718293A4D24 /* SelectableMessageText+Selection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D23 /* SelectableMessageText+Selection.swift */; };
+		A1B2C3D4E5F60718293A4D22 /* MessageSelectionBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D21 /* MessageSelectionBar.swift */; };
 		A1B2C3D4E5F60718293A4D16 /* Localization+Memory.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D15 /* Localization+Memory.swift */; };
 		A990B0010000000000000006 /* Localization+Approval.swift in Sources */ = {isa = PBXBuildFile; fileRef = A990B0010000000000000005 /* Localization+Approval.swift */; };
 		A990B0010000000000000008 /* FeatureFlags.swift in Sources */ = {isa = PBXBuildFile; fileRef = A990B0010000000000000007 /* FeatureFlags.swift */; };
@@ -279,6 +281,8 @@
 		A1B2C3D4E5F60718293A4D13 /* MemorySessionPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemorySessionPickerSheet.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4D17 /* MemoryDataActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryDataActions.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4D19 /* MemoryAutoTasksSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryAutoTasksSection.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4D23 /* SelectableMessageText+Selection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SelectableMessageText+Selection.swift"; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4D21 /* MessageSelectionBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MessageSelectionBar.swift"; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4D15 /* Localization+Memory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Localization+Memory.swift"; sourceTree = "<group>"; };
 		A990B0010000000000000005 /* Localization+Approval.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Localization+Approval.swift"; sourceTree = "<group>"; };
 		A990B0010000000000000007 /* FeatureFlags.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureFlags.swift; sourceTree = "<group>"; };
@@ -580,6 +584,8 @@
 				A1B2C3D4E5F60718293A4D13 /* MemorySessionPickerSheet.swift */,
 				A1B2C3D4E5F60718293A4D17 /* MemoryDataActions.swift */,
 				A1B2C3D4E5F60718293A4D19 /* MemoryAutoTasksSection.swift */,
+				A1B2C3D4E5F60718293A4D23 /* SelectableMessageText+Selection.swift */,
+				A1B2C3D4E5F60718293A4D21 /* MessageSelectionBar.swift */,
 				91B78B4F581F4025F6DCD0CE /* AttachmentThumbnail.swift */,
 				663AD79AC0134C7169F385DB /* CameraPicker.swift */,
 				1C85905E6E369E84E7C80FB1 /* ConnectView.swift */,
@@ -888,6 +894,8 @@
 				A1B2C3D4E5F60718293A4D14 /* MemorySessionPickerSheet.swift in Sources */,
 				A1B2C3D4E5F60718293A4D18 /* MemoryDataActions.swift in Sources */,
 				A1B2C3D4E5F60718293A4D20 /* MemoryAutoTasksSection.swift in Sources */,
+				A1B2C3D4E5F60718293A4D24 /* SelectableMessageText+Selection.swift in Sources */,
+				A1B2C3D4E5F60718293A4D22 /* MessageSelectionBar.swift in Sources */,
 				A1B2C3D4E5F60718293A4D16 /* Localization+Memory.swift in Sources */,
 				A990B0010000000000000006 /* Localization+Approval.swift in Sources */,
 				A990B0010000000000000008 /* FeatureFlags.swift in Sources */,

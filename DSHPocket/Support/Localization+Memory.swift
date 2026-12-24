@@ -99,5 +99,6 @@ extension L10n {
         "连接 Antigravity（及其他 ACP 助手）": "Connect Antigravity (& other ACP agents)",
         "在电脑终端运行下方命令，会自动打印二维码与 8 位访问密码；可直接扫码或填到上方连接。": "Run this command in your computer's terminal to print a QR code and 8-digit PIN, then scan or enter them above.",
         "外出使用可运行 npx dsh-pocket-ios acp --tailscale 自动通过 Tailscale HTTPS 暴露。": "For remote access outside Wi-Fi, run npx dsh-pocket-ios acp --tailscale to expose over Tailscale HTTPS.",
+        "引用选中": "Quote selection",
     ]
 }
