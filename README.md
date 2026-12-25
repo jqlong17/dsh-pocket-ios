@@ -1,8 +1,18 @@
 # DSH Pocket iOS
 
-把 **DeepSeek Harness（DSH）** 装进口袋——原生 SwiftUI 的 iOS 客户端 + 配套 DSH 插件。
+<p align="center">
+  <img src="assets/banner-v1.3.png" alt="DSH Pocket 1.3 — Control your local AI. Zero VPN setup." width="100%">
+</p>
 
-电脑上继续跑 DSH，手机扫码就能看会话、发指令、接结果；通勤、外出、躺床上都能接着用。
+把 **DeepSeek Harness（DSH）** 及主流本机 AI 编程 Agent（**Antigravity、Claude Code、OpenAI Codex、Gemini CLI**）装进口袋——原生 SwiftUI 的 iOS 客户端 + 开源跨平台桥接插件 `dsh-pocket-ios`。
+
+电脑或云服务器上继续跑 AI，**只需一个 DSH Pocket**，免美区账号、免 Tailscale、不抢 iOS VPN 槽位，手机 5G 随时看会话、审 Diff、发指令、接结果。
+
+> **v1.3.0 正式版亮点**
+> - **内置 Pocket 端到端加密中继（`AES-256-GCM`）**：免美区账号下 Tailscale、不抢 iOS 唯一 VPN 槽位，中继服务器零明文可见，装完即用；
+> - **三级无感容灾自动切路**：按「局域网 > Tailscale/直连 > Pocket 加密中继」多通道自动选路，离开 Wi-Fi 切 5G 不断流；
+> - **不绑定 DSH · 通用 ACP 多 AI × 多设备通控**：一台手机同时连接家里 Mac、云服务器 Linux（DSH CLI / Codex）与公司 Windows（Antigravity CLI / Gemini CLI）；
+> - **8× 原生 Gzip 压缩 + 60ms 流式合帧**：百条会话 `0.9s` 秒开，AI 回复图片全面内联预览与缩放保存。
 
 ## 快速开始
 
@@ -24,8 +34,8 @@ dsh plugin add dsh-pocket-ios
 
 装完**重启 DSH**并刷新页面，然后到 **设置 → 手机访问 → 手机访问（iOS）** 点开二维码，手机上扫码即可。
 
-**两步就通了。** 插件会自动处理网络（局域网 / Cloudflare / Tailscale / EasyTier 四种方式都在设置页可切），
-手机端多数情况**什么都不用另外装**。详细说明见下方[连接方式](#连接方式)。
+**两步就通了。** 插件内置 **Pocket 端到端加密中继**（同时支持局域网 / Cloudflare / Tailscale / EasyTier 随时切换），
+手机端**无需另外安装 Tailscale 或其他组网软件**，也不抢 iOS 唯一 VPN 槽位。详细说明见下方[连接方式](#连接方式)。
 
 <table align="center">
   <tr>
@@ -56,7 +66,7 @@ dsh plugin add dsh-pocket-ios
 远程访问自己电脑这件事，向来要先折腾网络（端口转发、内网穿透、VPN）。这里把它变成一次扫码：
 
 - **扫码免密**：电脑设置页生成一次性配对二维码（可重复打开、剩余 30 秒自动轮换），手机扫码直接登录；
-- **四种连接方式**：局域网 / Cloudflare / Tailscale / EasyTier，随时切换，全部由**一个插件**提供，**手机端多数情况什么都不用装**；
+- **五种连接方式**：**Pocket 加密中继（E2EE · 推荐）** / 局域网 / Cloudflare / Tailscale / EasyTier，随时切换，全部由**一个插件**提供，**手机端只需 DSH Pocket，无需 Tailscale、不抢 VPN 槽位**；
 - **服务器也能用**：DSH 装在无图形界面的云服务器上时，用 CLI 在终端出码；
 - **连一次长期免密**：设备凭证存进 Keychain（1 年），重装 App、DSH 重启都不用重新扫码。
 
@@ -99,13 +109,14 @@ dsh plugin add dsh-pocket-ios
 
 ## 连接方式
 
-四种方式都在 **DSH → 设置 → 手机访问（iOS）** 里切换，二维码会跟着当前方式变。
+五种方式都在 **DSH → 设置 → 手机访问（iOS）** 里切换，二维码会跟着当前方式变。
 
 | 方式 | 适合 | 手机端要装 |
 | --- | --- | --- |
-| **局域网** | 手机和电脑同一 Wi-Fi | **什么都不用** |
-| **Cloudflare** | 人在外面，任何网络 | **什么都不用**（首次电脑自动下载约 20MB） |
-| **Tailscale** | 长期使用、要固定地址 | Tailscale |
+| **Pocket 中继（E2EE · 推荐）** | 出门 5G / 跨网直连，开着公司或个人代理不冲突 | **什么都不用**（AES-256-GCM 端到端加密，中继零明文） |
+| **局域网** | 手机和电脑同一 Wi-Fi（自动优先） | **什么都不用** |
+| **Cloudflare** | 自有域名 / 临时隧道 | **什么都不用**（首次电脑自动下载约 20MB） |
+| **Tailscale** | 已有 Tailscale 组网环境 | Tailscale |
 | **EasyTier** | 自主组网、不依赖境外服务 | Shadowrocket 等代理 App |
 
 > 不再需要第三方 `dsh-pocket` 插件。
@@ -124,10 +135,13 @@ dsh plugin add dsh-pocket-ios
 除原生支持 DSH 外，也支持通过标准 **ACP（Agent Client Protocol）** 直连电脑上运行的本地 AI 编程 Agent（包括 **Claude Code、Codex、Gemini CLI、Google Antigravity** 等，默认端口 `3098`，与 DSH 完全独立）：
 
 ```bash
-# 局域网（同 Wi-Fi，后台常驻 + macOS 开机自启，扫码后可关终端）
+# Pocket 端到端加密中继（推荐：免 VPN / 不抢槽位，出门 5G 直连，扫码后可关终端）
+npx dsh-pocket-ios@latest acp --relay --daemon
+
+# 局域网（同 Wi-Fi，后台常驻 + macOS 开机自启）
 npx dsh-pocket-ios@latest acp --daemon
 
-# Tailscale HTTPS（推荐外出使用）
+# Tailscale HTTPS（已有 Tailscale 组网时可用）
 npx dsh-pocket-ios@latest acp --tailscale --daemon
 
 # Cloudflare 临时隧道 / 固定域名隧道
@@ -143,7 +157,7 @@ npx dsh-pocket-ios@latest acp qr | status | stop
 
 ## 免费与 DSH Pocket Pro
 
-- **核心免费（永久有效、无广告）**：1 台 DSH 电脑的全部远程聊天、4 种连接方式、扫码免密、审批/提问卡片与后台提醒。
+- **核心免费（永久有效、无广告）**：1 台 DSH 电脑的全部远程聊天、**Pocket 端到端加密中继**与多通道连接、扫码免密、审批/提问卡片与后台提醒。
 - **DSH Pocket Pro（一次买断，国区 ¥28 / 美区 US$9.99，无订阅）**：解锁无限多主机管理秒切（第 2 台及以上电脑/云服务器）以及标准 ACP 多 Agent 桥接（Claude Code / Codex / Gemini CLI / Antigravity 等）。
 
 > 完整中文/英文使用说明：<https://dsh-pocket.pobbot.com/docs>
