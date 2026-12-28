@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { validateHeaderValue } from 'node:http'
 import { join } from 'node:path'
@@ -22,17 +23,37 @@ class Store {
 function fixture(overrides = {}) {
   const routes = new Set()
   const timers = new Set()
-  const server = { on: noop, listen() { this.open = true }, close() { this.open = false } }
+  const updateTimers = new Set()
+  let serveRetryCancelled = 0
+  let cloudflareStopCancelled = 0
+  const server = {
+    on: noop,
+    address: () => ({ port: 3091 }),
+    listen(_port, _host, cb) { this.open = true; cb?.() },
+    close() { this.open = false },
+  }
   const env = {
-    URL, join, CHANNEL: '/dsh-pocket-ios', LOG_DIR: '.', homedir: () => '.', readFile: async () => '{}',
+    URL, join, createHash, CHANNEL: '/dsh-pocket-ios', LOG_DIR: '.', homedir: () => '.', readFile: async () => '{}',
     MemoryStore: Store, AutoTaskStore: Store, SubagentsStore: Store, AutoMemoryScheduler: Store,
     MEMORY_FACT_PATH: '', installMemoryPrompt: noop, installSubagentsPrompt: noop,
     registerRemoteTools: async () => {}, registerMemoryTool: async () => {}, registerSubagentTool: async () => {},
     readPeers: noop, logLine: noop, currentMode: 'lan', listActiveSessionFiles: () => [],
-    setTimeout(fn, ms) { if (ms === 10000) timers.add(fn); return fn }, clearTimeout: fn => timers.delete(fn),
+    setTimeout(fn, ms) {
+      if (ms === 10000) timers.add(fn)
+      if (ms === 15000) updateTimers.add(fn)
+      return fn
+    },
+    clearTimeout(fn) { timers.delete(fn); updateTimers.delete(fn) },
     setInterval: () => ({}), clearInterval: noop, createServer: () => server,
     PERSISTED_PORT_FILE: '', ENV_PROXY_PORT: null, DEFAULT_PROXY_PORT: 3091, readPersistedPort: async () => null,
+    writePersistedPort: async () => {},
     preferredPort: () => 3091, portCandidates: () => [3091], selectProxyPort: async () => ({ port: 3091 }),
+    proxyPort: 3091, proxyPortFallback: null, relayClient: null,
+    cancelServeRetry: () => { serveRetryCancelled += 1 },
+    cancelCloudflareStop: () => { cloudflareStopCancelled += 1 },
+    readMode: async () => 'lan', readRelayAlwaysOn: async () => false,
+    shouldKeepRelayRunning: () => false, ensureRelayClient: async () => null,
+    tailscale: async () => '', parseServeStatus: () => ({ url: null }),
     osHostname: () => 'PC', currentInstance: () => ({ id: 'abcd1234' }),
     encodeJson: body => ({ body, headers: {} }), isAnonymousChannelPath,
     checkConnectionAuthRejection, readBody: async () => ({ rpcId: 'r1' }),
@@ -60,7 +81,10 @@ function fixture(overrides = {}) {
     await [...routes][0].handler({ method: 'POST', url: '/dsh-pocket-ios/tailscale.status', headers: {} }, res)
     return res
   }
-  return { mount, routes, timers, server, status }
+  return {
+    mount, routes, timers, updateTimers, server, status, env,
+    counters: () => ({ serveRetryCancelled, cloudflareStopCancelled }),
+  }
 }
 
 test('同一进程启停两次：路由、代理和巡检随作用域释放', async () => {
@@ -116,4 +140,73 @@ test('状态异常仍返回已解析的 rpcId 和原 ASCII 机器名', async () 
   assert.equal(headers['x-dsh-machine'], 'PC')
   assert.equal(body.result.error.message, 'offline')
   assert.equal(body.rpcId, 'r1')
+})
+
+test('ensureRelayClient 异步返回前已卸载时，必须立即停掉孤儿中继客户端并清理重载定时器', async () => {
+  let resolveRelay
+  const fakeRelay = { stopped: 0, stop() { this.stopped += 1 } }
+  const f = fixture({
+    readMode: async () => 'relay',
+    readRelayAlwaysOn: async () => true,
+    shouldKeepRelayRunning: () => true,
+    ensureRelayClient: () => new Promise((resolve) => {
+      resolveRelay = () => {
+        f.env.relayClient = fakeRelay
+        resolve(fakeRelay)
+      }
+    }),
+  })
+  const scope = f.mount()
+  for (let i = 0; i < 5 && !resolveRelay; i++) await setImmediate()
+  assert.equal(typeof resolveRelay, 'function', 'ensureRelayClient 应该已被调用')
+  assert.equal(f.updateTimers.size, 1)
+
+  scope.dispose()
+  assert.equal(f.updateTimers.size, 0)
+  assert.equal(f.counters().serveRetryCancelled, 1)
+  assert.equal(f.counters().cloudflareStopCancelled, 1)
+
+  resolveRelay()
+  await setImmediate()
+  assert.equal(fakeRelay.stopped, 1, '卸载后返回的中继客户端必须被立刻 stop()')
+  assert.equal(f.env.relayClient, null, 'relayClient 全局引用必须被清空')
+})
+
+test('machineHeader：中文主机名在同机多实例间保持一致，空白主机名安全回退且不碰撞', async () => {
+  let host = '书房电脑'
+  let instanceId = 'inst-aaa-111'
+  const f = fixture({
+    osHostname: () => host,
+    currentInstance: () => (instanceId ? { id: instanceId } : null),
+  })
+  f.mount().attach()
+
+  const first = (await f.status()).headers['x-dsh-machine']
+  validateHeaderValue('x-dsh-machine', first)
+  assert.match(first, /^DSH-[0-9a-f]{8}$/)
+
+  // 同机第二个实例：instanceId 不同但 hostname 相同，机器级头应保持一致
+  instanceId = 'inst-bbb-222'
+  const second = (await f.status()).headers['x-dsh-machine']
+  assert.equal(second, first)
+
+  // 不同中文主机名：哈希必须不同
+  host = '客厅主机'
+  const other = (await f.status()).headers['x-dsh-machine']
+  assert.match(other, /^DSH-[0-9a-f]{8}$/)
+  assert.notEqual(other, first)
+
+  // 纯空白主机名：回退到 instanceId，再无 instanceId 时才回退 DSH-PC
+  host = '   '
+  instanceId = 'inst-ccc-333'
+  const blankWithId = (await f.status()).headers['x-dsh-machine']
+  assert.equal(blankWithId, 'DSH-inst-ccc')
+  instanceId = ''
+  const blankNoId = (await f.status()).headers['x-dsh-machine']
+  assert.equal(blankNoId, 'DSH-PC')
+
+  // 带空白的 ASCII 主机名：trim 后直接透出
+  host = '  Studio-Mac  '
+  const trimmedAscii = (await f.status()).headers['x-dsh-machine']
+  assert.equal(trimmedAscii, 'Studio-Mac')
 })

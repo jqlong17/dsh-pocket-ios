@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { validateHeaderValue } from 'node:http'
 import { connect as netConnect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1651,4 +1652,68 @@ test('parseAcpCommandSpec tokenizes generic ACP commands (Claude Code, Codex, Ge
   })
 
   assert.deepEqual(splitCommandTokens('  a   "b c" \'d e\'  '), ['a', 'b c', 'd e'])
+})
+
+test('Pocket bridge handles Chinese hostnames safely across whoami, login, and /api/* responses', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'acp-unicode-host-'))
+  const sessions = {
+    handle(method) {
+      if (method === 'session/list') return { sessions: [] }
+      return null
+    }
+  }
+  const bridge = await createPocketBridgeServer({
+    host: '127.0.0.1',
+    port: 0,
+    hostname: '书房电脑',
+    stateDir,
+    sessions
+  })
+  try {
+    assert.match(bridge.instanceId, /^agy-acp-[0-9a-f]{8}$/, 'pure-Chinese hostname must hash instead of degrading to agy-acp-')
+    assert.equal(bridge.machineLabel, 'Antigravity (书房电脑)')
+
+    const base = `http://127.0.0.1:${bridge.port}`
+    const whoamiRes = await fetch(`${base}/dsh-pocket-ios/whoami`)
+    assert.equal(whoamiRes.status, 200)
+    const whoamiMachineHeader = whoamiRes.headers.get('x-dsh-machine')
+    assert.ok(whoamiMachineHeader, 'whoami must include x-dsh-machine header')
+    validateHeaderValue('x-dsh-machine', whoamiMachineHeader)
+    assert.match(whoamiMachineHeader, /^[\x20-\x7e]+$/)
+    assert.equal(whoamiRes.headers.get('x-dsh-instance'), bridge.instanceId)
+    const whoamiBody = await whoamiRes.json()
+    assert.equal(whoamiBody.ok, true)
+    assert.equal(whoamiBody.value.machineName, 'Antigravity (书房电脑)')
+    assert.equal(whoamiBody.value.instanceId, bridge.instanceId)
+
+    const loginRes = await fetch(`${base}/dsh-pocket-ios/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pin: bridge.pin })
+    })
+    assert.equal(loginRes.status, 200)
+    const loginMachineHeader = loginRes.headers.get('x-dsh-machine')
+    validateHeaderValue('x-dsh-machine', loginMachineHeader)
+    assert.equal(loginMachineHeader, whoamiMachineHeader)
+    const loginBody = await loginRes.json()
+    assert.equal(loginBody.ok, true)
+    assert.equal(loginBody.hostname, 'Antigravity (书房电脑)')
+
+    const apiRes = await fetch(`${base}/api/session/list`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-device-token': loginBody.deviceToken
+      },
+      body: JSON.stringify({ rpcId: 'unicode-1' })
+    })
+    assert.equal(apiRes.status, 200)
+    validateHeaderValue('x-dsh-machine', apiRes.headers.get('x-dsh-machine'))
+    const apiBody = await apiRes.json()
+    assert.equal(apiBody.rpcId, 'unicode-1')
+    assert.deepEqual(apiBody.result.value, { sessions: [] })
+  } finally {
+    await bridge.close()
+    await rm(stateDir, { recursive: true, force: true })
+  }
 })

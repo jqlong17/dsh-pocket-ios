@@ -32,7 +32,7 @@ import net from 'node:net'
 import { snapshotFromTelemetry, messageDescriptor, buildTag, isSnapshotFresh } from './connection-tags.js'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { randomInt } from 'node:crypto'
+import { createHash, randomInt } from 'node:crypto'
 import { clientKey, createLoginLimiter, randomPin } from './pin-policy.js'
 import { homedir, hostname as osHostname } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -996,6 +996,14 @@ function scheduleServeRetry(port, reason) {
     })()
   }, delay)
   if (typeof serveRetryTimer?.unref === 'function') serveRetryTimer.unref()
+}
+
+function cancelServeRetry() {
+  if (serveRetryTimer) {
+    clearTimeout(serveRetryTimer)
+    serveRetryTimer = null
+  }
+  serveRetryAttempt = 0
 }
 
 const PIN_FILE = join(LOG_DIR, 'pin')
@@ -1969,9 +1977,15 @@ function endpointFromPath(pathname) {
 }
 
 // HTTP 头只用可打印 ASCII；JSON 和二维码里的机器名仍保留原文。
+// 非 ASCII 主机名按 hostname 生成稳定机器级短哈希，确保同机多实例共享同一机器级
+// x-dsh-machine 头，且不同机器绝不碰撞到 DSH-PC；主机名为空时再退回 instanceId / DSH-PC。
 function machineHeader() {
-  const name = osHostname()
-  if (/^[\x20-\x7e]+$/.test(name)) return name
+  const name = String(osHostname() ?? '').trim()
+  if (name && /^[\x20-\x7e]+$/.test(name)) return name
+  if (name) {
+    const digest = createHash('sha256').update(name).digest('hex').slice(0, 8)
+    return `DSH-${digest}`
+  }
   const id = String(currentInstance()?.id ?? '').replace(/[^a-zA-Z0-9-]/g, '').slice(0, 8)
   return `DSH-${id || 'PC'}`
 }
@@ -2153,71 +2167,87 @@ function logAccess(req, res) {
   // 下次启动优先复用（跨重启稳定，tailscale serve 的持久配置才不会指向空端口）。
   let disposed = false
   void (async () => {
-    const persisted = await readPersistedPort(PERSISTED_PORT_FILE)
-    if (disposed) return
-    const start = preferredPort({ envPort: ENV_PROXY_PORT, persistedPort: persisted, defaultPort: DEFAULT_PROXY_PORT })
-    const probe = (candidate) => new Promise((resolve) => {
-      const tester = createServer()
-      tester.once('error', () => { try { tester.close() } catch { /* 已关闭 */ } resolve(false) })
-      tester.once('listening', () => { try { tester.close() } catch { /* 已关闭 */ } resolve(true) })
-      try { tester.listen(candidate, '0.0.0.0') } catch { resolve(false) }
-    })
-    const picked = await selectProxyPort({ candidates: portCandidates(start, 10), isFree: probe, ephemeral: 0 })
-    if (disposed) return
-    proxyPort = picked.port
-    server.listen(proxyPort, '0.0.0.0', () => {
-      if (disposed) { server.close(); return }
-      const actual = server.address()
-      if (actual && typeof actual === 'object') proxyPort = actual.port
-      if (picked.fallback) {
-        proxyPortFallback = { from: start, to: proxyPort }
-        // 回落是「软件之间的事」，用户不该被问，但日志和面板要能看见。
-        void logLine(`入口端口 ${start} 被占用，已自动改用 ${proxyPort}`)
-      }
-      void writePersistedPort(PERSISTED_PORT_FILE, proxyPort)
-      // 监听成功之后再对齐 serve。
-      // 为什么必须在这里：启动时的「启动对齐」可能跑在端口探测之前，
-      // 于是它拿到的还是旧端口，把 serve 指向一个没人监听的端口
-      // （2026-11-27 07:49 实测：serve 被指到 3091，实际监听 3095，手机直接 502）。
-      // 放在 listen 回调里，proxyPort 已经是内核分配的真实值。
-      void (async () => {
-        try {
-          // 只要 serve 里已经配过任何代理，就必须在启动时对齐到当前端口；
-          // 不然后台改过 mode（lan/cloudflare）后，serve 会一直指着上一个端口，
-          // 手机走 ts.net 就是 502（2026-12-02 实测：serve 指 34900，实际监听 3091）。
-          let serveConfigured = false
-          try {
-            serveConfigured = Boolean(parseServeStatus(await tailscale(['serve', 'status'])).url)
-          } catch { /* tailscale 不可用时忽略 */ }
-          const [savedMode, relayAlwaysOn] = await Promise.all([readMode(), readRelayAlwaysOn()])
-          if (disposed) return
-          currentMode = savedMode
-          if (shouldKeepRelayRunning({ mode: savedMode, relayAlwaysOn })) {
-            try {
-              await ensureRelayClient(proxyPort)
-              await logLine(`启动自动保活 Pocket 中继 (E2EE)（mode=${savedMode}, relayAlwaysOn=${relayAlwaysOn}）`)
-            } catch (error) {
-              await logLine(`启动拉起 Pocket 中继失败: ${error?.message ?? error}`)
-            }
-          }
-          if (disposed) return
-          if (savedMode === 'tailscale' || serveConfigured) {
-            const serve = await ensureTailscaleServe(proxyPort)
-            if (disposed) return
-            await logLine(`监听后就绪对齐 serve: ${serve.ok ? serve.url : serve.error}（端口 ${proxyPort}）`)
-            // 证书未就绪/未登录时不放弃：按退避节奏重试，直到成功或用尽次数。
-            if (!serve.ok) scheduleServeRetry(proxyPort, serve.error)
-          }
-        } catch (error) {
-          await logLine(`监听后对齐 serve 失败: ${error?.message ?? error}`)
+    try {
+      const persisted = await readPersistedPort(PERSISTED_PORT_FILE)
+      if (disposed) return
+      const start = preferredPort({ envPort: ENV_PROXY_PORT, persistedPort: persisted, defaultPort: DEFAULT_PROXY_PORT })
+      const probe = (candidate) => new Promise((resolve) => {
+        const tester = createServer()
+        tester.once('error', () => { try { tester.close() } catch { /* 已关闭 */ } resolve(false) })
+        tester.once('listening', () => { try { tester.close() } catch { /* 已关闭 */ } resolve(true) })
+        try { tester.listen(candidate, '0.0.0.0') } catch { resolve(false) }
+      })
+      const picked = await selectProxyPort({ candidates: portCandidates(start, 10), isFree: probe, ephemeral: 0 })
+      if (disposed) return
+      proxyPort = picked.port
+      server.listen(proxyPort, '0.0.0.0', () => {
+        if (disposed) { server.close(); return }
+        const actual = server.address()
+        if (actual && typeof actual === 'object') proxyPort = actual.port
+        if (picked.fallback) {
+          proxyPortFallback = { from: start, to: proxyPort }
+          // 回落是「软件之间的事」，用户不该被问，但日志和面板要能看见。
+          void logLine(`入口端口 ${start} 被占用，已自动改用 ${proxyPort}`)
         }
-      })()
-      ctx?.logger?.info?.(`dsh-pocket-ios: 稳定入口 http://0.0.0.0:${proxyPort} → DSH 127.0.0.1:${dshPort}`)
-    })
+        void writePersistedPort(PERSISTED_PORT_FILE, proxyPort)
+        // 监听成功之后再对齐 serve。
+        // 为什么必须在这里：启动时的「启动对齐」可能跑在端口探测之前，
+        // 于是它拿到的还是旧端口，把 serve 指向一个没人监听的端口
+        // （2026-11-27 07:49 实测：serve 被指到 3091，实际监听 3095，手机直接 502）。
+        // 放在 listen 回调里，proxyPort 已经是内核分配的真实值。
+        void (async () => {
+          try {
+            // 只要 serve 里已经配过任何代理，就必须在启动时对齐到当前端口；
+            // 不然后台改过 mode（lan/cloudflare）后，serve 会一直指着上一个端口，
+            // 手机走 ts.net 就是 502（2026-12-02 实测：serve 指 34900，实际监听 3091）。
+            let serveConfigured = false
+            try {
+              serveConfigured = Boolean(parseServeStatus(await tailscale(['serve', 'status'])).url)
+            } catch { /* tailscale 不可用时忽略 */ }
+            const [savedMode, relayAlwaysOn] = await Promise.all([readMode(), readRelayAlwaysOn()])
+            if (disposed) return
+            currentMode = savedMode
+            if (shouldKeepRelayRunning({ mode: savedMode, relayAlwaysOn })) {
+              try {
+                const startedRelay = await ensureRelayClient(proxyPort)
+                if (disposed) {
+                  try { startedRelay?.stop?.() } catch { /* 忽略 */ }
+                  try {
+                    if (relayClient && relayClient !== startedRelay) relayClient.stop?.()
+                    relayClient = null
+                  } catch { /* 忽略 */ }
+                  return
+                }
+                await logLine(`启动自动保活 Pocket 中继 (E2EE)（mode=${savedMode}, relayAlwaysOn=${relayAlwaysOn}）`)
+              } catch (error) {
+                await logLine(`启动拉起 Pocket 中继失败: ${error?.message ?? error}`)
+              }
+            }
+            if (disposed) return
+            if (savedMode === 'tailscale' || serveConfigured) {
+              const serve = await ensureTailscaleServe(proxyPort)
+              if (disposed) return
+              await logLine(`监听后就绪对齐 serve: ${serve.ok ? serve.url : serve.error}（端口 ${proxyPort}）`)
+              // 证书未就绪/未登录时不放弃：按退避节奏重试，直到成功或用尽次数。
+              if (!serve.ok) scheduleServeRetry(proxyPort, serve.error)
+            }
+          } catch (error) {
+            await logLine(`监听后对齐 serve 失败: ${error?.message ?? error}`)
+          }
+        })()
+        ctx?.logger?.info?.(`dsh-pocket-ios: 稳定入口 http://0.0.0.0:${proxyPort} → DSH 127.0.0.1:${dshPort}`)
+      })
+    } catch (error) {
+      try { await logLine(`稳定入口启动失败: ${error?.message ?? error}`) } catch { /* 忽略 */ }
+      ctx?.logger?.warn?.(`dsh-pocket-ios: 稳定入口启动失败（${error?.message ?? error}）`)
+    }
   })()
   return () => {
     disposed = true
     try { server.close(); server.closeAllConnections?.() } catch { /* 已关闭 */ }
+    try { cancelServeRetry() } catch { /* 忽略 */ }
+    try { cancelCloudflareStop() } catch { /* 忽略 */ }
+    try { proxyPortFallback = null } catch { /* 忽略 */ }
     // DSH 退出/重载时必须显式停掉 cloudflared，否则它变成孤儿进程一直挂着：
     // 反复重启会累积多个隧道（每轮换一个域名），既浪费又让人以为「地址老在变」。
     try { void cloudflareFor(proxyPort).stop() } catch { /* 忽略 */ }
@@ -2230,6 +2260,13 @@ function logAccess(req, res) {
  * @param ctx - cordis 插件上下文。
  */
 export function apply(ctx) {
+  const registerEffect = (start, label) => {
+    if (typeof ctx?.effect === 'function') {
+      ctx.effect(start, label)
+      return
+    }
+    start()
+  }
   const webServer = ctx?.webServer
   const connection = ctx?.connection
   // DSH 0.2.3+ / 0.3.0 中 connection.admit(req) 内部会读取 connection.authentication。
@@ -2240,13 +2277,15 @@ export function apply(ctx) {
     ctx?.inject?.(['connection', 'connection.authentication'], (scope) => {
       const scopedAuth = scope.connection
       authConnection = scopedAuth
-      scope.effect(() => () => {
-        if (authConnection === scopedAuth) authConnection = connection
-      })
+      if (typeof scope?.effect === 'function') {
+        scope.effect(() => () => {
+          if (authConnection === scopedAuth) authConnection = connection
+        })
+      }
     })
   } catch { /* 旧版宿主无 connection.authentication 时沿用 connection */ }
   activeHostContext = { ctx, webServer, getAuthConnection: () => authConnection }
-  ctx.effect(() => () => {
+  registerEffect(() => () => {
     if (activeHostContext?.ctx === ctx) activeHostContext = null
   }, 'dsh-pocket-ios: 释放宿主引用')
 
@@ -2258,14 +2297,16 @@ export function apply(ctx) {
   // 所以这里必须保证 registerRemoteTools 在模块顶层被导入。
   // 服务器（无面板）场景：启动后查一次更新，写进 DSH 日志。
   // 延迟 15 秒，避免和启动时的隧道/探测抢时间；查不到就什么都不做。
-  setTimeout(() => {
+  const updateCheckTimer = setTimeout(() => {
     void pluginUpdateStatus().then(async (status) => {
       if (!status.updateAvailable) return
       const hint = `插件有新版本 ${status.latest}（当前 ${status.current}）：桌面端请在「插件」详情页更新，非桌面 profile 运行 dsh plugin --profile <name> add dsh-pocket-ios@latest，然后重启 DSH。`
       ctx?.logger?.info?.(`dsh-pocket-ios: ${hint}`)
       await logLine(hint)
     }).catch(() => { /* 离线/超时：不打扰 */ })
-  }, 15_000).unref?.()
+  }, 15_000)
+  updateCheckTimer?.unref?.()
+  registerEffect(() => () => clearTimeout(updateCheckTimer), 'dsh-pocket-ios: 更新检查')
 
   void registerRemoteTools(ctx, { readPeers, log: logLine }).catch((error) => {
     ctx?.logger?.warn?.(`dsh-pocket-ios: 注册跨机器工具失败: ${error?.message ?? error}`)
@@ -2295,7 +2336,7 @@ export function apply(ctx) {
       ctx, memoryStore, taskStore: autoTaskStore, log: logLine,
     })
     try {
-      ctx.effect(() => {
+      registerEffect(() => {
         scheduler.start()
         return () => scheduler.stop()
       }, 'dsh-pocket-ios: 自动记忆')
@@ -2959,11 +3000,13 @@ function guessProto(req, host) {
           } catch (error) {
             await logLine(`device token issue failed (login): ${error?.message ?? error}`)
           }
+          const inst = currentInstance()
           const loginHeaders = {
             location: target,
             'cache-control': 'no-store',
             'x-dsh-machine': machineHeader(),
           }
+          if (inst?.id) loginHeaders['x-dsh-instance'] = inst.id
           if (loginDeviceCookie.length) loginHeaders['set-cookie'] = loginDeviceCookie
           res.writeHead(302, loginHeaders)
           res.end()
@@ -3502,7 +3545,7 @@ function guessProto(req, host) {
     },
   }
   try {
-    ctx.effect(() => webServer.register(route), 'dsh-pocket-ios: 面板 RPC 路由')
+    registerEffect(() => webServer.register(route), 'dsh-pocket-ios: 面板 RPC 路由')
     ctx?.logger?.info?.('dsh-pocket-ios: Tailscale RPC 已挂载 /dsh-pocket-ios/tailscale.status')
 
     // 说明：这里**不再**做「启动对齐 serve」。
@@ -3535,24 +3578,28 @@ function guessProto(req, host) {
     ctx?.logger?.warn?.(`dsh-pocket-ios: 挂载插件聚合失败：${String(error?.message ?? error)}`)
   }
 
-  ctx.effect(() => startPushWatcher(), 'dsh-pocket-ios: 会话巡检')
+  registerEffect(() => startPushWatcher(), 'dsh-pocket-ios: 会话巡检')
 
     // ── Cloudflare 隧道自愈（2026-11-26）─────────────────────────────
     // cloudflared 静默退出后，插件内存里仍是「隧道已就绪」，面板/配对继续发同一张地址，
     // 而该域名已 NXDOMAIN；App 拿旧地址访问会收到 Cloudflare 的 "Origin DNS error" HTML，
     // 整页 HTML 被当 JSON 解析 → 界面喷一屏 <!doctype html>（用户实测）。
     // 以前是纯惰性启动（只有面板/配对触发），隧道死了没有入口会重启它。
+    let cloudflareDisposed = false
     const ensureCloudflareAlive = async (reason) => {
+      if (cloudflareDisposed) return
       try {
         currentMode = currentMode || await readMode()
-        if (currentMode !== 'cloudflare' || !proxyPort) return
+        if (cloudflareDisposed || currentMode !== 'cloudflare' || !proxyPort) return
         const named = await readNamedConfig()
+        if (cloudflareDisposed) return
         const tunnel = cloudflareFor(proxyPort, named)
         const snap = tunnel.status()
         if (snap.state === 'ready' && snap.url) return
         if (snap.state === 'starting') return
         if (snap.retryAfter && Date.now() < snap.retryAfter) return
         await logLine(`cloudflare 自愈（${reason}）：状态 ${snap.state}，重新拉起隧道`)
+        if (cloudflareDisposed) return
         void tunnel.start().catch((error) => {
           void logLine(`cloudflare 自愈拉起失败: ${error?.message ?? error}`)
         })
@@ -3565,11 +3612,12 @@ function guessProto(req, host) {
 
     const cloudflareHealth = setInterval(() => { void ensureCloudflareAlive('定时检查') }, 60_000)
     cloudflareHealth.unref?.()
-    if (typeof ctx?.effect === 'function') {
-      ctx.effect(() => () => clearInterval(cloudflareHealth), 'dsh-pocket-ios: cloudflare 隧道健康检查')
-    }
+    registerEffect(() => () => {
+      cloudflareDisposed = true
+      clearInterval(cloudflareHealth)
+    }, 'dsh-pocket-ios: cloudflare 隧道健康检查')
 
-  ctx.effect(() => attachStableProxy(ctx, route.handler), 'dsh-pocket-ios: 稳定入口')
+  registerEffect(() => attachStableProxy(ctx, route.handler), 'dsh-pocket-ios: 稳定入口')
 }
 
 /**

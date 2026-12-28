@@ -3,7 +3,7 @@
  * Persists PIN and paired devices under `~/.pocket-acp-bridge/`.
  */
 import { createServer } from 'node:http';
-import { randomBytes, randomInt } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { chmod, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir, hostname as osHostname } from 'node:os';
 import { basename, dirname, extname, join, resolve as resolvePath } from 'node:path';
@@ -177,6 +177,31 @@ async function handleDirList(url, body) {
   return { ok: true, path: dir, parent: dirname(dir), entries };
 }
 
+const ASCII_HEADER_RE = /^[\x20-\x7e]+$/;
+
+function resolveAcpInstanceId(explicitId, rawHostname) {
+  if (explicitId) return explicitId;
+  const host = String(rawHostname ?? '').trim();
+  const slug = host.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 12);
+  if (slug) return `agy-acp-${slug}`;
+  const digest = host
+    ? createHash('sha256').update(host).digest('hex').slice(0, 8)
+    : 'pc';
+  return `agy-acp-${digest}`;
+}
+
+function safeAcpMachineHeader(label, instanceId) {
+  const trimmed = String(label ?? '').trim();
+  if (trimmed && ASCII_HEADER_RE.test(trimmed)) return trimmed;
+  const seed = trimmed || String(instanceId ?? '').trim();
+  if (seed) {
+    const digest = createHash('sha256').update(seed).digest('hex').slice(0, 8);
+    return `ACP-${digest}`;
+  }
+  const id = String(instanceId ?? '').replace(/[^a-zA-Z0-9-]/g, '').slice(0, 16);
+  return id || 'ACP-PC';
+}
+
 export async function createPocketBridgeServer(opts = {}) {
   const host = opts.host ?? '127.0.0.1';
   const port = opts.port ?? 3098;
@@ -184,8 +209,10 @@ export async function createPocketBridgeServer(opts = {}) {
   const stateDir = opts.stateDir ?? join(homeDir, '.pocket-acp-bridge');
   const pinFile = join(stateDir, 'pin');
   const devicesFile = join(stateDir, 'devices.json');
-  const machineLabel = opts.machineName ?? `Antigravity (${osHostname()})`;
-  const instanceId = opts.instanceId ?? `agy-acp-${osHostname().replace(/[^a-zA-Z0-9-]/g, '').slice(0, 12)}`;
+  const rawHost = opts.hostname ?? osHostname();
+  const machineLabel = opts.machineName ?? `Antigravity (${rawHost})`;
+  const instanceId = resolveAcpInstanceId(opts.instanceId, rawHost);
+  const machineHeaderValue = safeAcpMachineHeader(machineLabel, instanceId);
   const publicBaseUrl = opts.publicBaseUrl ? String(opts.publicBaseUrl).replace(/\/+$/, '') : null;
   const sessions = opts.sessions;
   const logger = opts.logger ?? null;
@@ -200,7 +227,7 @@ export async function createPocketBridgeServer(opts = {}) {
 
   const authHeaders = (issued) => ({
     'set-cookie': [authCookie(issued.auth), deviceCookie(issued.deviceToken)],
-    'x-dsh-machine': machineLabel,
+    'x-dsh-machine': machineHeaderValue,
     'x-dsh-instance': instanceId,
     'access-control-expose-headers': 'x-dsh-machine, x-dsh-instance'
   });
@@ -236,7 +263,7 @@ export async function createPocketBridgeServer(opts = {}) {
       // 服务身份握手（免认证）：App 用它把设备凭证按 instanceId 归档。
       if (url.pathname === `${CHANNEL}/whoami`) {
         sendJson(res, 200, { ok: true, value: { instanceId, machineName: machineLabel, kind: 'acp', protocol: 1 } }, {
-          'x-dsh-machine': machineLabel,
+          'x-dsh-machine': machineHeaderValue,
           'x-dsh-instance': instanceId,
           'access-control-expose-headers': 'x-dsh-machine, x-dsh-instance'
         });
@@ -274,7 +301,7 @@ export async function createPocketBridgeServer(opts = {}) {
           type: 'server-response',
           rpcId: body.rpcId ?? null,
           result: { value }
-        }, { 'x-dsh-machine': machineLabel });
+        }, { 'x-dsh-machine': machineHeaderValue });
         return;
       }
 
