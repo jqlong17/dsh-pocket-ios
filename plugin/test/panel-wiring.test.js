@@ -19,7 +19,7 @@ const src = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), '..', 'client', 'client.js'),
   'utf8',
 )
-const lines = src.split('\n')
+const lines = src.split(/\r?\n/)
 /** 去掉行注释后的代码（注释里会提到反例写法，不能当成代码匹配）。 */
 const code = lines.map((l) => l.replace(/\/\/.*$/, '')).join('\n')
 
@@ -71,7 +71,8 @@ test('modeStatus 必须返回 machineName（App 的 refreshMachineName 读它）
 
 test('send() 必须给每个响应带上 x-dsh-machine 头（配对/换票时就能读到）', () => {
   const sendBlock = indexSource.slice(indexSource.indexOf('function send(res, status, payload)'), indexSource.indexOf('function send(res, status, payload)') + 600)
-  assert.match(sendBlock, /headers\['x-dsh-machine'\]\s*=\s*osHostname\(\)/, 'send() 没有带 x-dsh-machine')
+  assert.match(sendBlock, /headers\['x-dsh-machine'\]\s*=\s*machineHeader\(\)/, 'send() 没有带安全的 x-dsh-machine')
+  assert.doesNotMatch(indexSource, /'x-dsh-machine'\]?\s*[:=]\s*osHostname\(\)/, '其他响应也不能把中文机器名直接写入头')
 })
 
 // ── 深色主题适配回归检查（2026-12-16 App Store 评论：深色模式下卡片白底白字「一片白只剩二维码」）──

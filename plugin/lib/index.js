@@ -1968,6 +1968,14 @@ function endpointFromPath(pathname) {
   return endpoint
 }
 
+// HTTP 头只用可打印 ASCII；JSON 和二维码里的机器名仍保留原文。
+function machineHeader() {
+  const name = osHostname()
+  if (/^[\x20-\x7e]+$/.test(name)) return name
+  const id = String(currentInstance()?.id ?? '').replace(/[^a-zA-Z0-9-]/g, '').slice(0, 8)
+  return `DSH-${id || 'PC'}`
+}
+
 function send(res, status, payload) {
   // 自有端点按需 gzip：客户端 URLSession 自动解压，透明。
   // 注意：会话历史走 DSH 的 /api/*（插件只 pipe），那部分压缩在别处做。
@@ -1975,7 +1983,7 @@ function send(res, status, payload) {
   const { body, headers } = encodeJson(payload, acceptEncoding)
   // 机器名：每个自有响应都带。App 在配对/换票那一刻就要读到它，
   // 否则会先建出一台新主机（2026-11-25 实测）。
-  headers['x-dsh-machine'] = osHostname()
+  headers['x-dsh-machine'] = machineHeader()
   // 实例 id：与机器名一起下发；同机多实例必须靠它区分（Issue #1）。
   const inst = currentInstance()
   if (inst?.id) headers['x-dsh-instance'] = inst.id
@@ -2143,8 +2151,10 @@ function logAccess(req, res) {
   // 未认证时 DSH 返回 401）——这和 dsh-pocket 的做法一致。
   // 端口探测后再监听：默认端口被占用时自动往下找，并把结果落到磁盘，
   // 下次启动优先复用（跨重启稳定，tailscale serve 的持久配置才不会指向空端口）。
+  let disposed = false
   void (async () => {
     const persisted = await readPersistedPort(PERSISTED_PORT_FILE)
+    if (disposed) return
     const start = preferredPort({ envPort: ENV_PROXY_PORT, persistedPort: persisted, defaultPort: DEFAULT_PROXY_PORT })
     const probe = (candidate) => new Promise((resolve) => {
       const tester = createServer()
@@ -2153,8 +2163,10 @@ function logAccess(req, res) {
       try { tester.listen(candidate, '0.0.0.0') } catch { resolve(false) }
     })
     const picked = await selectProxyPort({ candidates: portCandidates(start, 10), isFree: probe, ephemeral: 0 })
+    if (disposed) return
     proxyPort = picked.port
     server.listen(proxyPort, '0.0.0.0', () => {
+      if (disposed) { server.close(); return }
       const actual = server.address()
       if (actual && typeof actual === 'object') proxyPort = actual.port
       if (picked.fallback) {
@@ -2178,6 +2190,7 @@ function logAccess(req, res) {
             serveConfigured = Boolean(parseServeStatus(await tailscale(['serve', 'status'])).url)
           } catch { /* tailscale 不可用时忽略 */ }
           const [savedMode, relayAlwaysOn] = await Promise.all([readMode(), readRelayAlwaysOn()])
+          if (disposed) return
           currentMode = savedMode
           if (shouldKeepRelayRunning({ mode: savedMode, relayAlwaysOn })) {
             try {
@@ -2187,8 +2200,10 @@ function logAccess(req, res) {
               await logLine(`启动拉起 Pocket 中继失败: ${error?.message ?? error}`)
             }
           }
+          if (disposed) return
           if (savedMode === 'tailscale' || serveConfigured) {
             const serve = await ensureTailscaleServe(proxyPort)
+            if (disposed) return
             await logLine(`监听后就绪对齐 serve: ${serve.ok ? serve.url : serve.error}（端口 ${proxyPort}）`)
             // 证书未就绪/未登录时不放弃：按退避节奏重试，直到成功或用尽次数。
             if (!serve.ok) scheduleServeRetry(proxyPort, serve.error)
@@ -2201,7 +2216,8 @@ function logAccess(req, res) {
     })
   })()
   return () => {
-    try { server.close() } catch { /* 已关闭 */ }
+    disposed = true
+    try { server.close(); server.closeAllConnections?.() } catch { /* 已关闭 */ }
     // DSH 退出/重载时必须显式停掉 cloudflared，否则它变成孤儿进程一直挂着：
     // 反复重启会累积多个隧道（每轮换一个域名），既浪费又让人以为「地址老在变」。
     try { void cloudflareFor(proxyPort).stop() } catch { /* 忽略 */ }
@@ -2222,10 +2238,17 @@ export function apply(ctx) {
   let authConnection = connection
   try {
     ctx?.inject?.(['connection', 'connection.authentication'], (scope) => {
-      authConnection = scope.connection
+      const scopedAuth = scope.connection
+      authConnection = scopedAuth
+      scope.effect(() => () => {
+        if (authConnection === scopedAuth) authConnection = connection
+      })
     })
   } catch { /* 旧版宿主无 connection.authentication 时沿用 connection */ }
   activeHostContext = { ctx, webServer, getAuthConnection: () => authConnection }
+  ctx.effect(() => () => {
+    if (activeHostContext?.ctx === ctx) activeHostContext = null
+  }, 'dsh-pocket-ios: 释放宿主引用')
 
   // 工具不依赖 webServer：即使面板 RPC 没挂上（或宿主没提供 webServer），
   // 跨机器发消息也该能用。所以放在下面的 return 之前。
@@ -2356,7 +2379,7 @@ export function apply(ctx) {
           'content-disposition': `attachment; filename="dsh-memory-${stamp}.zip"`,
           'content-length': zip.length,
           'cache-control': 'no-store',
-          'x-dsh-machine': osHostname(),
+          'x-dsh-machine': machineHeader(),
         })
         res.end(zip)
         return
@@ -2516,6 +2539,7 @@ export function apply(ctx) {
     // 自带凭证校验的移动端/配对/CLI 端点显式声明 anonymous，其余面板管理 RPC 保持 required。
     auth: (authReq) => isAnonymousChannelPath(authReq?.url?.pathname, CHANNEL) ? 'anonymous' : 'required',
     handler: async (req, res) => {
+      let rpcId = ''
       try {
         const rawPath = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
         const isLogin = isAnonymousChannelPath(rawPath, CHANNEL)
@@ -2866,7 +2890,7 @@ function guessProto(req, host) {
           const headers = {
             location: target,
             'cache-control': 'no-store',
-            'x-dsh-machine': osHostname(),
+            'x-dsh-machine': machineHeader(),
           }
           if (inst?.id) headers['x-dsh-instance'] = inst.id
           if (deviceCookie.length) headers['set-cookie'] = deviceCookie
@@ -2938,7 +2962,7 @@ function guessProto(req, host) {
           const loginHeaders = {
             location: target,
             'cache-control': 'no-store',
-            'x-dsh-machine': osHostname(),
+            'x-dsh-machine': machineHeader(),
           }
           if (loginDeviceCookie.length) loginHeaders['set-cookie'] = loginDeviceCookie
           res.writeHead(302, loginHeaders)
@@ -2958,7 +2982,7 @@ function guessProto(req, host) {
         } catch {
           body = {}
         }
-        const rpcId = typeof body?.rpcId === 'string' ? body.rpcId : ''
+        rpcId = typeof body?.rpcId === 'string' ? body.rpcId : ''
         // 用长期设备凭证换新的 dsh-auth cookie。
         // DSH 重启后原 cookie 失效，App 调这里拿新的，不必重新扫码。
           // App 端浏览 Mac 上的目录（新建工作区用，2026-11-26）。
@@ -3473,12 +3497,12 @@ function guessProto(req, host) {
         const value = await modeStatus()
         send(res, 200, { type: 'server-response', rpcId, result: { ok: true, value } })
       } catch (error) {
-        send(res, 200, { type: 'server-response', rpcId: '', result: { ok: false, error: { code: 'bad-request', message: String(error?.message ?? error) } } })
+        send(res, 200, { type: 'server-response', rpcId, result: { ok: false, error: { code: 'bad-request', message: String(error?.message ?? error) } } })
       }
     },
   }
   try {
-    webServer.register(route)
+    ctx.effect(() => webServer.register(route), 'dsh-pocket-ios: 面板 RPC 路由')
     ctx?.logger?.info?.('dsh-pocket-ios: Tailscale RPC 已挂载 /dsh-pocket-ios/tailscale.status')
 
     // 说明：这里**不再**做「启动对齐 serve」。
@@ -3511,7 +3535,7 @@ function guessProto(req, host) {
     ctx?.logger?.warn?.(`dsh-pocket-ios: 挂载插件聚合失败：${String(error?.message ?? error)}`)
   }
 
-  startPushWatcher()
+  ctx.effect(() => startPushWatcher(), 'dsh-pocket-ios: 会话巡检')
 
     // ── Cloudflare 隧道自愈（2026-11-26）─────────────────────────────
     // cloudflared 静默退出后，插件内存里仍是「隧道已就绪」，面板/配对继续发同一张地址，
@@ -3545,7 +3569,7 @@ function guessProto(req, host) {
       ctx.effect(() => () => clearInterval(cloudflareHealth), 'dsh-pocket-ios: cloudflare 隧道健康检查')
     }
 
-  return attachStableProxy(ctx, route.handler)
+  ctx.effect(() => attachStableProxy(ctx, route.handler), 'dsh-pocket-ios: 稳定入口')
 }
 
 /**
@@ -3565,7 +3589,8 @@ function startPushWatcher() {
   /** sessionId -> { lastTurnEndSeq, lastNotifiedAt } */
   let state = {}
   let tokenCache = null
-  let running = false
+  let running = true
+  let timer
 
   async function loadState() {
     try {
@@ -3640,18 +3665,18 @@ function startPushWatcher() {
   }
 
   async function loop() {
-    if (running) return
-    running = true
-    await loadState()
-    while (true) {
-      try {
-        await pushOnce()
-      } catch (error) {
-        await logLine(`push watcher error: ${error?.message ?? error}`)
-      }
-      await new Promise((resolve) => setTimeout(resolve, SCAN_INTERVAL_MS))
+    if (!running) return
+    try {
+      await pushOnce()
+    } catch (error) {
+      await logLine(`push watcher error: ${error?.message ?? error}`)
     }
+    if (running) timer = setTimeout(loop, SCAN_INTERVAL_MS)
   }
 
-  loop().catch(() => { /* 巡检永不阻塞插件 */ })
+  loadState().then(loop).catch(() => { /* 巡检永不阻塞插件 */ })
+  return () => {
+    running = false
+    clearTimeout(timer)
+  }
 }
