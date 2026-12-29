@@ -4,11 +4,13 @@ extension L10n {
     /// 跨端审批弹窗与横幅的英文文案。并入 `en`；拆分避免主字典超过 app 层 600 行。
     static let enApproval: [String: String] = [
         "需要授权": "Approval required",
-        "工具 %@ 请求越权执行": "Tool %@ requests privileged execution",
+        "高危授权": "High-risk approval",
+        "工具 %@ 请求确认执行": "Tool %@ requires your confirmation",
+        "同意": "Approve",
         "拒绝": "Reject",
         "允许一次": "Allow once",
         "提交中…": "Submitting…",
-        "留给电脑端处理": "Leave for computer",
+        "留给电脑端处理": "Handle on Mac",
         "等待授权": "Waiting for approval",
         "去处理": "Review",
         "审批提交失败，请重试": "Couldn't submit approval. Try again.",
@@ -181,6 +183,7 @@ extension L10n {
         "（演示模式）这是内置的示例回复，不会真正调用模型。\n\n连接电脑后，消息会发给本机的 DSH，助手回复与工具过程会实时出现在这里。": "(Demo Mode) This is a built-in sample reply — no model is called.\n\nOnce connected to your computer, messages go to your local agent and replies & tool steps stream here live.",
         // 本地通知
         "回复": "Reply",
+        "继续": "Continue",
         "发送": "Send",
         "回复 DSH…": "Reply to DSH…",
         "对话已完成": "Conversation finished",

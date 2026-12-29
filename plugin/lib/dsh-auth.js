@@ -1,3 +1,5 @@
+import { timingSafeEqual } from 'node:crypto'
+
 /**
  * DSH 宿主认证与子进程环境兼容层（纯逻辑，零副作用，可单测）。
  *
@@ -55,15 +57,67 @@ export function resolveAuthenticatedUrl({ ctx, webServer, connection, baseUrl })
  * @returns {number | undefined} 被拒绝时返回 HTTP 状态码（401/403/503），放行返回 undefined。
  */
 export function checkConnectionAuthRejection(connection, req) {
-  if (typeof connection?.requestRejection === 'function') {
+  if (!connection || typeof connection !== 'object') return 503
+  if (typeof connection.requestRejection === 'function') {
     return connection.requestRejection(req)
   }
-  if (typeof connection?.admit === 'function') {
+  if (typeof connection.admit === 'function') {
     const admission = connection.admit(req)
-    if (typeof admission?.rejection === 'number') return admission.rejection
-    return undefined
+    if (admission && typeof admission === 'object' && admission.rejection == null && admission.peer != null) {
+      return undefined
+    }
+    return typeof admission?.rejection === 'number' ? admission.rejection : 401
   }
-  return undefined
+  return 503
+}
+
+/**
+ * 在稳定代理（如 :3096）或 Relay 场景下，DSH 0.3.x 的 `dsh-auth-<hash>` cookie 严格绑定上游
+ * `127.0.0.1:<dshPort>`。当首次校验因 authority 不匹配被拒且请求确带 `dsh-auth` cookie 时，
+ * 用对齐后的 Host/Origin 浅拷贝再做一次 Fail-Closed 校验（缺失/非法 cookie 仍严格返回拒绝码）。
+ *
+ * @param {any} connection
+ * @param {any} req
+ * @param {number | string | null | undefined} upstreamPort
+ * @returns {number | undefined}
+ */
+export function checkConnectionAuthRejectionWithUpstream(connection, req, upstreamPort) {
+  const rejection = checkConnectionAuthRejection(connection, req)
+  if (rejection === undefined) return undefined
+  const port = Number(upstreamPort)
+  if (!Number.isInteger(port) || port <= 0) return rejection
+  const cookie = String(req?.headers?.cookie ?? '')
+  if (!/(?:^|;\s*)dsh-auth/.test(cookie)) return rejection
+  const upstreamHost = `127.0.0.1:${port}`
+  if (String(req?.headers?.host ?? '') === upstreamHost) return rejection
+  const headers = { ...(req?.headers ?? {}), host: upstreamHost }
+  if (typeof headers.origin === 'string') headers.origin = `http://${upstreamHost}`
+  const alignedReq = Object.create(req && typeof req === 'object' ? req : null)
+  alignedReq.headers = headers
+  return checkConnectionAuthRejection(connection, alignedReq)
+}
+
+/**
+ * 常量时间校验设备令牌：仅认 `devices` 自身键且值为非 null 对象，杜绝原型链（constructor/toString/__proto__）绕过。
+ *
+ * @param {Record<string, any> | null | undefined} devices
+ * @param {string | undefined | null} token
+ * @returns {boolean}
+ */
+export function hasValidDeviceToken(devices, token) {
+  if (!devices || typeof devices !== 'object') return false
+  if (typeof token !== 'string' || token.length < 16) return false
+  const candidate = Buffer.from(token, 'utf8')
+  let matched = false
+  for (const key of Object.keys(devices)) {
+    const entry = Object.getOwnPropertyDescriptor(devices, key)?.value
+    if (!entry || typeof entry !== 'object') continue
+    const expected = Buffer.from(key, 'utf8')
+    if (expected.length === candidate.length && timingSafeEqual(expected, candidate)) {
+      matched = true
+    }
+  }
+  return matched
 }
 
 /**
@@ -98,6 +152,8 @@ export function isAnonymousChannelPath(pathname, channel = '/dsh-pocket-ios') {
     || pathname === `${channel}/memory`
     || pathname.startsWith(`${channel}/memory/`)
     || pathname.startsWith(`${channel}/subagents.`)
+    || pathname.startsWith(`${channel}/approvals/`)
+    || pathname === `${channel}/sessions/quick-reply`
 }
 
 /**

@@ -5,7 +5,8 @@ let package = Package(
     name: "DSHKit",
     platforms: [
         .iOS(.v17),
-        .macOS(.v15)
+        .macOS(.v15),
+        .watchOS(.v10)
     ],
     products: [
         .library(name: "DSHKit", targets: ["DSHKit"])

@@ -196,16 +196,25 @@ struct RootView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             model.isAppActive = (phase == .active)
-            // 探测随前后台起停：后台跑定时器和网络请求既费电又没意义。
+            // 探测与中继保活随前后台起停：后台跑定时器和网络请求既费电又消耗中继配额。
             if phase == .active {
+                RelayConnectionManager.shared.resumeAll()
                 model.hostStore.probeRunner.start(addresses: model.hostStore.savedEndpoints.map(\.address))
                 // 回到前台时网络可能已经变了（从公司回到家/离家），重新选一次路。
                 Task { await model.autoRouteIfEnabled() }
             } else {
                 model.hostStore.probeRunner.stop()
+                if phase == .background {
+                    RelayConnectionManager.shared.pauseAll()
+                }
             }
             // 回到前台只静默刷新列表，不自动切换网络，避免打断当前会话。
             guard phase == .active, model.connection.isConnected else { return }
+            PushRegistrationManager.shared.registerForRemoteNotificationsIfAuthorized()
+            PushRegistrationManager.shared.syncToHost(
+                address: model.connection.serverAddress,
+                deviceToken: ConnectionVault.loadDeviceToken(for: model.connection.serverAddress)
+            )
             Task { await model.loadSessions(silently: true) }
         }
         .task(id: "\(model.connection.isConnected)|\(model.connection.serverAddress)") {
@@ -217,6 +226,11 @@ struct RootView: View {
                 return
             }
             model.restartRemoteEvents()
+            PushRegistrationManager.shared.registerForRemoteNotificationsIfAuthorized()
+            PushRegistrationManager.shared.syncToHost(
+                address: model.connection.serverAddress,
+                deviceToken: ConnectionVault.loadDeviceToken(for: model.connection.serverAddress)
+            )
             await model.refreshSubagents()
         }
         .task(id: model.connection.isConnected) {
@@ -227,8 +241,10 @@ struct RootView: View {
             // onChange 不触发，探测会一直 pending（实测踩过）。
             model.hostStore.probeRunner.start(addresses: model.hostStore.savedEndpoints.map(\.address))
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(10))
+                let pollSeconds = DSHRelayURL.isRelayAddress(model.connection.serverAddress) ? 30 : 10
+                try? await Task.sleep(for: .seconds(pollSeconds))
                 if Task.isCancelled { break }
+                guard model.isAppActive else { continue }
                 await model.loadSessions(silently: true)
             }
         }

@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url'
 import {
   resolveAuthenticatedUrl,
   checkConnectionAuthRejection,
+  checkConnectionAuthRejectionWithUpstream,
+  hasValidDeviceToken,
   isAnonymousChannelPath,
   tailscaleChildEnv,
 } from '../lib/dsh-auth.js'
@@ -82,7 +84,49 @@ test('DAC03: checkConnectionAuthRejection supports both legacy requestRejection 
   assert.equal(checkConnectionAuthRejection({ admit: () => ({ rejection: 401 }) }, {}), 401)
   assert.equal(checkConnectionAuthRejection({ admit: () => ({ rejection: 403 }) }, {}), 403)
   assert.equal(checkConnectionAuthRejection({ admit: () => ({ peer: { id: 'p1' } }) }, {}), undefined)
-  assert.equal(checkConnectionAuthRejection({}, {}), undefined)
+  // Fail-closed: empty admit result or missing connection/method MUST reject.
+  assert.equal(checkConnectionAuthRejection({ admit: () => ({}) }, {}), 401)
+  assert.equal(checkConnectionAuthRejection({ admit: () => null }, {}), 401)
+  assert.equal(checkConnectionAuthRejection({}, {}), 503)
+  assert.equal(checkConnectionAuthRejection(null, {}), 503)
+})
+
+test('DAC03b: hasValidDeviceToken blocks prototype chain keys and requires own object entry', () => {
+  const validTok = 'a'.repeat(43)
+  const devices = { [validTok]: { name: 'iPhone', createdAt: 1 } }
+  assert.equal(hasValidDeviceToken(devices, validTok), true)
+  assert.equal(hasValidDeviceToken(devices, 'constructor'), false)
+  assert.equal(hasValidDeviceToken(devices, 'toString'), false)
+  assert.equal(hasValidDeviceToken(devices, '__proto__'), false)
+  assert.equal(hasValidDeviceToken(devices, 'hasOwnProperty'), false)
+  assert.equal(hasValidDeviceToken(devices, 'short'), false)
+  assert.equal(hasValidDeviceToken(devices, 'b'.repeat(43)), false)
+  assert.equal(hasValidDeviceToken({ ['x'.repeat(32)]: null }, 'x'.repeat(32)), false)
+  assert.equal(hasValidDeviceToken(null, validTok), false)
+})
+
+test('DAC03c: checkConnectionAuthRejectionWithUpstream aligns Host/Origin for dsh-auth cookie bound to upstream port while staying fail-closed', () => {
+  const connection = {
+    admit(req) {
+      const host = String(req?.headers?.host ?? '')
+      const cookie = String(req?.headers?.cookie ?? '')
+      if (host === '127.0.0.1:53453' && cookie.includes('dsh-auth-abc=valid')) {
+        return { peer: { id: 'p-upstream' } }
+      }
+      return { rejection: 401 }
+    },
+  }
+  const proxiedReq = {
+    headers: { host: '127.0.0.1:3096', origin: 'http://127.0.0.1:3096', cookie: 'dsh-auth-abc=valid' },
+  }
+  assert.equal(checkConnectionAuthRejectionWithUpstream(connection, proxiedReq, 53453), undefined)
+  assert.equal(proxiedReq.headers.host, '127.0.0.1:3096', 'must not mutate original req headers')
+
+  const invalidCookieReq = { headers: { host: '127.0.0.1:3096', cookie: 'dsh-auth-abc=wrong' } }
+  assert.equal(checkConnectionAuthRejectionWithUpstream(connection, invalidCookieReq, 53453), 401)
+
+  const noCookieReq = { headers: { host: '127.0.0.1:3096' } }
+  assert.equal(checkConnectionAuthRejectionWithUpstream(connection, noCookieReq, 53453), 401)
 })
 
 test('DAC04: isAnonymousChannelPath distinguishes self-authenticated endpoints from panel RPCs', () => {
@@ -103,6 +147,10 @@ test('DAC04: isAnonymousChannelPath distinguishes self-authenticated endpoints f
     '/dsh-pocket-ios/cli.mode',
     '/dsh-pocket-ios/memory',
     '/dsh-pocket-ios/memory/export',
+    '/dsh-pocket-ios/approvals/pending',
+    '/dsh-pocket-ios/approvals/decide',
+    '/dsh-pocket-ios/approvals/decide-batch',
+    '/dsh-pocket-ios/sessions/quick-reply',
   ]
   for (const p of anonPaths) {
     assert.equal(isAnonymousChannelPath(p, '/dsh-pocket-ios'), true, `expected anonymous: ${p}`)
@@ -148,8 +196,8 @@ test('DAC06: index.js and acp/cli.js wire DSH 0.2.3 auth compatibility and Tails
   const authUrlCalls = indexSrc.match(/resolveAuthenticatedUrl\s*\(/g) ?? []
   assert.equal(authUrlCalls.length, 4, 'pair, login, refresh, and relay auth refresh must all call resolveAuthenticatedUrl')
 
-  // Protected RPC gate uses checkConnectionAuthRejection with optional connection.authentication scope
-  assert.ok(indexSrc.includes('checkConnectionAuthRejection(authConnection, req)'))
+  // Protected RPC gate uses checkConnectionAuthRejectionWithUpstream with optional connection.authentication scope
+  assert.ok(indexSrc.includes('checkConnectionAuthRejectionWithUpstream(authConnection, req, webServer?.port ?? dshWebPortRef)'))
   assert.ok(indexSrc.includes("'connection.authentication'"), 'index.js must inject optional connection.authentication scope for DSH 0.3.0+ admit(req)')
   assert.ok(indexSrc.includes("auth: 'anonymous'"), 'PLUGIN_CHANNEL must declare auth: anonymous for DSH 0.2.3')
   assert.ok(indexSrc.includes("isAnonymousChannelPath(authReq?.url?.pathname, CHANNEL) ? 'anonymous' : 'required'"))
@@ -158,4 +206,11 @@ test('DAC06: index.js and acp/cli.js wire DSH 0.2.3 auth compatibility and Tails
   assert.ok(indexSrc.includes('env: tailscaleChildEnv()'), 'index.js tailscale() must pass tailscaleChildEnv()')
   const acpEnvCalls = acpCliSrc.match(/env:\s*tailscaleChildEnv\(\)/g) ?? []
   assert.equal(acpEnvCalls.length, 3, 'acp/cli.js must pass tailscaleChildEnv() to all 3 Tailscale CLI calls')
+
+  // Security hardening: no raw devices[token] checks, approvals header-only, CSPRNG token generation
+  assert.ok(indexSrc.includes('hasValidDeviceToken(devices, headerDeviceToken)'), '/approvals/* must validate header-only token with hasValidDeviceToken')
+  assert.ok(indexSrc.includes('/sessions/quick-reply'), 'index.js must mount /sessions/quick-reply')
+  assert.ok(!indexSrc.includes('!devices[deviceToken]'), 'index.js must not do raw devices[deviceToken] lookup')
+  assert.ok(!indexSrc.includes('!knownDevices[deviceToken]'), 'index.js must not do raw knownDevices[deviceToken] lookup')
+  assert.ok(indexSrc.includes("randomBytes(32).toString('base64url')"), 'newDeviceToken must use crypto.randomBytes')
 })

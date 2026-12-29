@@ -17,6 +17,7 @@ import UserNotifications
 
 @main
 struct DSHPocketApp: App {
+    @UIApplicationDelegateAdaptor(DSHPocketAppDelegate.self) private var appDelegate
     @State private var showingConsent = false
     @State private var showingOnboarding = false
     @State private var model = ConnectionModel()

@@ -6,7 +6,7 @@ import { validateHeaderValue } from 'node:http'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { setImmediate } from 'node:timers/promises'
-import { checkConnectionAuthRejection, isAnonymousChannelPath } from '../lib/dsh-auth.js'
+import { checkConnectionAuthRejection, checkConnectionAuthRejectionWithUpstream, hasValidDeviceToken, isAnonymousChannelPath } from '../lib/dsh-auth.js'
 
 // 只运行入口和路由，不加载用户目录、不打开监听、不启动外部工具。
 const source = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
@@ -35,6 +35,9 @@ function fixture(overrides = {}) {
   const env = {
     URL, join, createHash, CHANNEL: '/dsh-pocket-ios', LOG_DIR: '.', homedir: () => '.', readFile: async () => '{}',
     MemoryStore: Store, AutoTaskStore: Store, SubagentsStore: Store, AutoMemoryScheduler: Store,
+    createApprovalPushRegistry: () => ({ registerDevice: async () => ({ status: 200, body: { ok: true } }), notifyApproval: async () => ({ sent: 0, removed: 0 }), notifyCompletion: async () => ({ sent: 0, removed: 0 }) }),
+    createApprovalBridge: () => ({ start: noop, stop: noop, getPending: () => ({ ok: true, revision: 0, items: [] }), decide: async () => ({ status: 200, body: { ok: true } }), decideBatch: async () => ({ status: 200, body: { ok: true } }), quickReply: async () => ({ status: 200, body: { ok: true, status: 'sent' } }) }),
+    resolveFreshRelayAuthCookie: async () => null,
     MEMORY_FACT_PATH: '', installMemoryPrompt: noop, installSubagentsPrompt: noop,
     registerRemoteTools: async () => {}, registerMemoryTool: async () => {}, registerSubagentTool: async () => {},
     readPeers: noop, logLine: noop, currentMode: 'lan', listActiveSessionFiles: () => [],
@@ -56,7 +59,7 @@ function fixture(overrides = {}) {
     tailscale: async () => '', parseServeStatus: () => ({ url: null }),
     osHostname: () => 'PC', currentInstance: () => ({ id: 'abcd1234' }),
     encodeJson: body => ({ body, headers: {} }), isAnonymousChannelPath,
-    checkConnectionAuthRejection, readBody: async () => ({ rpcId: 'r1' }),
+    checkConnectionAuthRejection, checkConnectionAuthRejectionWithUpstream, hasValidDeviceToken, readBody: async () => ({ rpcId: 'r1' }),
     modeStatus: async () => ({ machineName: env.osHostname() }), ...overrides,
   }
   const apply = runInNewContext(`${entry}\napply`, env)
@@ -69,7 +72,7 @@ function fixture(overrides = {}) {
       inject(keys, fn) { if (keys.includes('connection.authentication')) this.attach = fn },
     }
     apply(ctx)
-    function attach(connection = { admit: () => ({}) }) {
+    function attach(connection = { admit: () => ({ peer: { id: 'test-peer' } }) }) {
       let dispose
       ctx.attach({ connection, effect: start => { dispose = start() } })
       return () => dispose?.()

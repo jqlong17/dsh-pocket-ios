@@ -39,11 +39,17 @@ extension ConnectionModel {
     func runRemoteEvents() async {
         guard !demo.isDemoMode else { return }
         var retryDelay: Duration = .milliseconds(300)
+        var relayRetryAttempt = 0
         while !Task.isCancelled {
             guard connection.isConnected,
                   let client = try? rpcClient else {
                 recordDiagnostic("问答通道未启动：未连接或地址无效（\(connection.serverAddress)）")
                 return
+            }
+            let isRelay = DSHRelayURL.isRelayAddress(connection.serverAddress)
+            if isRelay && !isAppActive {
+                try? await Task.sleep(for: .seconds(2))
+                continue
             }
             let streamId = UUID().uuidString
             do {
@@ -61,7 +67,7 @@ extension ConnectionModel {
                 var clientId: String?
                 var framesSeen = 0
                 while !Task.isCancelled {
-                    let frame = try await Self.receiveRemoteEventFrame(socket: socket)
+                    let frame = try await Self.receiveRemoteEventFrame(socket: socket, isRelay: isRelay)
                     // 前几帧原样记录：协议字段名没文档，先看真实形状（只记 5 帧，避免刷屏）。
                     if framesSeen < 5 {
                         framesSeen += 1
@@ -83,6 +89,7 @@ extension ConnectionModel {
                     }
                     if let ready = RemoteEventProtocol.ready(from: payload) {
                         clientId = ready.clientId
+                        relayRetryAttempt = 0
                         approvalInbox.handleReady(clientId: ready.clientId)
                         recordDiagnostic("问答通道就绪 clientId=\(ready.clientId.prefix(8))")
                         continue
@@ -115,18 +122,34 @@ extension ConnectionModel {
                     }
                 }
                 retryDelay = .milliseconds(300)
+                relayRetryAttempt = 0
             } catch {
                 guard !Task.isCancelled else { break }
-                recordDiagnostic("问答通道断开，\(Int(retryDelay.components.seconds)) 秒后重连：\(error.localizedDescription)")
-                try? await Task.sleep(for: retryDelay)
-                retryDelay = LiveStreamPolicy.nextReconnectDelay(after: retryDelay)
+                if isRelay && !isAppActive {
+                    try? await Task.sleep(for: .seconds(2))
+                    continue
+                }
+                let sleepDuration: Duration
+                if isRelay {
+                    sleepDuration = .seconds(DSHRelayRetryPolicy.nextReconnectDelay(attempt: relayRetryAttempt))
+                    relayRetryAttempt += 1
+                } else {
+                    sleepDuration = retryDelay
+                    retryDelay = LiveStreamPolicy.nextReconnectDelay(after: retryDelay)
+                }
+                recordDiagnostic("问答通道断开，\(Int(sleepDuration.components.seconds)) 秒后重连：\(error.localizedDescription)")
+                try? await Task.sleep(for: sleepDuration)
             }
         }
     }
 
     /// 收一帧，带超时——否则连接假死时会永久卡在这里（对话流踩过同样的坑）。
-    private static func receiveRemoteEventFrame(socket: DSHWebSocketConnection) async throws -> Data {
-        try await withThrowingTaskGroup(of: Data.self) { group in
+    /// 中继通道已由 `DSHRelaySession` 维持 `$0` 明文 ping/pong 保活，跳过 180 秒应用层超时避免无谓重连。
+    private static func receiveRemoteEventFrame(socket: DSHWebSocketConnection, isRelay: Bool) async throws -> Data {
+        if isRelay {
+            return try await socket.receive()
+        }
+        return try await withThrowingTaskGroup(of: Data.self) { group in
             group.addTask {
                 try await withTaskCancellationHandler {
                     try await socket.receive()
@@ -170,16 +193,36 @@ extension ConnectionModel {
             sessionTitle: { @MainActor [weak self] sessionId in
                 self?.sessionTitle(forSessionId: sessionId)
             },
-            notifyApproval: { @MainActor [weak self] sessionId, title, toolName, reason in
+            notifyApproval: { @MainActor [weak self] eventId, clientId, sessionId, title, toolName, reason, highRisk in
                 guard let self, self.completionAlertsEnabled else { return }
                 CompletionNotifier.shared.notifyApproval(
+                    eventId: eventId,
+                    clientId: clientId,
                     sessionId: sessionId,
                     title: title,
                     toolName: toolName,
-                    reason: reason
+                    reason: reason,
+                    highRisk: highRisk
                 )
+            },
+            removeApprovalNotification: { eventId in
+                CompletionNotifier.shared.removeApprovalNotification(eventId: eventId)
+            },
+            syncWatch: { @MainActor [weak self] queue in
+                guard let self else { return }
+                let host = (try? Self.serverURL(from: self.connection.serverAddress))?.host ?? "DSH"
+                WatchApprovalBridge.shared.sync(queue: queue, host: host) { sid in
+                    self.sessionTitle(forSessionId: sid)
+                }
             }
         )
+        CompletionNotifier.shared.onApprovalSettled = { @MainActor [weak self] eventId in
+            self?.approvalInbox.markExternallySettled(eventIds: [eventId])
+        }
+        WatchApprovalBridge.shared.onSettledEventIds = { @MainActor [weak self] ids in
+            self?.approvalInbox.markExternallySettled(eventIds: ids)
+        }
+        WatchApprovalBridge.shared.activate()
     }
 
     @MainActor

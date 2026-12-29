@@ -17,6 +17,8 @@ import { resolvePairBase } from './pair-base.js'
 import {
   resolveAuthenticatedUrl,
   checkConnectionAuthRejection,
+  checkConnectionAuthRejectionWithUpstream,
+  hasValidDeviceToken,
   isAnonymousChannelPath,
   tailscaleChildEnv,
 } from './dsh-auth.js'
@@ -24,6 +26,7 @@ import { listPeerSessions, sayToPeer } from './peer-client.js'
 import { registerRemoteTools } from './remote-tools.js'
 import { MemoryStore, MEMORY_FACT_PATH, MEMORY_JOURNEY_PATH, installMemoryPrompt, registerMemoryTool, MemoryError } from './memory.js'
 import { SubagentsStore, handleSubagentsRequest, installSubagentsPrompt, registerSubagentTool } from './subagents.js'
+import { createApprovalBridge, createApprovalPushRegistry } from './approval-bridge.js'
 import { generateMemoryCandidates, relevantExisting } from './memory-generate.js'
 import { AutoTaskStore } from './auto-tasks.js'
 import { AutoMemoryScheduler } from './auto-memory.js'
@@ -32,7 +35,7 @@ import net from 'node:net'
 import { snapshotFromTelemetry, messageDescriptor, buildTag, isSnapshotFresh } from './connection-tags.js'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { createHash, randomInt } from 'node:crypto'
+import { createHash, randomBytes, randomInt } from 'node:crypto'
 import { clientKey, createLoginLimiter, randomPin } from './pin-policy.js'
 import { homedir, hostname as osHostname } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -795,8 +798,7 @@ async function saveDevices(map) {
 }
 
 function newDeviceToken() {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
-  return Array.from({ length: 43 }, () => chars[Math.floor(Math.random() * chars.length)]).join('')
+  return randomBytes(32).toString('base64url')
 }
 
 /**
@@ -827,13 +829,20 @@ async function issueDeviceCookie(req) {
   return `dsh-pocket-device=${encodeURIComponent(existing)}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax`
 }
 
-/** 从请求里取设备凭证：优先 header，其次 cookie。 */
-function deviceTokenFrom(req, urlObject) {
+/** 从请求里取设备凭证：优先 header，其次 cookie（可选禁用 query 参数）。 */
+function deviceTokenFrom(req, urlObject, { allowQuery = true } = {}) {
   const header = String(req.headers['x-dsh-pocket-device'] ?? '').trim()
   if (header) return header
   const cookie = String(req.headers.cookie ?? '')
   const match = cookie.match(/(?:^|;\s*)dsh-pocket-device=([^;]+)/)
-  if (match) return decodeURIComponent(match[1])
+  if (match) {
+    try {
+      return decodeURIComponent(match[1])
+    } catch {
+      return ''
+    }
+  }
+  if (!allowQuery) return ''
   return String(urlObject?.searchParams?.get('device') ?? '').trim()
 }
 async function logLine(line) {
@@ -2066,9 +2075,10 @@ function logAccess(req, res) {
       const cookie = String(req.headers.cookie ?? '')
       const hasAuth = /(?:^|;\s*)dsh-auth/.test(cookie) ? 1 : 0
       const hasDevice = /(?:^|;\s*)dsh-pocket-device=/.test(cookie) ? 1 : 0
+      const hdrDevice = String(req.headers['x-dsh-pocket-device'] ?? '').trim() ? 1 : 0
       const host = String(req.headers.host ?? '').slice(0, 60)
       const ua = String(req.headers['user-agent'] ?? '').slice(0, 24)
-      void logLine(`access ${req.method} ${path} ${status} host=${host} auth=${hasAuth} device=${hasDevice} ua=${ua}`)
+      void logLine(`access ${req.method} ${path} ${status} host=${host} auth=${hasAuth} device=${hasDevice} hdrDevice=${hdrDevice} ua=${ua}`)
     })
   } catch { /* 日志失败不影响请求 */ }
 }
@@ -2359,7 +2369,7 @@ export function apply(ctx) {
     // 设备令牌校验：外层把 memory 放进了免 cookie 名单，这里必须自己验。
     const devices = await readDevices()
     const deviceToken = deviceTokenFrom(req, urlObject)
-    if (!deviceToken || !devices[deviceToken]) {
+    if (!hasValidDeviceToken(devices, deviceToken)) {
       await logLine(`memory rejected (unknown device) path=${urlObject.pathname}`)
       send(res, 401, { ok: false, error: { code: 'unauthorized', message: '设备未配对，请重新连接' } })
       return
@@ -2573,6 +2583,30 @@ export function apply(ctx) {
     ctx?.logger?.warn?.('dsh-pocket-ios: webServer 不可用，Tailscale 卡片 RPC 未挂载')
     return
   }
+  const approvalPushRegistry = createApprovalPushRegistry({
+    filePath: join(LOG_DIR, 'approval-push-devices.json'),
+    resolveRelayTarget: async () => {
+      const cfg = await readOrCreateRelayConfig()
+      if (!cfg?.relayUrl || !cfg?.roomId || !cfg?.token) return null
+      return { relayUrl: cfg.relayUrl, app: 'dsh', roomId: cfg.roomId, token: cfg.token }
+    },
+    log: (msg) => void logLine(msg),
+  })
+  const approvalBridge = webServer?.port
+    ? createApprovalBridge({
+        localBaseUrl: `http://127.0.0.1:${webServer.port}`,
+        resolveAuthCookie: () => resolveFreshRelayAuthCookie(`http://127.0.0.1:${webServer.port}`),
+        onApprovalEnqueued: (entry) => approvalPushRegistry.notifyApproval(entry),
+        onSessionCompleted: (entry) => approvalPushRegistry.notifyCompletion(entry),
+        log: (msg) => void logLine(msg),
+      })
+    : null
+  if (approvalBridge) {
+    registerEffect(() => {
+      approvalBridge.start()
+      return () => approvalBridge.stop()
+    }, 'dsh-pocket-ios: 无状态审批桥')
+  }
   const route = {
     kind: 'prefix',
     path: CHANNEL,
@@ -2585,7 +2619,7 @@ export function apply(ctx) {
         const rawPath = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
         const isLogin = isAnonymousChannelPath(rawPath, CHANNEL)
         if (!isLogin) {
-          const rejection = checkConnectionAuthRejection(authConnection, req)
+          const rejection = checkConnectionAuthRejectionWithUpstream(authConnection, req, webServer?.port ?? dshWebPortRef)
           if (rejection !== undefined) {
             // 只对遥测打日志：它本该每 10 秒来一次，被 401 拦掉时日志里必须有痕迹，
             // 否则「App 没发」和「发了被拒」两种情况长得一模一样，没法排查。
@@ -2609,8 +2643,8 @@ export function apply(ctx) {
         if (urlObject.pathname.startsWith(`${CHANNEL}/subagents.`)) {
           const devices = await readDevices()
           const deviceToken = deviceTokenFrom(req, urlObject)
-          const hasValidDevice = Boolean(deviceToken && devices[deviceToken])
-          const cookieRejection = checkConnectionAuthRejection(authConnection, req)
+          const hasValidDevice = hasValidDeviceToken(devices, deviceToken)
+          const cookieRejection = checkConnectionAuthRejectionWithUpstream(authConnection, req, webServer?.port ?? dshWebPortRef)
           if (!hasValidDevice && cookieRejection !== undefined) {
             send(res, 401, { ok: false, error: 'unauthorized' })
             return
@@ -2619,6 +2653,102 @@ export function apply(ctx) {
             req, res, pathname: urlObject.pathname, channel: CHANNEL,
             readBody, bodyMax: BODY_MAX, send, store: subagentsStore,
           })
+          return
+        }
+
+        // 无状态快捷回复（完成提醒通知上的「继续」/「回复」）：复用与 /approvals/* 相同的严格鉴权。
+        if (urlObject.pathname === `${CHANNEL}/sessions/quick-reply`) {
+          if (req.method !== 'POST') {
+            send(res, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' })
+            return
+          }
+          const devices = await readDevices()
+          const headerDeviceToken = String(req.headers['x-dsh-pocket-device'] ?? '').trim()
+          const hasValidDevice = hasValidDeviceToken(devices, headerDeviceToken)
+          const cookieRejection = checkConnectionAuthRejectionWithUpstream(authConnection, req, webServer?.port ?? dshWebPortRef)
+          if (!hasValidDevice && cookieRejection !== undefined) {
+            send(res, 401, { ok: false, error: 'unauthorized' })
+            return
+          }
+          if (!approvalBridge) {
+            send(res, 503, { ok: false, error: 'APPROVAL_BRIDGE_UNAVAILABLE' })
+            return
+          }
+          let payload = {}
+          try { payload = (await readBody(req, 8192)) ?? {} } catch {
+            send(res, 400, { ok: false, error: 'INVALID_BODY' })
+            return
+          }
+          const result = await approvalBridge.quickReply(payload)
+          send(res, result.status, result.body)
+          return
+        }
+
+        // 无状态跨端审批桥（iOS 通知动作 & Apple Watch 极速审批）：仅认 Header x-dsh-pocket-device 或有效 DSH 会话 cookie（禁 query ?device=）。
+        if (urlObject.pathname.startsWith(`${CHANNEL}/approvals/`)) {
+          const devices = await readDevices()
+          const headerDeviceToken = String(req.headers['x-dsh-pocket-device'] ?? '').trim()
+          const hasValidDevice = hasValidDeviceToken(devices, headerDeviceToken)
+          const cookieRejection = checkConnectionAuthRejectionWithUpstream(authConnection, req, webServer?.port ?? dshWebPortRef)
+          if (!hasValidDevice && cookieRejection !== undefined) {
+            send(res, 401, { ok: false, error: 'unauthorized' })
+            return
+          }
+          if (!approvalBridge) {
+            send(res, 503, { ok: false, error: 'APPROVAL_BRIDGE_UNAVAILABLE' })
+            return
+          }
+          if (urlObject.pathname === `${CHANNEL}/approvals/pending`) {
+            if (req.method !== 'GET') {
+              send(res, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' })
+              return
+            }
+            send(res, 200, approvalBridge.getPending())
+            return
+          }
+          if (urlObject.pathname === `${CHANNEL}/approvals/decide`) {
+            if (req.method !== 'POST') {
+              send(res, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' })
+              return
+            }
+            let payload = {}
+            try { payload = (await readBody(req, BODY_MAX)) ?? {} } catch {
+              send(res, 400, { ok: false, error: 'INVALID_BODY' })
+              return
+            }
+            const result = await approvalBridge.decide(payload)
+            send(res, result.status, result.body)
+            return
+          }
+          if (urlObject.pathname === `${CHANNEL}/approvals/decide-batch`) {
+            if (req.method !== 'POST') {
+              send(res, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' })
+              return
+            }
+            let payload = {}
+            try { payload = (await readBody(req, BODY_MAX)) ?? {} } catch {
+              send(res, 400, { ok: false, error: 'INVALID_BODY' })
+              return
+            }
+            const result = await approvalBridge.decideBatch(payload)
+            send(res, result.status, result.body)
+            return
+          }
+          if (urlObject.pathname === `${CHANNEL}/approvals/push-device`) {
+            if (req.method !== 'POST') {
+              send(res, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' })
+              return
+            }
+            let payload = {}
+            try { payload = (await readBody(req, BODY_MAX)) ?? {} } catch {
+              send(res, 400, { ok: false, error: 'INVALID_BODY' })
+              return
+            }
+            const result = await approvalPushRegistry.registerDevice(payload)
+            send(res, result.status, result.body)
+            return
+          }
+          send(res, 404, { ok: false, error: 'NOT_FOUND' })
           return
         }
 
@@ -3034,7 +3164,7 @@ function guessProto(req, host) {
             if (req.method !== 'POST' && req.method !== 'GET') { send(res, 405, { ok: false }); return }
             const deviceToken = deviceTokenFrom(req, urlObject)
             const knownDevices = await readDevices()
-            if (!deviceToken || !knownDevices[deviceToken]) {
+            if (!hasValidDeviceToken(knownDevices, deviceToken)) {
               await logLine('identity rejected (unknown device)')
               send(res, 401, { ok: false })
               return
@@ -3063,7 +3193,7 @@ function guessProto(req, host) {
             if (req.method !== 'POST') { send(res, 405, { ok: false }); return }
             const deviceToken = deviceTokenFrom(req, urlObject)
             const knownDevices = await readDevices()
-            if (!deviceToken || !knownDevices[deviceToken]) {
+            if (!hasValidDeviceToken(knownDevices, deviceToken)) {
               await logLine('dir.list rejected (unknown device)')
               send(res, 401, { ok: false })
               return
@@ -3099,7 +3229,7 @@ function guessProto(req, host) {
           if (req.method !== 'POST' && req.method !== 'GET') { send(res, 405, { ok: false }); return }
           const deviceToken = deviceTokenFrom(req, urlObject)
           const devices = await readDevices()
-          const record = deviceToken ? devices[deviceToken] : undefined
+          const record = hasValidDeviceToken(devices, deviceToken) ? devices[deviceToken] : undefined
           if (!record) {
             await logLine('refresh rejected (unknown device)')
             send(res, 401, { ok: false })
@@ -3127,7 +3257,7 @@ function guessProto(req, host) {
           const args = body?.payload?.args ?? body?.payload ?? body?.args ?? body ?? {}
           const target = String(args.device ?? args.token ?? '')
           const devices = await readDevices()
-          if (target && devices[target]) {
+          if (target && Object.hasOwn(devices, target)) {
             delete devices[target]
             await saveDevices(devices)
             await logLine('device revoked')

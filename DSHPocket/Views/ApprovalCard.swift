@@ -20,7 +20,7 @@ struct ApprovalCard: View {
            !resolved.isEmpty {
             return resolved
         }
-        return L10n.tf("工具 %@ 请求越权执行", request.toolName)
+        return L10n.tf("工具 %@ 请求确认执行", request.toolName)
     }
 
     var body: some View {
@@ -139,7 +139,7 @@ struct PendingApprovalBanner: View {
            !resolved.isEmpty {
             return resolved
         }
-        return L10n.tf("工具 %@ 请求越权执行", request.toolName)
+        return L10n.tf("工具 %@ 请求确认执行", request.toolName)
     }
 
     var body: some View {

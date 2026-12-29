@@ -28,6 +28,17 @@ VERSION=$(plutil -extract CFBundleShortVersionString raw Info.plist)
 BUILD=$(plutil -extract CFBundleVersion raw Info.plist)
 TAG="v${VERSION}"
 
+# ── 闸门 0：双端 Info.plist 版本号/build 号强一致 ─────────────────
+WATCH_PLIST="DSHPocketWatch/Info.plist"
+if [ -f "$WATCH_PLIST" ]; then
+  WATCH_VERSION=$(plutil -extract CFBundleShortVersionString raw "$WATCH_PLIST")
+  WATCH_BUILD=$(plutil -extract CFBundleVersion raw "$WATCH_PLIST")
+  if [ "$WATCH_VERSION" != "$VERSION" ] || [ "$WATCH_BUILD" != "$BUILD" ]; then
+    echo "!! Watch Info.plist 版本 ($WATCH_VERSION/$WATCH_BUILD) 与主 App ($VERSION/$BUILD) 不一致" >&2
+    exit 1
+  fi
+fi
+
 echo "==> 目标：$VERSION (build $BUILD)  →  tag $TAG"
 
 # ── 闸门 1：工作区干净 ────────────────────────────────────────────
@@ -91,6 +102,15 @@ if [ "$IPA_VERSION" != "$VERSION" ] || [ "$IPA_BUILD" != "$BUILD" ]; then
   exit 1
 fi
 echo "   产物版本校验通过：$IPA_VERSION ($IPA_BUILD)"
+WATCH_IPA_VERSION=$(unzip -p "$WORK/export/DSHPocket.ipa" 'Payload/DSHPocket.app/Watch/DSHPocketWatch.app/Info.plist' 2>/dev/null \
+  | plutil -extract CFBundleShortVersionString raw - 2>/dev/null || echo "")
+WATCH_IPA_BUILD=$(unzip -p "$WORK/export/DSHPocket.ipa" 'Payload/DSHPocket.app/Watch/DSHPocketWatch.app/Info.plist' 2>/dev/null \
+  | plutil -extract CFBundleVersion raw - 2>/dev/null || echo "")
+if [ -n "$WATCH_IPA_VERSION" ] && { [ "$WATCH_IPA_VERSION" != "$VERSION" ] || [ "$WATCH_IPA_BUILD" != "$BUILD" ]; }; then
+  echo "!! 导出的 Watch app 版本是 $WATCH_IPA_VERSION ($WATCH_IPA_BUILD)，与主 App $VERSION ($BUILD) 不符"
+  exit 1
+fi
+echo "   Watch 产物校验通过：$WATCH_IPA_VERSION ($WATCH_IPA_BUILD)"
 
 if [ "$UPLOAD" = "0" ]; then
   echo "==> 跳过上传与打 tag（--no-upload）"

@@ -18,7 +18,7 @@
 </head>
 <body>
 <h1>DSH Pocket iOS — 隐私政策 / Privacy Policy</h1>
-<p class="muted">最后更新 / Last updated：2026-11-27 · bundle id <code>com.ruska.dsh-pocket-ios</code></p>
+<p class="muted">最后更新 / Last updated：2026-12-29 · bundle id <code>com.ruska.dsh-pocket-ios</code></p>
 
 <p><strong>核心事实 / The short version：</strong>我们不运营任何服务器，也不收集你的对话内容；
 App 只把你输入的内容发送到<strong>你自己运行并扫码配对的 DSH 主机</strong>。
@@ -26,7 +26,7 @@ App 只把你输入的内容发送到<strong>你自己运行并扫码配对的 D
 to the DSH host you paired yourself.</em></p>
 
 <div id="zh">
-<p>生效日期：2026-11-27</p>
+<p>生效日期：2026-12-29</p>
 <p>适用产品：DSH Pocket（iOS），bundle ID <code>com.ruska.dsh-pocket-ios</code></p>
 
 <p>本政策说明 DSH Pocket 如何处理你的数据。<strong>核心事实：我们（开发者）不运营任何服务器，也不收集你的对话内容</strong>；App 只是把你输入的内容发送到<strong>你自己运行并扫码配对的那台 DSH 主机</strong>。</p>
@@ -54,6 +54,8 @@ to the DSH host you paired yourself.</em></p>
 <tr><td>你主动选择的图片</td><td>你点发送时</td><td>同上</td></tr>
 <tr><td>会话上下文（含你选择的工作区路径与其中的文本）</td><td>你与主机交互时</td><td>同上</td></tr>
 <tr><td>连接状态与错误诊断（不含对话正文与凭证）</td><td>连接期间</td><td>同上（仅当该主机开启诊断）</td></tr>
+<tr><td>APNs 推送设备令牌（不含对话与命令正文）</td><td>开启通知并连接主机时</td><td>仅同步给你自己配对的 DSH 主机；开发者不留存该令牌</td></tr>
+<tr><td>Apple Watch 审批摘要（工具名、简短说明与风险标记）</td><td>有待审批请求时</td><td>仅通过 Apple WatchConnectivity 在你的 iPhone 与配对 Watch 之间本地同步</td></tr>
 
 <h2>2. 谁接收这些数据</h2>
 
@@ -119,7 +121,7 @@ to the DSH host you paired yourself.</em></p>
 <h1>Privacy Policy</h1>
 
 
-<p><strong>DSH Pocket Privacy Policy (effective 2026-11-27)</strong></p>
+<p><strong>DSH Pocket Privacy Policy (effective 2026-12-29)</strong></p>
 
 <p>DSH Pocket is a client for DeepSeek Harness (DSH), an open-source AI agent <strong>that you run yourself</strong>. <strong>We operate no server and do not collect your conversations.</strong> The app sends what you type to <strong>the DSH host you paired by scanning its QR code</strong>.</p>
 
@@ -135,6 +137,8 @@ to the DSH host you paired yourself.</em></p>
 <tr><td>Images you pick</td><td>when you tap send</td><td>same</td></tr>
 <tr><td>Session context (including workspace paths/text you selected)</td><td>while interacting</td><td>same</td></tr>
 <tr><td>Connection status and error diagnostics (no message text, no credentials)</td><td>while connected</td><td>same host, only if diagnostics are enabled there</td></tr>
+<tr><td>APNs device token (no chat or command text)</td><td>when notifications are enabled and connected to a host</td><td>synced only to your own paired DSH host; not retained by the developer</td></tr>
+<tr><td>Apple Watch approval summary (tool name, brief note, risk flag)</td><td>when an approval is pending</td><td>synced locally between your iPhone and paired Watch via Apple WatchConnectivity</td></tr>
 
 </table>
 <p><strong>Who receives it:</strong> (1) the DSH host you run and control; (2) the model provider <strong>you configured on that host</strong> (for example DeepSeek). We are not an intermediary: the app does not route through our servers and we cannot see or retain your content.</p>

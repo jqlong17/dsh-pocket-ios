@@ -8,6 +8,13 @@
 
 电脑或云服务器上继续跑 AI，**只需一个 DSH Pocket**，免美区账号、免 Tailscale、不抢 iOS VPN 槽位，手机 5G 随时看会话、审 Diff、发指令、接结果。
 
+> **v1.5 亮点（搭配 `dsh-pocket-ios` 插件 `0.10.8`）**
+> - **Apple Watch 极速审批伴侣 App**（`watchOS 10+`）：极简单页、**三段锁死防跳动布局**（顶栏状态固定、长命令中部独立滚动、底部按钮常驻），严格聚焦 **同意 / 拒绝 / 下一个 / 同意全部 / 拒绝全部** 5 个核心动作，并自带演示模式；
+> - **高危操作警示与二次确认**：对 `rm -rf`、`git push --force`、`sudo`、`DROP TABLE` 等高危命令自动标注橙色「高危」徽章并展开完整命令内容；待批队列包含高危项时，点击「同意全部」强制弹出二次确认；
+> - **会话结束零知识推送 + 通知抬腕一键「继续」**：经 `pob-relay` `POST /push/v1/completion` 推送完成提醒（不含对话正文），在 iPhone 锁屏或 Apple Watch 抬腕点击「继续」即自动向会话发送「继续」（走 `POST /dsh-pocket-ios/sessions/quick-reply`，三重幂等防连点）；
+> - **锁屏 & 抬腕通知直接交互审批**：iPhone 锁屏与 Apple Watch 抬腕通知条均可直接操作同意或拒绝；经 `pob-relay` 零知识 APNs 推送通道唤醒，中继仅透传最小元数据，**不触碰命令正文 `reason`、不留存设备令牌**；
+> - **插件端无状态审批桥（`0.10.8`）**：新增 `/dsh-pocket-ios/approvals/*` 与 `/dsh-pocket-ios/sessions/quick-reply` 接口，绕开后台 WebSocket 冷重连，本地直接经 `$events/result` 放行/拒绝或入队续跑。
+>
 > **v1.4.0 正式版亮点**
 > - **子智能体（Subagents）闭环**（面向 DSH 主机，需搭配 `dsh-pocket-ios` 插件 `0.10.4`）：底部独立「子智能体」Tab、开箱内置 **16 个官方专家**（`@dev` / `@qa` / `@arch` / `@ui-reviewer` / `@security-auditor` / `@deai` / `@link-parser` / `@github-researcher` / `@feishu-ops` / `@cloudflare-ops` 等）、对话输入框 `@` 一键唤出、时间线实时活动卡片、运行中随时「**插话引导 / 一键停止**」与云端热同步；
 > - **体验与稳定性升级**：本地 `.md` 文件链接原生预览（含 Pocket 中继下内联图片）、消息长按局部「**部分引用**」、Pocket E2EE 中继全链路补全与 `dsh-auth` 静默续签。
@@ -28,7 +35,7 @@
   </a>
 </p>
 
-> **iPhone / iPad，iOS 17+。** 界面支持简体中文与 English（跟随系统）。
+> **iPhone / iPad（iOS 17+）与 Apple Watch 极速审批伴侣（watchOS 10+）。** 界面支持简体中文与 English（跟随系统）。
 
 **电脑端（插件）：**
 
@@ -58,6 +65,14 @@ dsh plugin add dsh-pocket-ios
   <tr>
     <td align="center"><img src="assets/screenshots/ipad-list.png" width="300" alt="iPad 会话列表"><br><sub>iPad 会话列表</sub></td>
     <td align="center"><img src="assets/screenshots/ipad-chat.png" width="300" alt="iPad 对话"><br><sub>iPad 对话</sub></td>
+  </tr>
+</table>
+
+<table align="center">
+  <tr>
+    <td align="center"><img src="assets/screenshots/watch-approve.png" width="160" alt="Apple Watch 极速审批（三段锁死布局）"><br><sub>Apple Watch 审批</sub></td>
+    <td align="center"><img src="assets/screenshots/watch-high-risk.png" width="160" alt="Apple Watch 高危命令警示（长命令滚动）"><br><sub>高危命令警示</sub></td>
+    <td align="center"><img src="assets/screenshots/watch-continue.png" width="160" alt="会话完成抬腕一键继续"><br><sub>会话完成一键继续</sub></td>
   </tr>
 </table>
 
@@ -101,7 +116,7 @@ dsh plugin add dsh-pocket-ios
 - **提醒带内容**：直接显示 AI 回复的开头几句，不是干巴巴的「已完成」；
 - **不堆叠**：同一会话的新提醒替换旧的。
 
-> 取舍说明：因为本产品**没有厂商服务器**，iOS 只能按自己的判断调度后台刷新，所以提醒可能延迟几分钟。要「秒级」就必须有中心服务代为发送远程推送——那是另一种产品形态，这里没有采用。
+> 取舍说明：任务完成提醒默认走本地 `BGAppRefreshTask`，不依赖中心服务器，因此 iOS 会按系统调度策略延迟几分钟。v1.5 另提供可选的零知识 APNs 推送路径（经 `pob-relay` `POST /push/v1/approval` 与 `POST /push/v1/completion`）：中继仅校验证书并转发最小元数据（如 `toolName`、风险标记与事件标识），**不接触命令或对话正文 `reason`、不落盘保存设备令牌**；审批通知可直接同意/拒绝，完成通知抬腕一键「继续」即自动发送 `"继续"` 并三重幂等防连点。
 
 ### 六、其他
 
@@ -211,6 +226,7 @@ npx dsh-pocket-ios doctor            # 连不上时先跑这个
 | 发送 | `session/prompt`（`queue` / `steer`） |
 | 会话管理 | `session/rename`、`workspace/pinSession` / `unpinSession`、`workspace/archiveSession` / `unarchiveSession` |
 | 模型 | `session/modelCatalog`、`session/selectModel` |
+| 跨端审批桥 | `GET/POST /dsh-pocket-ios/approvals/*`（`pending` / `decide` / `decide-batch` / `push-device`）、`POST /dsh-pocket-ios/sessions/quick-reply`，可选零知识 APNs `POST /push/v1/approval` & `POST /push/v1/completion` |
 | 图片 | `session/attachment`、`api/file?path=` |
 
 ## 构建与测试
@@ -245,6 +261,7 @@ xcrun simctl launch --terminate-running-process <UDID> com.ruska.dsh-pocket-ios
 
 ```
 DSHPocket/DSHPocketApp.swift   # 连接模型、RPC/WS、消息与全部 SwiftUI 视图
+DSHPocketWatch/                # Apple Watch 极速审批伴侣 App（watchOS 10+）
 DSHKit/                        # 本地 Swift Package：传输、协议、同步、Store、UI 组件
 DSHPocketUITests/              # Demo 模式 UI 回归
 plugin/                        # DSH 插件（dsh-pocket-ios）：设置页、配对、3091 代理

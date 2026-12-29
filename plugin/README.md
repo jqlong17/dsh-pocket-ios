@@ -1,4 +1,4 @@
-# dsh-pocket-ios（DSH 插件）
+# dsh-pocket-ios（DSH 插件 `0.10.8`）
 
 给 DSH 桌面端加一个原生设置页 **设置 → 手机访问（iOS）**：**四种连接方式可以随时切换**，iPhone 上的 DSH Pocket 扫码即连，全程不需要输入密码。
 
@@ -151,6 +151,18 @@ npx dsh-pocket-ios pair
 - 改端口：`DSH_POCKET_IOS_PROXY_PORT=<port> dsh start`，并同步 `tailscale serve`；
 - EasyTier 的 SOCKS5 默认 **1080**，WireGuard 门户默认 **11500**（避开 EasyTier 自用的 11010–11013）。
 
+## 跨端审批桥与完成快捷回复（0.10.8）
+
+为 iPhone 锁屏通知动作与 Apple Watch 极速审批提供本地无状态 HTTP 桥，避免后台唤醒时等待完整 WebSocket 会话重连：
+
+- 在本机 `127.0.0.1:<dshPort>/api/remote.mux` 维护 1 条轻量 `$events` 长连接，非审批请求立即同步返回 `next`，不阻塞电脑端；
+- 待审批队列内存上限 200 条（FIFO 淘汰）、30 分钟 TTL、原因正文上限 4 KiB，并自动在途去重；
+- 与 iOS 端一致的本地高危命令识别（`rm -rf`、`git push --force`、`sudo`、`DROP TABLE` 等），标记 `highRisk`；
+- 监听 `api-session/status` 运行态边沿变化（运行 → 空闲），带 **5 秒冷却** 触发零知识完成提醒推送（`POST /push/v1/completion`，不含对话正文）；
+- 提供 `POST /dsh-pocket-ios/sessions/quick-reply`，以 `mode: "queue"` 向会话入队快捷回复（如通知一键「继续」），内置 **三重幂等防连点**（客户端 `requestId` + 在途去重 + 5 分钟缓存 / 上限 200 条，正文上限 2000 字节）；
+- 鉴权仅接受请求头 `x-dsh-pocket-device` 或有效 DSH 会话 cookie，拒绝通过 URL query 传递设备令牌；
+- APNs 设备令牌以 `0600` 权限原子保存在本机（上限 8 台）；触发审批或完成推送时仅向 `pob-relay` 发送最小元数据，**绝不包含命令或对话正文 `reason`**。
+
 ## 端点
 
 | 路径 | 说明 |
@@ -159,6 +171,11 @@ npx dsh-pocket-ios pair
 | `/dsh-pocket-ios/login` | 用访问密码换 cookie |
 | `/dsh-pocket-ios/refresh` | 用 `dsh-pocket-device` 换新 cookie（免扫码重连） |
 | `/dsh-pocket-ios/easytier.conf` | Shadowrocket 订阅配置（纯文本，免认证） |
+| `/dsh-pocket-ios/approvals/pending` | `GET` 查询待审批列表（含 `highRisk` 与版本号） |
+| `/dsh-pocket-ios/approvals/decide` | `POST` 单条审批决议（`allowed-once` / `rejected`） |
+| `/dsh-pocket-ios/approvals/decide-batch` | `POST` 批量审批决议（单次最多 50 条） |
+| `/dsh-pocket-ios/approvals/push-device` | `POST` 注册/停用本机 APNs 推送令牌（仅存本机 `0600`） |
+| `/dsh-pocket-ios/sessions/quick-reply` | `POST` 通知快捷回复（`mode: "queue"`，三重幂等防连点） |
 | `/dsh-pocket-ios/cli.pair` | CLI 出配对码（免 cookie，**仅限 127.0.0.1**） |
 | `/dsh-pocket-ios/cli.status` | CLI 查状态（同上） |
 | `/dsh-pocket-ios/cli.mode` | CLI 切连接方式（同上） |

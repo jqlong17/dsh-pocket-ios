@@ -28,7 +28,11 @@ final class ApprovalInbox {
         /// 根据 sessionId 查找会话标题（用于横幅与本地通知）。
         var sessionTitle: (String) -> String?
         /// App 在后台收到审批时发本地通知。
-        var notifyApproval: (String, String, String, String?) -> Void
+        var notifyApproval: (String, String, String, String, String, String?, Bool) -> Void
+        /// 审批撤销或决议完成时撤回通知。
+        var removeApprovalNotification: (String) -> Void
+        /// 队列变化时同步精简快照到 Apple Watch。
+        var syncWatch: (PendingApprovalQueue) -> Void
     }
 
     private(set) var queue = PendingApprovalQueue()
@@ -68,6 +72,7 @@ final class ApprovalInbox {
         submittingEventIds.removeAll()
         if queue.items.count != before {
             providers?.record("审批通道：重连清理旧代残留 \(before - queue.items.count) 条")
+            providers?.syncWatch(queue)
         }
     }
 
@@ -77,6 +82,7 @@ final class ApprovalInbox {
         queue.clear()
         submittingEventIds.removeAll()
         pendingReconnectRetry.removeAll()
+        providers?.syncWatch(queue)
     }
 
     /// 收到 `$events` 的 `approval/request` 帧。
@@ -90,6 +96,7 @@ final class ApprovalInbox {
             return
         }
         queue.enqueue(request)
+        providers?.syncWatch(queue)
         providers?.record("审批通道：收到请求 tool=\(request.toolName) session=\((request.sessionId ?? "nil").prefix(12)) eventId=\(eventId.prefix(12))")
 
         // 若用户刚在断线重连窗口点过同意/拒绝，新连接重放同 eventId 后自动补发一次，无需再点。
@@ -104,7 +111,8 @@ final class ApprovalInbox {
             let sid = request.sessionId ?? ""
             let title = sid.isEmpty ? "" : (providers.sessionTitle(sid) ?? "")
             let reason = request.resolvedReason(preferEnglish: LanguageStore.shared.isEnglish)
-            providers.notifyApproval(sid, title, request.toolName, reason)
+            let isRisk = ApprovalRiskClassifier.isHighRisk(toolName: request.toolName, reason: "\(reason ?? "")\n\(request.reason ?? "")")
+            providers.notifyApproval(request.eventId, request.clientId, sid, title, request.toolName, reason, isRisk)
         }
     }
 
@@ -113,8 +121,27 @@ final class ApprovalInbox {
     func cancel(eventId: String) {
         submittingEventIds.remove(eventId)
         pendingReconnectRetry.removeValue(forKey: eventId)
+        providers?.removeApprovalNotification(eventId)
         if let removed = queue.remove(eventId: eventId) {
             providers?.record("审批通道：服务端已撤销 \(removed.toolName) eventId=\(eventId.prefix(12))")
+            providers?.syncWatch(queue)
+        }
+    }
+
+    /// 由锁屏通知动作或 Apple Watch 静默结算后同步移除内存条目。
+    @MainActor
+    func markExternallySettled(eventIds: [String]) {
+        var changed = false
+        for id in eventIds {
+            submittingEventIds.remove(id)
+            pendingReconnectRetry.removeValue(forKey: id)
+            providers?.removeApprovalNotification(id)
+            if queue.remove(eventId: id) != nil {
+                changed = true
+            }
+        }
+        if changed {
+            providers?.syncWatch(queue)
         }
     }
 
@@ -134,6 +161,8 @@ final class ApprovalInbox {
             if ok {
                 self.pendingReconnectRetry.removeValue(forKey: request.eventId)
                 self.queue.remove(eventId: request.eventId)
+                providers.removeApprovalNotification(request.eventId)
+                providers.syncWatch(self.queue)
                 providers.clearError()
                 return
             }
@@ -172,6 +201,8 @@ final class ApprovalInbox {
             _ = await providers.sendRemoteNext(request.clientId, request.eventId)
             self.submittingEventIds.remove(request.eventId)
             self.queue.remove(eventId: request.eventId)
+            providers.removeApprovalNotification(request.eventId)
+            providers.syncWatch(self.queue)
         }
     }
 }
