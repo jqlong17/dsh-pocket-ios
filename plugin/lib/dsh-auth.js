@@ -154,6 +154,8 @@ export function isAnonymousChannelPath(pathname, channel = '/dsh-pocket-ios') {
     || pathname.startsWith(`${channel}/subagents.`)
     || pathname.startsWith(`${channel}/approvals/`)
     || pathname === `${channel}/sessions/quick-reply`
+    || pathname === `${channel}/sessions/quick-reply-batch`
+    || pathname === `${channel}/sessions/dismiss-completed`
 }
 
 /**

@@ -199,6 +199,14 @@ final class CompletionNotifier: NSObject, UNUserNotificationCenterDelegate {
         center.removePendingNotificationRequests(withIdentifiers: [id])
     }
 
+    /// 会话被「继续」或「忽略」后自动撤回 iPhone/Watch 上对应的完成提醒通知。
+    func removeSessionNotification(sessionId: String) {
+        guard !sessionId.isEmpty else { return }
+        let center = UNUserNotificationCenter.current()
+        center.removeDeliveredNotifications(withIdentifiers: [sessionId])
+        center.removePendingNotificationRequests(withIdentifiers: [sessionId])
+    }
+
     /// 把 Markdown 正文压成「适合通知栏的一行字」。
     ///
     /// 通知栏不渲染 Markdown，保留 `**`/`#`/`|` 这些记号只会显得脏；

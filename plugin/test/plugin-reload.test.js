@@ -36,7 +36,7 @@ function fixture(overrides = {}) {
     URL, join, createHash, CHANNEL: '/dsh-pocket-ios', LOG_DIR: '.', homedir: () => '.', readFile: async () => '{}',
     MemoryStore: Store, AutoTaskStore: Store, SubagentsStore: Store, AutoMemoryScheduler: Store,
     createApprovalPushRegistry: () => ({ registerDevice: async () => ({ status: 200, body: { ok: true } }), notifyApproval: async () => ({ sent: 0, removed: 0 }), notifyCompletion: async () => ({ sent: 0, removed: 0 }) }),
-    createApprovalBridge: () => ({ start: noop, stop: noop, getPending: () => ({ ok: true, revision: 0, items: [] }), decide: async () => ({ status: 200, body: { ok: true } }), decideBatch: async () => ({ status: 200, body: { ok: true } }), quickReply: async () => ({ status: 200, body: { ok: true, status: 'sent' } }) }),
+    createApprovalBridge: () => ({ start: noop, stop: noop, getPending: () => ({ ok: true, revision: 0, items: [], completed: [] }), decide: async () => ({ status: 200, body: { ok: true } }), decideBatch: async () => ({ status: 200, body: { ok: true } }), quickReply: async () => ({ status: 200, body: { ok: true, status: 'sent' } }), quickReplyBatch: async () => ({ status: 200, body: { ok: true, sent: [], alreadySent: [], failed: [] } }), dismissCompleted: () => ({ status: 200, body: { ok: true, dismissed: 0 } }) }),
     resolveFreshRelayAuthCookie: async () => null,
     MEMORY_FACT_PATH: '', installMemoryPrompt: noop, installSubagentsPrompt: noop,
     registerRemoteTools: async () => {}, registerMemoryTool: async () => {}, registerSubagentTool: async () => {},

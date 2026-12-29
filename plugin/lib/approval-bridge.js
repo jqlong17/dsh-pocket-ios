@@ -23,9 +23,14 @@ export const COMPLETION_COOLDOWN_MS = 5_000
 export const MAX_QUICK_REPLY_BYTES = 2000
 export const MAX_QUICK_REPLY_CACHE = 200
 export const QUICK_REPLY_TTL_MS = 5 * 60 * 1000
+export const MAX_COMPLETED_SESSIONS = 20
+export const MAX_COMPLETED_PUBLIC = 10
+export const COMPLETED_TTL_MS = 30 * 60 * 1000
+export const MAX_QUICK_REPLY_BATCH = 20
+export const MAX_DISMISS_BATCH = 50
 export const APNS_TOKEN_RE = /^[0-9a-f]{64,200}$/i
 
-const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]+/g
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g
 const CONTROL_CHARS_TEST_RE = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/
 const SAFE_REQUEST_ID_RE = /^[a-zA-Z0-9._:-]{1,64}$/
 
@@ -463,6 +468,7 @@ export function createApprovalBridge({
   const lastCompletedPushAt = new Map() // sessionId -> lastPushedAtMs
   const recentQuickReplies = new Map() // requestId -> sentAtMs
   const inflightQuickReplies = new Map() // requestId -> Promise
+  const completedSessions = new Map() // sessionId -> { eventId, sessionId, sessionTitle, summary, completedAtMs }
   let revision = 0
   let disposed = false
   let running = false
@@ -501,7 +507,7 @@ export function createApprovalBridge({
     reconnectTimer?.unref?.()
   }
 
-  const postLocalRpc = async (method, args) => {
+  const postLocalRpc = async (method, args, timeoutOverrideMs = rpcTimeoutMs) => {
     if (!localBaseUrl || typeof fetchImpl !== 'function') {
       throw new Error('APPROVAL_TRANSPORT_UNAVAILABLE')
     }
@@ -516,7 +522,7 @@ export function createApprovalBridge({
       const headers = { 'content-type': 'application/json' }
       if (cookie) headers.cookie = cookie
       const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), rpcTimeoutMs)
+      const timer = setTimeout(() => controller.abort(), timeoutOverrideMs)
       timer?.unref?.()
       try {
         return await fetchImpl(url, { method: 'POST', redirect: 'error', headers, body: payload, signal: controller.signal })
@@ -571,6 +577,72 @@ export function createApprovalBridge({
     return null
   }
 
+  const compactSummaryText = (raw) => {
+    const cleaned = String(raw ?? '')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(CONTROL_CHARS_RE, ' ')
+      .replace(/[*_`#>]+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    return cleaned.slice(0, 120)
+  }
+
+  const pruneCompletedSessions = () => {
+    const cutoff = now() - COMPLETED_TTL_MS
+    let removed = 0
+    for (const [sid, entry] of completedSessions) {
+      if (entry.completedAtMs < cutoff) {
+        completedSessions.delete(sid)
+        removed += 1
+      }
+    }
+    while (completedSessions.size > MAX_COMPLETED_SESSIONS) {
+      const oldest = completedSessions.keys().next().value
+      if (oldest === undefined) break
+      completedSessions.delete(oldest)
+      removed += 1
+    }
+    if (removed > 0) revision += 1
+  }
+
+  const enrichCompletedSession = async (sid, eventId) => {
+    let title = ''
+    let summary = ''
+    try {
+      const listRes = await postLocalRpc('session/list', { _request: {} }, 3_000)
+      const items = listRes?.result?.value?.items ?? listRes?.items ?? []
+      const match = Array.isArray(items) ? items.find((it) => String(it?.sessionId ?? '') === sid) : null
+      const rawTitle = match?.projections?.values?.title ?? match?.title
+      if (typeof rawTitle === 'string' && rawTitle.trim()) {
+        title = sanitizeField(rawTitle, 32)
+      }
+    } catch { /* 非阻塞回退空串 */ }
+    try {
+      const pageRes = await postLocalRpc('session/page', { request: { address: { kind: 'session', sessionId: sid }, maxMessages: 4 } }, 3_000)
+      const records = pageRes?.result?.value?.records ?? pageRes?.records ?? []
+      if (Array.isArray(records)) {
+        for (const rec of records) {
+          const ev = rec?.event
+          if (ev?.type !== 'assistant/message') continue
+          const blocks = ev?.data?.message?.content ?? []
+          const joined = Array.isArray(blocks)
+            ? blocks.filter((b) => b?.type === 'text' && typeof b?.text === 'string').map((b) => b.text).join(' ').trim()
+            : ''
+          if (joined) summary = compactSummaryText(joined)
+        }
+      }
+    } catch { /* 非阻塞回退空串 */ }
+
+    const current = completedSessions.get(sid)
+    // 若该会话已被重启/忽略/继续，绝不覆盖或复活。
+    if (!current || current.eventId !== eventId) return
+    if (title || summary) {
+      current.sessionTitle = title || current.sessionTitle
+      current.summary = summary || current.summary
+      revision += 1
+    }
+  }
+
   const handleSessionStatus = (args) => {
     const parsed = parseSessionStatusEmit(args)
     if (!parsed) return
@@ -582,6 +654,7 @@ export function createApprovalBridge({
         if (oldest !== undefined) runningSessions.delete(oldest)
       }
       runningSessions.set(sid, ts)
+      if (completedSessions.delete(sid)) revision += 1
       return
     }
     // 仅在已知 true -> false 边沿触发；冷启动直接收到 false 不误推。
@@ -596,6 +669,11 @@ export function createApprovalBridge({
     }
     lastCompletedPushAt.set(sid, ts)
     const eventId = `done-${randomBytes(6).toString('hex')}`
+    completedSessions.delete(sid)
+    completedSessions.set(sid, { eventId, sessionId: sid, sessionTitle: '', summary: '', completedAtMs: ts })
+    pruneCompletedSessions()
+    revision += 1
+
     if (typeof onSessionCompleted === 'function') {
       try {
         Promise.resolve(onSessionCompleted({ eventId, sessionId: sid })).catch((err) => {
@@ -605,6 +683,7 @@ export function createApprovalBridge({
         log(`approval-bridge: onSessionCompleted sync error=${err?.message ?? err}`)
       }
     }
+    void enrichCompletedSession(sid, eventId).catch(() => {})
   }
 
   const pruneQuickReplyCache = () => {
@@ -831,6 +910,7 @@ export function createApprovalBridge({
       lastCompletedPushAt.clear()
       recentQuickReplies.clear()
       inflightQuickReplies.clear()
+      completedSessions.clear()
     },
     async quickReply({ sessionId, text, requestId, timeZone } = {}) {
       const rawSid = typeof sessionId === 'string' ? sessionId : ''
@@ -848,11 +928,13 @@ export function createApprovalBridge({
       }
       pruneQuickReplyCache()
       if (recentQuickReplies.has(reqId)) {
+        if (completedSessions.delete(sid)) revision += 1
         return { status: 200, body: { ok: true, status: 'already_sent' } }
       }
       const activePromise = inflightQuickReplies.get(reqId)
       if (activePromise) {
         await activePromise.catch(() => {})
+        if (completedSessions.delete(sid)) revision += 1
         return { status: 200, body: { ok: true, status: 'already_sent' } }
       }
       const tz = sanitizeField(timeZone || 'UTC', 64) || 'UTC'
@@ -867,6 +949,7 @@ export function createApprovalBridge({
           },
         })
         recentQuickReplies.set(reqId, now())
+        if (completedSessions.delete(sid)) revision += 1
         pruneQuickReplyCache()
       })()
       inflightQuickReplies.set(reqId, run)
@@ -882,12 +965,86 @@ export function createApprovalBridge({
         if (inflightQuickReplies.get(reqId) === run) inflightQuickReplies.delete(reqId)
       }
     },
+    async quickReplyBatch({ items, text, timeZone } = {}) {
+      if (!Array.isArray(items) || items.length === 0 || items.length > MAX_QUICK_REPLY_BATCH) {
+        return { status: 400, body: { ok: false, error: 'QUICK_REPLY_INVALID_ITEMS' } }
+      }
+      const trimmedText = typeof text === 'string' ? text.trim() : ''
+      if (!trimmedText || Buffer.byteLength(trimmedText, 'utf8') > MAX_QUICK_REPLY_BYTES) {
+        return { status: 400, body: { ok: false, error: 'QUICK_REPLY_INVALID_TEXT' } }
+      }
+      const seen = new Set()
+      const cleanItems = []
+      for (const item of items) {
+        const rawSid = typeof item?.sessionId === 'string' ? item.sessionId : ''
+        const sid = rawSid.trim()
+        const reqId = typeof item?.requestId === 'string' ? item.requestId.trim() : ''
+        if (!sid || sid === '*' || sid.length > 64 || CONTROL_CHARS_TEST_RE.test(rawSid) || !SAFE_REQUEST_ID_RE.test(reqId)) {
+          return { status: 400, body: { ok: false, error: 'QUICK_REPLY_INVALID_ITEMS' } }
+        }
+        if (!seen.has(sid)) {
+          seen.add(sid)
+          cleanItems.push({ sessionId: sid, requestId: reqId })
+        }
+      }
+      const sent = []
+      const alreadySent = []
+      const failed = []
+      const results = await Promise.allSettled(
+        cleanItems.map((it) =>
+          this.quickReply({ sessionId: it.sessionId, requestId: it.requestId, text: trimmedText, timeZone })
+        )
+      )
+      results.forEach((r, idx) => {
+        const sid = cleanItems[idx].sessionId
+        if (r.status === 'fulfilled' && r.value.status === 200) {
+          if (r.value.body.status === 'already_sent') alreadySent.push(sid)
+          else sent.push(sid)
+        } else {
+          failed.push(sid)
+        }
+      })
+      return { status: 200, body: { ok: true, sent, alreadySent, failed } }
+    },
+    dismissCompleted({ sessionIds } = {}) {
+      if (!Array.isArray(sessionIds) || sessionIds.length === 0 || sessionIds.length > MAX_DISMISS_BATCH) {
+        return { status: 400, body: { ok: false, error: 'DISMISS_INVALID_SESSION_IDS' } }
+      }
+      // 原子校验：全部合法后才统一删除，杜绝遇非法项产生部分删除。
+      const cleanIds = []
+      for (const raw of sessionIds) {
+        const rawSid = typeof raw === 'string' ? raw : ''
+        const sid = rawSid.trim()
+        if (!sid || sid === '*' || sid.length > 64 || CONTROL_CHARS_TEST_RE.test(rawSid)) {
+          return { status: 400, body: { ok: false, error: 'DISMISS_INVALID_SESSION_IDS' } }
+        }
+        cleanIds.push(sid)
+      }
+      let dismissed = 0
+      for (const sid of cleanIds) {
+        if (completedSessions.delete(sid)) dismissed += 1
+      }
+      if (dismissed > 0) revision += 1
+      return { status: 200, body: { ok: true, dismissed } }
+    },
     getPending() {
       prunePending()
+      pruneCompletedSessions()
+      const completed = Array.from(completedSessions.values())
+        .sort((a, b) => b.completedAtMs - a.completedAtMs)
+        .slice(0, MAX_COMPLETED_PUBLIC)
+        .map((c) => ({
+          eventId: c.eventId,
+          sessionId: c.sessionId,
+          sessionTitle: c.sessionTitle,
+          summary: c.summary,
+          completedAtMs: c.completedAtMs,
+        }))
       return {
         ok: true,
         revision,
         items: Array.from(pending.values()).map(toPublicItem),
+        completed,
       }
     },
     async decide({ eventId, decision } = {}) {

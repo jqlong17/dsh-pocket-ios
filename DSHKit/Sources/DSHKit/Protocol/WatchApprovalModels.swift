@@ -100,23 +100,70 @@ public struct WatchApprovalItem: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
-/// Watch 与 iPhone 之间同步的审批队列快照（忽略未知字段以保持向前兼容）。
+/// 精简后的已完成会话提醒卡片项（严格裁剪长度以保证 WatchConnectivity 单帧 < 3 KB）。
+public struct WatchCompletedItem: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public static let maxTitleLength = 32
+    public static let maxSummaryLength = 120
+
+    public var id: String { sessionId }
+    public let sessionId: String
+    public let eventId: String
+    public let title: String
+    public let summary: String
+    public let at: Int64
+
+    public init(sessionId: String, eventId: String, title: String, summary: String, at: Int64) {
+        self.sessionId = sessionId
+        self.eventId = eventId
+        self.title = Self.truncate(title, limit: Self.maxTitleLength)
+        self.summary = Self.truncate(summary, limit: Self.maxSummaryLength)
+        self.at = at
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let sessionId = try container.decode(String.self, forKey: .sessionId)
+        let eventId = try container.decodeIfPresent(String.self, forKey: .eventId) ?? ""
+        let title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
+        let summary = try container.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        let at = try container.decodeIfPresent(Int64.self, forKey: .at) ?? 0
+        self.init(sessionId: sessionId, eventId: eventId, title: title, summary: summary, at: at)
+    }
+
+    private static func truncate(_ value: String, limit: Int) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count > limit else { return trimmed }
+        return String(trimmed.prefix(limit))
+    }
+}
+
+/// Watch 与 iPhone 之间同步的审批与已完成会话快照（忽略未知字段以保持向前兼容）。
 public struct WatchApprovalSnapshot: Codable, Equatable, Sendable {
     public static let currentVersion = 1
     public static let maxItems = 20
+    public static let maxCompleted = 10
 
     public let v: Int
     public let rev: Int
     public let ts: Int64
     public let host: String
     public let items: [WatchApprovalItem]
+    public let completed: [WatchCompletedItem]
 
-    public init(v: Int = Self.currentVersion, rev: Int, ts: Int64, host: String, items: [WatchApprovalItem]) {
+    public init(
+        v: Int = Self.currentVersion,
+        rev: Int,
+        ts: Int64,
+        host: String,
+        items: [WatchApprovalItem],
+        completed: [WatchCompletedItem] = []
+    ) {
         self.v = v
         self.rev = rev
         self.ts = ts
         self.host = host
         self.items = Array(items.prefix(Self.maxItems))
+        self.completed = Array(completed.prefix(Self.maxCompleted))
     }
 
     public init(from decoder: Decoder) throws {
@@ -126,7 +173,8 @@ public struct WatchApprovalSnapshot: Codable, Equatable, Sendable {
         let ts = try container.decodeIfPresent(Int64.self, forKey: .ts) ?? 0
         let host = try container.decodeIfPresent(String.self, forKey: .host) ?? ""
         let items = try container.decodeIfPresent([WatchApprovalItem].self, forKey: .items) ?? []
-        self.init(v: v, rev: rev, ts: ts, host: host, items: items)
+        let completed = try container.decodeIfPresent([WatchCompletedItem].self, forKey: .completed) ?? []
+        self.init(v: v, rev: rev, ts: ts, host: host, items: items, completed: completed)
     }
 
     public func encodedDictionary() -> [String: Any]? {
@@ -146,15 +194,23 @@ public struct WatchApprovalSnapshot: Codable, Equatable, Sendable {
     }
 }
 
-/// 纯值类型 Watch 审批牌堆状态机（严格收敛 5 个动作：同意/拒绝/下一个/同意全部/拒绝全部）。
+/// 纯值类型 Watch 审批与已完成会话队列状态机。
 public struct WatchApprovalDeck: Equatable, Sendable {
     public private(set) var items: [WatchApprovalItem]
+    public private(set) var completed: [WatchCompletedItem]
     public private(set) var currentIndex: Int
     public private(set) var lastRevision: Int
     public private(set) var host: String
 
-    public init(items: [WatchApprovalItem] = [], currentIndex: Int = 0, lastRevision: Int = 0, host: String = "") {
+    public init(
+        items: [WatchApprovalItem] = [],
+        completed: [WatchCompletedItem] = [],
+        currentIndex: Int = 0,
+        lastRevision: Int = 0,
+        host: String = ""
+    ) {
         self.items = Array(items.prefix(WatchApprovalSnapshot.maxItems))
+        self.completed = Array(completed.prefix(WatchApprovalSnapshot.maxCompleted))
         self.currentIndex = self.items.isEmpty ? 0 : min(max(0, currentIndex), self.items.count - 1)
         self.lastRevision = lastRevision
         self.host = host
@@ -162,6 +218,7 @@ public struct WatchApprovalDeck: Equatable, Sendable {
 
     public var count: Int { items.count }
     public var isEmpty: Bool { items.isEmpty }
+    public var isAllClear: Bool { items.isEmpty && completed.isEmpty }
     public var current: WatchApprovalItem? {
         guard !items.isEmpty, items.indices.contains(currentIndex) else { return nil }
         return items[currentIndex]
@@ -203,11 +260,38 @@ public struct WatchApprovalDeck: Equatable, Sendable {
         return items.contains { target.contains($0.id) && $0.risk }
     }
 
+    @discardableResult
+    public mutating func applyOptimisticContinue(sessionId: String) -> WatchApprovalDeck {
+        applyOptimisticDismiss(sessionId: sessionId)
+    }
+
+    @discardableResult
+    public mutating func applyOptimisticContinueAll(sessionIds: [String]) -> WatchApprovalDeck {
+        applyOptimisticDismissAll(sessionIds: sessionIds)
+    }
+
+    @discardableResult
+    public mutating func applyOptimisticDismiss(sessionId: String) -> WatchApprovalDeck {
+        let rollback = self
+        completed.removeAll { $0.sessionId == sessionId }
+        return rollback
+    }
+
+    @discardableResult
+    public mutating func applyOptimisticDismissAll(sessionIds: [String]) -> WatchApprovalDeck {
+        let rollback = self
+        let target = Set(sessionIds)
+        completed.removeAll { target.contains($0.sessionId) }
+        return rollback
+    }
+
     /// 用服务端/手机端最新快照对齐状态；仅当 revision >= 当前（或强制覆盖）时更新。
     public mutating func reconcile(with snapshot: WatchApprovalSnapshot, force: Bool = false) {
-        guard force || snapshot.rev >= lastRevision || snapshot.items.isEmpty != items.isEmpty else { return }
+        let emptinessChanged = (snapshot.items.isEmpty != items.isEmpty) || (snapshot.completed.isEmpty != completed.isEmpty)
+        guard force || snapshot.rev >= lastRevision || emptinessChanged else { return }
         let previousId = current?.id
         items = Array(snapshot.items.prefix(WatchApprovalSnapshot.maxItems))
+        completed = Array(snapshot.completed.prefix(WatchApprovalSnapshot.maxCompleted))
         lastRevision = max(lastRevision, snapshot.rev)
         if !snapshot.host.isEmpty {
             host = snapshot.host

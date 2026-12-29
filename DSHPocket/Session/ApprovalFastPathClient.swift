@@ -213,11 +213,21 @@ final class ApprovalFastPathClient: @unchecked Sendable {
                     let at = (entry["createdAtMs"] as? NSNumber)?.int64Value ?? 0
                     return WatchApprovalItem(id: id, tool: tool, reason: reason, title: title, risk: risk, at: at)
                 }
+                let rawCompleted = (obj["completed"] as? [[String: Any]]) ?? []
+                let completed = rawCompleted.compactMap { entry -> WatchCompletedItem? in
+                    guard let sid = entry["sessionId"] as? String, !sid.isEmpty else { return nil }
+                    let ev = (entry["eventId"] as? String) ?? ""
+                    let title = (entry["sessionTitle"] as? String) ?? ""
+                    let summary = (entry["summary"] as? String) ?? ""
+                    let at = (entry["completedAtMs"] as? NSNumber)?.int64Value ?? 0
+                    return WatchCompletedItem(sessionId: sid, eventId: ev, title: title, summary: summary, at: at)
+                }
                 return WatchApprovalSnapshot(
                     rev: rev,
                     ts: Int64(Date().timeIntervalSince1970 * 1000),
                     host: endpoint.baseURL.host ?? "DSH",
-                    items: items
+                    items: items,
+                    completed: completed
                 )
             } catch {
                 return nil
@@ -329,6 +339,78 @@ final class ApprovalFastPathClient: @unchecked Sendable {
             } catch {
                 return .failed
             }
+        }
+    }
+
+    struct QuickReplyBatchResult: Sendable {
+        let succeededIds: [String]
+        let failedIds: [String]
+    }
+
+    func quickReplyBatch(items: [(sessionId: String, requestId: String)], text: String) async -> QuickReplyBatchResult {
+        let clean = Array(items.prefix(20))
+        guard !clean.isEmpty,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let endpoint = resolveActiveEndpoint() else {
+            return QuickReplyBatchResult(succeededIds: [], failedIds: items.map(\.sessionId))
+        }
+        return await withBackgroundTask("dsh.session.quickReplyBatch") {
+            let payloadItems = clean.map { ["sessionId": $0.sessionId, "requestId": $0.requestId] }
+            if let req = makeRequest(
+                path: "/dsh-pocket-ios/sessions/quick-reply-batch",
+                method: "POST",
+                body: [
+                    "items": payloadItems,
+                    "text": text,
+                    "timeZone": TimeZone.current.identifier,
+                ],
+                endpoint: endpoint
+            ) {
+                if let (data, http) = try? await send(request: req, via: endpoint) {
+                    if http.statusCode == 404 {
+                        // 老插件平滑降级：并发 TaskGroup 逐条 quickReply
+                        return await withTaskGroup(of: (String, Bool).self) { group in
+                            for item in clean {
+                                group.addTask {
+                                    let res = await self.quickReply(sessionId: item.sessionId, text: text, requestId: item.requestId)
+                                    return (item.sessionId, res == .sent)
+                                }
+                            }
+                            var ok: [String] = []
+                            var bad: [String] = []
+                            for await (sid, success) in group {
+                                if success { ok.append(sid) } else { bad.append(sid) }
+                            }
+                            return QuickReplyBatchResult(succeededIds: ok, failedIds: bad)
+                        }
+                    }
+                    if (200..<300).contains(http.statusCode),
+                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        let sent = (obj["sent"] as? [String]) ?? []
+                        let already = (obj["alreadySent"] as? [String]) ?? []
+                        let failed = (obj["failed"] as? [String]) ?? []
+                        return QuickReplyBatchResult(succeededIds: sent + already, failedIds: failed)
+                    }
+                }
+            }
+            return QuickReplyBatchResult(succeededIds: [], failedIds: clean.map(\.sessionId))
+        }
+    }
+
+    func dismissCompleted(sessionIds: [String]) async -> Bool {
+        let clean = Array(sessionIds.prefix(50))
+        guard !clean.isEmpty, let endpoint = resolveActiveEndpoint() else { return false }
+        return await withBackgroundTask("dsh.session.dismissCompleted") {
+            guard let req = makeRequest(
+                path: "/dsh-pocket-ios/sessions/dismiss-completed",
+                method: "POST",
+                body: ["sessionIds": clean],
+                endpoint: endpoint
+            ) else {
+                return false
+            }
+            guard let (_, http) = try? await send(request: req, via: endpoint) else { return false }
+            return (200..<300).contains(http.statusCode)
         }
     }
 

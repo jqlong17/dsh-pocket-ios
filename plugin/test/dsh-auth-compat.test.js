@@ -151,6 +151,8 @@ test('DAC04: isAnonymousChannelPath distinguishes self-authenticated endpoints f
     '/dsh-pocket-ios/approvals/decide',
     '/dsh-pocket-ios/approvals/decide-batch',
     '/dsh-pocket-ios/sessions/quick-reply',
+    '/dsh-pocket-ios/sessions/quick-reply-batch',
+    '/dsh-pocket-ios/sessions/dismiss-completed',
   ]
   for (const p of anonPaths) {
     assert.equal(isAnonymousChannelPath(p, '/dsh-pocket-ios'), true, `expected anonymous: ${p}`)
@@ -210,6 +212,8 @@ test('DAC06: index.js and acp/cli.js wire DSH 0.2.3 auth compatibility and Tails
   // Security hardening: no raw devices[token] checks, approvals header-only, CSPRNG token generation
   assert.ok(indexSrc.includes('hasValidDeviceToken(devices, headerDeviceToken)'), '/approvals/* must validate header-only token with hasValidDeviceToken')
   assert.ok(indexSrc.includes('/sessions/quick-reply'), 'index.js must mount /sessions/quick-reply')
+  assert.ok(indexSrc.includes('/sessions/quick-reply-batch'), 'index.js must mount /sessions/quick-reply-batch')
+  assert.ok(indexSrc.includes('/sessions/dismiss-completed'), 'index.js must mount /sessions/dismiss-completed')
   assert.ok(!indexSrc.includes('!devices[deviceToken]'), 'index.js must not do raw devices[deviceToken] lookup')
   assert.ok(!indexSrc.includes('!knownDevices[deviceToken]'), 'index.js must not do raw knownDevices[deviceToken] lookup')
   assert.ok(indexSrc.includes("randomBytes(32).toString('base64url')"), 'newDeviceToken must use crypto.randomBytes')

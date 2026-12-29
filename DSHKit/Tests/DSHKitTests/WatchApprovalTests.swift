@@ -92,4 +92,30 @@ final class WatchApprovalTests: XCTestCase {
         deck = batchRollback
         XCTAssertEqual(deck.count, 2)
     }
+
+    func testCompletedItemsBackwardCompatibilityAndDeckActions() throws {
+        // Legacy snapshot JSON without `completed` field must decode cleanly
+        let legacy: [String: Any] = ["v": 1, "rev": 3, "ts": 100, "host": "Mac", "items": []]
+        let decodedLegacy = try XCTUnwrap(WatchApprovalSnapshot.decode(from: legacy))
+        XCTAssertTrue(decodedLegacy.completed.isEmpty)
+
+        let c1 = WatchCompletedItem(sessionId: "s1", eventId: "done-1", title: String(repeating: "题", count: 50), summary: String(repeating: "摘", count: 160), at: 10)
+        let c2 = WatchCompletedItem(sessionId: "s2", eventId: "done-2", title: "修复测试", summary: "全部通过", at: 20)
+        XCTAssertEqual(c1.title.count, WatchCompletedItem.maxTitleLength)
+        XCTAssertEqual(c1.summary.count, WatchCompletedItem.maxSummaryLength)
+
+        let snap = WatchApprovalSnapshot(rev: 4, ts: 200, host: "Mac", items: [], completed: (0..<15).map {
+            WatchCompletedItem(sessionId: "s\($0)", eventId: "d\($0)", title: "T\($0)", summary: "S\($0)", at: Int64($0))
+        })
+        XCTAssertEqual(snap.completed.count, WatchApprovalSnapshot.maxCompleted)
+
+        var deck = WatchApprovalDeck(items: [], completed: [c1, c2], lastRevision: 1, host: "Mac")
+        XCTAssertFalse(deck.isAllClear)
+        let rb = deck.applyOptimisticContinue(sessionId: "s1")
+        XCTAssertEqual(deck.completed.map(\.sessionId), ["s2"])
+        deck = rb
+        XCTAssertEqual(deck.completed.count, 2)
+        deck.applyOptimisticDismissAll(sessionIds: ["s1", "s2"])
+        XCTAssertTrue(deck.isAllClear)
+    }
 }

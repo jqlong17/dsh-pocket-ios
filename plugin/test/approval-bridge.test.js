@@ -370,7 +370,9 @@ test('AB08: api-session/status edge detection, cooldown, pending-approval suppre
     completionCooldownMs: 5_000,
     onSessionCompleted: (e) => completions.push(e),
     fetchImpl: async (url, init) => {
-      promptCalls.push({ url, body: JSON.parse(init.body), redirect: init.redirect })
+      if (url.endsWith('/api/session/prompt')) {
+        promptCalls.push({ url, body: JSON.parse(init.body), redirect: init.redirect })
+      }
       return { ok: true, status: 200, json: async () => ({ result: { ok: true } }) }
     },
   })
@@ -470,4 +472,85 @@ test('AB08: api-session/status edge detection, cooldown, pending-approval suppre
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('AB09: completedSessions enrichment, quickReplyBatch, dismissCompleted, and running/reply cleanup', async () => {
+  FakeWebSocket.instances = []
+  let clock = 50_000
+  const bridge = createApprovalBridge({
+    localBaseUrl: 'http://127.0.0.1:3080',
+    WebSocketImpl: FakeWebSocket,
+    now: () => clock,
+    completionCooldownMs: 5_000,
+    fetchImpl: async (url, init) => {
+      const body = JSON.parse(init.body)
+      if (url.endsWith('/api/session/list')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            result: { ok: true, value: { items: [
+              { sessionId: 'c1', projections: { values: { title: '重构登录页鉴权' } } },
+              { sessionId: 'c2', projections: { values: { title: '修复暗色模式对比度' } } },
+            ] } },
+          }),
+        }
+      }
+      if (url.endsWith('/api/session/page')) {
+        const sid = body.payload.args.request.address.sessionId
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            result: { ok: true, value: { records: [
+              { event: { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: sid === 'c1' ? '已完成 **JWT** 校验重构' : '对比度已提升至 4.8:1' }] } } } },
+            ] } },
+          }),
+        }
+      }
+      return { ok: true, status: 200, json: async () => ({ result: { ok: true } }) }
+    },
+  })
+  bridge.start()
+  await flushMicrotasks()
+  const ws = FakeWebSocket.instances[0]
+  ws.emitServer({ type: 'ready', clientId: 'cid-comp' })
+
+  ws.emitServer({ type: 'emit', event: 'api-session/status', args: ['c1', { running: true }] })
+  ws.emitServer({ type: 'emit', event: 'api-session/status', args: ['c1', { running: false }] })
+  clock += 100
+  ws.emitServer({ type: 'emit', event: 'api-session/status', args: ['c2', { running: true }] })
+  ws.emitServer({ type: 'emit', event: 'api-session/status', args: ['c2', { running: false }] })
+  await flushMicrotasks(12)
+
+  const snap = bridge.getPending()
+  assert.equal(snap.completed.length, 2)
+  assert.equal(snap.completed[0].sessionId, 'c2')
+  assert.equal(snap.completed[0].sessionTitle, '修复暗色模式对比度')
+  assert.equal(snap.completed[1].sessionTitle, '重构登录页鉴权')
+  assert.equal(snap.completed[1].summary, '已完成 JWT 校验重构')
+
+  // Validation guards
+  assert.equal((await bridge.quickReplyBatch({ items: [], text: '继续' })).status, 400)
+  assert.equal((await bridge.quickReplyBatch({ items: [{ sessionId: '*', requestId: 'r1' }], text: '继续' })).status, 400)
+  assert.equal(bridge.dismissCompleted({ sessionIds: ['*'] }).status, 400)
+  // Atomic validation: invalid entry must NOT delete earlier valid entry 'c1'
+  assert.equal(bridge.dismissCompleted({ sessionIds: ['c1', '*'] }).status, 400)
+  assert.equal(bridge.getPending().completed.length, 2)
+
+  // Batch dismiss removes c2
+  const dm = bridge.dismissCompleted({ sessionIds: ['c2'] })
+  assert.equal(dm.status, 200)
+  assert.equal(dm.body.dismissed, 1)
+  assert.deepEqual(bridge.getPending().completed.map((c) => c.sessionId), ['c1'])
+
+  // Batch quickReply sends and removes c1 from completedSessions
+  const batch = await bridge.quickReplyBatch({ items: [{ sessionId: 'c1', requestId: 'br-1' }], text: '继续' })
+  assert.equal(batch.status, 200)
+  assert.deepEqual(batch.body.sent, ['c1'])
+  assert.equal(bridge.getPending().completed.length, 0)
+
+  // Duplicate batch requestId returns alreadySent
+  const batch2 = await bridge.quickReplyBatch({ items: [{ sessionId: 'c1', requestId: 'br-1' }], text: '继续' })
+  assert.deepEqual(batch2.body.alreadySent, ['c1'])
+
+  bridge.stop()
 })

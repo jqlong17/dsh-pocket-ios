@@ -4,18 +4,15 @@ import WatchConnectivity
 import WatchKit
 import DSHKit
 
-/// 极简 watchOS 审批状态仓（只维护 5 个动作：同意/拒绝/下一个/同意全部/拒绝全部）。
+/// Apple Watch 原生通知卡片流状态仓：管理待审批卡片与已完成会话卡片。
 @Observable
 final class WatchApprovalStore: NSObject, WCSessionDelegate, @unchecked Sendable {
     var deck = WatchApprovalDeck()
     var isSyncing = false
     var isDemoMode = false
-    var demoCompletionPending = false
-    var demoSentContinue = false
     var statusMessage: String?
 
     private var realDeckBackup: WatchApprovalDeck?
-    private var demoReloadTask: Task<Void, Never>?
 
     static var isEnglish: Bool {
         let lang = Locale.preferredLanguages.first?.lowercased() ?? "en"
@@ -37,22 +34,14 @@ final class WatchApprovalStore: NSObject, WCSessionDelegate, @unchecked Sendable
         session.activate()
     }
 
-    // MARK: - 5 个极简动作
+    // MARK: - 审批动作
 
-    func approveCurrent() {
-        guard let item = deck.current else { return }
+    func approve(_ item: WatchApprovalItem) {
         decideSingle(item, decision: .allowOnce)
     }
 
-    func rejectCurrent() {
-        guard let item = deck.current else { return }
+    func reject(_ item: WatchApprovalItem) {
         decideSingle(item, decision: .reject)
-    }
-
-    func nextItem() {
-        guard deck.count > 1 else { return }
-        deck.next()
-        WKInterfaceDevice.current().play(.click)
     }
 
     func approveAll() {
@@ -71,13 +60,95 @@ final class WatchApprovalStore: NSObject, WCSessionDelegate, @unchecked Sendable
         deck.containsHighRisk(ids: deck.items.map(\.id))
     }
 
+    // MARK: - 已完成会话动作
+
+    func continueSession(_ item: WatchCompletedItem) {
+        statusMessage = nil
+        if !isDemoMode {
+            guard WCSession.isSupported(), WCSession.default.isReachable else {
+                WKInterfaceDevice.current().play(.failure)
+                statusMessage = Self.t("请保持 iPhone 在附近", "Keep iPhone nearby")
+                return
+            }
+        }
+        let rollback = deck.applyOptimisticContinue(sessionId: item.sessionId)
+        WKInterfaceDevice.current().play(.success)
+        guard !isDemoMode else { return }
+        sendSimpleMessage(
+            ["action": "continueSession", "sessionId": item.sessionId, "eventId": item.eventId],
+            rollback: rollback,
+            failureText: Self.t("发送失败，已恢复", "Failed — restored")
+        )
+    }
+
+    func continueAll() {
+        let targets = deck.completed
+        guard !targets.isEmpty else { return }
+        statusMessage = nil
+        if !isDemoMode {
+            guard WCSession.isSupported(), WCSession.default.isReachable else {
+                WKInterfaceDevice.current().play(.failure)
+                statusMessage = Self.t("请保持 iPhone 在附近", "Keep iPhone nearby")
+                return
+            }
+        }
+        let rollback = deck.applyOptimisticContinueAll(sessionIds: targets.map(\.sessionId))
+        WKInterfaceDevice.current().play(.success)
+        guard !isDemoMode else { return }
+        let itemsPayload = targets.map { ["sessionId": $0.sessionId, "eventId": $0.eventId] }
+        sendSimpleMessage(
+            ["action": "continueAll", "items": itemsPayload],
+            rollback: rollback,
+            failureText: Self.t("部分发送失败，已同步", "Some failed — synced")
+        )
+    }
+
+    func dismissSession(_ item: WatchCompletedItem) {
+        statusMessage = nil
+        if !isDemoMode {
+            guard WCSession.isSupported(), WCSession.default.isReachable else {
+                WKInterfaceDevice.current().play(.failure)
+                statusMessage = Self.t("请保持 iPhone 在附近", "Keep iPhone nearby")
+                return
+            }
+        }
+        let rollback = deck.applyOptimisticDismiss(sessionId: item.sessionId)
+        WKInterfaceDevice.current().play(.click)
+        guard !isDemoMode else { return }
+        sendSimpleMessage(
+            ["action": "dismissSession", "sessionId": item.sessionId],
+            rollback: rollback,
+            failureText: Self.t("操作失败，已恢复", "Failed — restored")
+        )
+    }
+
+    func dismissAll() {
+        let ids = deck.completed.map(\.sessionId)
+        guard !ids.isEmpty else { return }
+        statusMessage = nil
+        if !isDemoMode {
+            guard WCSession.isSupported(), WCSession.default.isReachable else {
+                WKInterfaceDevice.current().play(.failure)
+                statusMessage = Self.t("请保持 iPhone 在附近", "Keep iPhone nearby")
+                return
+            }
+        }
+        let rollback = deck.applyOptimisticDismissAll(sessionIds: ids)
+        WKInterfaceDevice.current().play(.directionDown)
+        guard !isDemoMode else { return }
+        sendSimpleMessage(
+            ["action": "dismissAll", "sessionIds": ids],
+            rollback: rollback,
+            failureText: Self.t("操作失败，已恢复", "Failed — restored")
+        )
+    }
+
+    // MARK: - 同步与演示模式
+
     func refresh() {
         if isDemoMode {
-            demoReloadTask?.cancel()
-            demoReloadTask = nil
-            demoCompletionPending = false
-            demoSentContinue = false
             deck = Self.makeDemoDeck()
+            statusMessage = nil
             WKInterfaceDevice.current().play(.click)
             return
         }
@@ -108,10 +179,6 @@ final class WatchApprovalStore: NSObject, WCSessionDelegate, @unchecked Sendable
     }
 
     func toggleDemoMode() {
-        demoReloadTask?.cancel()
-        demoReloadTask = nil
-        demoCompletionPending = false
-        demoSentContinue = false
         if isDemoMode {
             isDemoMode = false
             deck = realDeckBackup ?? WatchApprovalDeck()
@@ -128,21 +195,36 @@ final class WatchApprovalStore: NSObject, WCSessionDelegate, @unchecked Sendable
         }
     }
 
-    func sendDemoContinue() {
-        guard isDemoMode, demoCompletionPending, !demoSentContinue else { return }
-        demoSentContinue = true
-        WKInterfaceDevice.current().play(.success)
-        demoReloadTask?.cancel()
-        demoReloadTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(900))
-            guard let self, !Task.isCancelled, self.isDemoMode else { return }
-            self.demoCompletionPending = false
-            self.demoSentContinue = false
-            self.deck = Self.makeDemoDeck()
+    // MARK: - 内部乐观结算 + 回滚
+
+    private func sendSimpleMessage(_ payload: [String: Any], rollback: WatchApprovalDeck, failureText: String) {
+        WCSession.default.sendMessage(payload) { [weak self] reply in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let ok = (reply["ok"] as? Bool) ?? false
+                if let raw = reply["snapshot"] as? [String: Any],
+                   let snap = WatchApprovalSnapshot.decode(from: raw) {
+                    if !ok {
+                        self.deck.reconcile(with: snap, force: true)
+                        WKInterfaceDevice.current().play(.failure)
+                        self.statusMessage = failureText
+                    } else {
+                        self.deck.reconcile(with: snap)
+                    }
+                } else if !ok {
+                    self.deck = rollback
+                    WKInterfaceDevice.current().play(.failure)
+                    self.statusMessage = failureText
+                }
+            }
+        } errorHandler: { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.deck = rollback
+                WKInterfaceDevice.current().play(.failure)
+                self?.statusMessage = Self.t("连接断开，已恢复", "Disconnected — restored")
+            }
         }
     }
-
-    // MARK: - 内部乐观结算 + 回滚
 
     private func decideSingle(_ item: WatchApprovalItem, decision: ApprovalDecision) {
         statusMessage = nil
@@ -155,38 +237,12 @@ final class WatchApprovalStore: NSObject, WCSessionDelegate, @unchecked Sendable
         }
         let rollback = deck.applyOptimisticSingle(id: item.id)
         WKInterfaceDevice.current().play(decision == .allowOnce ? .success : .directionDown)
-        guard !isDemoMode else {
-            if deck.isEmpty {
-                demoCompletionPending = true
-                demoSentContinue = false
-            }
-            return
-        }
-
-        WCSession.default.sendMessage([
-            "action": "decide",
-            "eventId": item.id,
-            "decision": decision.rawValue,
-        ]) { [weak self] reply in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                let ok = (reply["ok"] as? Bool) ?? false
-                if !ok {
-                    self.deck = rollback
-                    WKInterfaceDevice.current().play(.failure)
-                    self.statusMessage = Self.t("提交失败，已恢复", "Failed — restored")
-                } else if let raw = reply["snapshot"] as? [String: Any],
-                          let snap = WatchApprovalSnapshot.decode(from: raw) {
-                    self.deck.reconcile(with: snap)
-                }
-            }
-        } errorHandler: { [weak self] _ in
-            DispatchQueue.main.async {
-                self?.deck = rollback
-                WKInterfaceDevice.current().play(.failure)
-                self?.statusMessage = Self.t("连接断开，已恢复", "Disconnected — restored")
-            }
-        }
+        guard !isDemoMode else { return }
+        sendSimpleMessage(
+            ["action": "decide", "eventId": item.id, "decision": decision.rawValue],
+            rollback: rollback,
+            failureText: Self.t("提交失败，已恢复", "Failed — restored")
+        )
     }
 
     private func decideBatch(ids: [String], decision: ApprovalDecision) {
@@ -200,44 +256,12 @@ final class WatchApprovalStore: NSObject, WCSessionDelegate, @unchecked Sendable
         }
         let rollback = deck.applyOptimisticBatch(ids: ids)
         WKInterfaceDevice.current().play(decision == .allowOnce ? .success : .directionDown)
-        guard !isDemoMode else {
-            if deck.isEmpty {
-                demoCompletionPending = true
-                demoSentContinue = false
-            }
-            return
-        }
-
-        WCSession.default.sendMessage([
-            "action": "decideBatch",
-            "eventIds": ids,
-            "decision": decision.rawValue,
-        ]) { [weak self] reply in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                let ok = (reply["ok"] as? Bool) ?? false
-                if let raw = reply["snapshot"] as? [String: Any],
-                   let snap = WatchApprovalSnapshot.decode(from: raw) {
-                    if !ok {
-                        self.deck.reconcile(with: snap, force: true)
-                        WKInterfaceDevice.current().play(.failure)
-                        self.statusMessage = Self.t("部分提交失败，已同步", "Some failed — synced")
-                    } else {
-                        self.deck.reconcile(with: snap)
-                    }
-                } else if !ok {
-                    self.deck = rollback
-                    WKInterfaceDevice.current().play(.failure)
-                    self.statusMessage = Self.t("批量提交失败，已恢复", "Batch failed — restored")
-                }
-            }
-        } errorHandler: { [weak self] _ in
-            DispatchQueue.main.async {
-                self?.deck = rollback
-                WKInterfaceDevice.current().play(.failure)
-                self?.statusMessage = Self.t("连接断开，已恢复", "Disconnected — restored")
-            }
-        }
+        guard !isDemoMode else { return }
+        sendSimpleMessage(
+            ["action": "decideBatch", "eventIds": ids, "decision": decision.rawValue],
+            rollback: rollback,
+            failureText: Self.t("部分提交失败，已同步", "Some failed — synced")
+        )
     }
 
     private static func makeDemoDeck() -> WatchApprovalDeck {
@@ -245,31 +269,43 @@ final class WatchApprovalStore: NSObject, WCSessionDelegate, @unchecked Sendable
         return WatchApprovalDeck(
             items: [
                 WatchApprovalItem(
-                    id: "demo-1",
-                    tool: "write_file",
-                    reason: t("更新 README.md", "Update README.md"),
-                    title: t("文档整理", "Docs cleanup"),
+                    id: "demo-a1",
+                    tool: "bash",
+                    reason: t("运行单元测试：npm test", "Run unit tests: npm test"),
+                    title: t("单元测试", "Unit tests"),
                     risk: false,
                     at: now
                 ),
                 WatchApprovalItem(
-                    id: "demo-2",
-                    tool: "bash",
-                    reason: t(
-                        "运行单元测试与架构门禁：\nswift test --filter WatchApprovalTests && ./scripts/check-architecture.sh",
-                        "Run unit tests and architecture check:\nswift test --filter WatchApprovalTests && ./scripts/check-architecture.sh"
-                    ),
-                    title: t("单元测试", "Unit tests"),
-                    risk: false,
-                    at: now + 1000
-                ),
-                WatchApprovalItem(
-                    id: "demo-3",
+                    id: "demo-a2",
                     tool: "bash",
                     reason: "rm -rf ./build/DerivedData ./tmp/export-cache && git clean -fdx dist/ && git push --force-with-lease origin release/v1.5",
                     title: t("高危清理与强推", "Clean & force push"),
                     risk: true,
-                    at: now + 2000
+                    at: now - 30_000
+                ),
+            ],
+            completed: [
+                WatchCompletedItem(
+                    sessionId: "demo-c1",
+                    eventId: "done-demo1",
+                    title: t("重构登录页鉴权", "Refactor Login Auth"),
+                    summary: t("已完成 JWT 校验与异常分支重构，338 项单测全部通过。", "Finished JWT validation refactor; all 338 unit tests pass."),
+                    at: now - 15_000
+                ),
+                WatchCompletedItem(
+                    sessionId: "demo-c2",
+                    eventId: "done-demo2",
+                    title: t("修复暗色模式对比度", "Fix Dark Mode Contrast"),
+                    summary: t("按钮与高危标签对比度已提升至 WCAG AA 4.8:1 以上。", "Button and risk badge contrast lifted above 4.8:1 WCAG AA."),
+                    at: now - 120_000
+                ),
+                WatchCompletedItem(
+                    sessionId: "demo-c3",
+                    eventId: "done-demo3",
+                    title: t("补充接口限流文档", "Add Rate Limit Docs"),
+                    summary: t("已更新 README 中英文参数说明与常见错误码表。", "Updated bilingual README parameter docs and error code table."),
+                    at: now - 300_000
                 ),
             ],
             lastRevision: 1,

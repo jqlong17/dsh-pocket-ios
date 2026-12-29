@@ -2656,8 +2656,10 @@ export function apply(ctx) {
           return
         }
 
-        // 无状态快捷回复（完成提醒通知上的「继续」/「回复」）：复用与 /approvals/* 相同的严格鉴权。
-        if (urlObject.pathname === `${CHANNEL}/sessions/quick-reply`) {
+        // 无状态快捷回复（完成提醒通知上的「继续」/「回复」/ 批量继续 / 批量忽略）：复用与 /approvals/* 相同的严格鉴权。
+        if (urlObject.pathname === `${CHANNEL}/sessions/quick-reply`
+          || urlObject.pathname === `${CHANNEL}/sessions/quick-reply-batch`
+          || urlObject.pathname === `${CHANNEL}/sessions/dismiss-completed`) {
           if (req.method !== 'POST') {
             send(res, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' })
             return
@@ -2679,7 +2681,11 @@ export function apply(ctx) {
             send(res, 400, { ok: false, error: 'INVALID_BODY' })
             return
           }
-          const result = await approvalBridge.quickReply(payload)
+          const result = urlObject.pathname === `${CHANNEL}/sessions/quick-reply-batch`
+            ? await approvalBridge.quickReplyBatch(payload)
+            : urlObject.pathname === `${CHANNEL}/sessions/dismiss-completed`
+              ? approvalBridge.dismissCompleted(payload)
+              : await approvalBridge.quickReply(payload)
           send(res, result.status, result.body)
           return
         }

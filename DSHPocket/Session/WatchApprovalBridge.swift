@@ -50,7 +50,13 @@ final class WatchApprovalBridge: NSObject, WCSessionDelegate, @unchecked Sendabl
         }
         lastSignature = signature
         revision += 1
-        let snapshot = WatchApprovalSnapshot(rev: revision, ts: nowMs, host: host, items: items)
+        let snapshot = WatchApprovalSnapshot(
+            rev: revision,
+            ts: nowMs,
+            host: host,
+            items: items,
+            completed: latestSnapshot.completed
+        )
         latestSnapshot = snapshot
         lock.unlock()
 
@@ -90,7 +96,8 @@ final class WatchApprovalBridge: NSObject, WCSessionDelegate, @unchecked Sendabl
             rev: revision,
             ts: Int64(Date().timeIntervalSince1970 * 1000),
             host: latestSnapshot.host,
-            items: remaining
+            items: remaining,
+            completed: latestSnapshot.completed
         )
         latestSnapshot = next
         lastSignature = ""
@@ -105,6 +112,35 @@ final class WatchApprovalBridge: NSObject, WCSessionDelegate, @unchecked Sendabl
         }
         push(next)
         return next.encodedDictionary() ?? [:]
+    }
+
+    private func removeCompletedLocally(sessionIds: [String]) -> [String: Any] {
+        let removed = Set(sessionIds)
+        lock.lock()
+        let remaining = latestSnapshot.completed.filter { !removed.contains($0.sessionId) }
+        revision += 1
+        let next = WatchApprovalSnapshot(
+            rev: revision,
+            ts: Int64(Date().timeIntervalSince1970 * 1000),
+            host: latestSnapshot.host,
+            items: latestSnapshot.items,
+            completed: remaining
+        )
+        latestSnapshot = next
+        lock.unlock()
+
+        for sid in removed {
+            CompletionNotifier.shared.removeSessionNotification(sessionId: sid)
+        }
+        push(next)
+        return next.encodedDictionary() ?? [:]
+    }
+
+    private static func makeContinueRequestId(eventId: String, sessionId: String) -> String {
+        let base = eventId.isEmpty ? "\(sessionId)-\(Int64(Date().timeIntervalSince1970))" : eventId
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._:-"))
+        let cleaned = String(base.unicodeScalars.filter { allowed.contains($0) }).prefix(58)
+        return cleaned.isEmpty ? "wc-\(Int64(Date().timeIntervalSince1970))" : "wc-\(cleaned)"
     }
 
     // MARK: - WCSessionDelegate
@@ -133,7 +169,13 @@ final class WatchApprovalBridge: NSObject, WCSessionDelegate, @unchecked Sendabl
                 if let fetched = await ApprovalFastPathClient.shared.fetchPending() {
                     self.lock.lock()
                     self.revision = max(self.revision, fetched.rev)
-                    let merged = WatchApprovalSnapshot(rev: self.revision, ts: fetched.ts, host: fetched.host, items: fetched.items)
+                    let merged = WatchApprovalSnapshot(
+                        rev: self.revision,
+                        ts: fetched.ts,
+                        host: fetched.host,
+                        items: fetched.items,
+                        completed: fetched.completed
+                    )
                     self.latestSnapshot = merged
                     self.lastSignature = ""
                     self.lock.unlock()
@@ -175,7 +217,13 @@ final class WatchApprovalBridge: NSObject, WCSessionDelegate, @unchecked Sendabl
                 if res.failed > 0, let refreshed = await ApprovalFastPathClient.shared.fetchPending() {
                     self.lock.lock()
                     self.revision = max(self.revision, refreshed.rev)
-                    let merged = WatchApprovalSnapshot(rev: self.revision, ts: refreshed.ts, host: refreshed.host, items: refreshed.items)
+                    let merged = WatchApprovalSnapshot(
+                        rev: self.revision,
+                        ts: refreshed.ts,
+                        host: refreshed.host,
+                        items: refreshed.items,
+                        completed: refreshed.completed
+                    )
                     self.latestSnapshot = merged
                     self.lastSignature = ""
                     self.lock.unlock()
@@ -183,6 +231,76 @@ final class WatchApprovalBridge: NSObject, WCSessionDelegate, @unchecked Sendabl
                     self.push(merged)
                 }
                 replyHandler(["ok": ok, "settled": res.settled, "failed": res.failed, "snapshot": snap])
+            }
+        case "continueSession":
+            guard let sessionId = message["sessionId"] as? String, !sessionId.isEmpty else {
+                replyHandler(["ok": false, "error": "INVALID_PARAMS"])
+                return
+            }
+            let eventId = (message["eventId"] as? String) ?? ""
+            let reqId = Self.makeContinueRequestId(eventId: eventId, sessionId: sessionId)
+            let text = LanguageStore.shared.isEnglish ? "Continue" : "继续"
+            Task {
+                let res = await ApprovalFastPathClient.shared.quickReply(sessionId: sessionId, text: text, requestId: reqId)
+                let ok = (res == .sent)
+                let snap = ok ? self.removeCompletedLocally(sessionIds: [sessionId]) : self.currentSnapshotDictionary()
+                replyHandler(["ok": ok, "snapshot": snap])
+            }
+        case "continueAll":
+            guard let rawItems = message["items"] as? [[String: Any]], !rawItems.isEmpty else {
+                replyHandler(["ok": false, "error": "INVALID_PARAMS"])
+                return
+            }
+            let pairs = rawItems.compactMap { entry -> (sessionId: String, requestId: String)? in
+                guard let sid = entry["sessionId"] as? String, !sid.isEmpty else { return nil }
+                let ev = (entry["eventId"] as? String) ?? ""
+                return (sid, Self.makeContinueRequestId(eventId: ev, sessionId: sid))
+            }
+            guard !pairs.isEmpty else {
+                replyHandler(["ok": false, "error": "INVALID_PARAMS"])
+                return
+            }
+            let text = LanguageStore.shared.isEnglish ? "Continue" : "继续"
+            Task {
+                let res = await ApprovalFastPathClient.shared.quickReplyBatch(items: pairs, text: text)
+                let ok = res.failedIds.isEmpty
+                var snap = res.succeededIds.isEmpty ? self.currentSnapshotDictionary() : self.removeCompletedLocally(sessionIds: res.succeededIds)
+                if !ok, let refreshed = await ApprovalFastPathClient.shared.fetchPending() {
+                    self.lock.lock()
+                    self.revision = max(self.revision, refreshed.rev)
+                    let merged = WatchApprovalSnapshot(
+                        rev: self.revision,
+                        ts: refreshed.ts,
+                        host: refreshed.host,
+                        items: refreshed.items,
+                        completed: refreshed.completed
+                    )
+                    self.latestSnapshot = merged
+                    self.lock.unlock()
+                    snap = merged.encodedDictionary() ?? snap
+                    self.push(merged)
+                }
+                replyHandler(["ok": ok, "snapshot": snap])
+            }
+        case "dismissSession":
+            guard let sessionId = message["sessionId"] as? String, !sessionId.isEmpty else {
+                replyHandler(["ok": false, "error": "INVALID_PARAMS"])
+                return
+            }
+            Task {
+                let ok = await ApprovalFastPathClient.shared.dismissCompleted(sessionIds: [sessionId])
+                let snap = ok ? self.removeCompletedLocally(sessionIds: [sessionId]) : self.currentSnapshotDictionary()
+                replyHandler(["ok": ok, "snapshot": snap])
+            }
+        case "dismissAll":
+            guard let sessionIds = message["sessionIds"] as? [String], !sessionIds.isEmpty else {
+                replyHandler(["ok": false, "error": "INVALID_PARAMS"])
+                return
+            }
+            Task {
+                let ok = await ApprovalFastPathClient.shared.dismissCompleted(sessionIds: sessionIds)
+                let snap = ok ? self.removeCompletedLocally(sessionIds: sessionIds) : self.currentSnapshotDictionary()
+                replyHandler(["ok": ok, "snapshot": snap])
             }
         default:
             replyHandler(["ok": false, "error": "UNKNOWN_ACTION"])
