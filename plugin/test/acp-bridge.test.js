@@ -928,6 +928,83 @@ test('remote.mux emits session/follow heartbeat and $events keepalive emit frame
   }
 })
 
+test('remote.mux suppresses session/follow JSON heartbeat and relaxes $events keepalive for relayed loopback sockets', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'dsh-mux-relay-keepalive-'))
+  const store = createAcpSessionStore({
+    acpClient: null,
+    desktopMirror: createDesktopMirror({ brainDir: join(stateDir, 'empty'), env: {}, lsAddress: '', csrfToken: '' }),
+    defaultCwd: stateDir,
+    stateDir
+  })
+  const srv = await createPocketBridgeServer({
+    host: '127.0.0.1',
+    port: 0,
+    stateDir,
+    sessions: store,
+    keepaliveIntervalMs: 25
+  })
+  try {
+    const loginRes = await fetch(`http://127.0.0.1:${srv.port}/dsh-pocket-ios/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pin: srv.pin })
+    })
+    const { deviceToken } = await loginRes.json()
+
+    const frames = await new Promise((resolve, reject) => {
+      const sock = netConnect(srv.port, '127.0.0.1')
+      const key = randomBytes(16).toString('base64')
+      let upgraded = false
+      let buf = Buffer.alloc(0)
+      const received = []
+      const timer = setTimeout(() => { sock.destroy(); resolve(received) }, 290)
+
+      sock.on('connect', () => {
+        sock.write(
+          `GET /api/remote.mux HTTP/1.1\r\n`
+          + `Host: 127.0.0.1:${srv.port}\r\n`
+          + `Upgrade: websocket\r\n`
+          + `Connection: Upgrade\r\n`
+          + `Sec-WebSocket-Key: ${key}\r\n`
+          + `Sec-WebSocket-Version: 13\r\n`
+          + `x-device-token: ${deviceToken}\r\n`
+          + `x-dsh-relay-transport: 1\r\n\r\n`
+        )
+      })
+      sock.on('data', (chunk) => {
+        buf = Buffer.concat([buf, chunk])
+        if (!upgraded) {
+          const idx = buf.indexOf('\r\n\r\n')
+          if (idx < 0) return
+          upgraded = true
+          buf = buf.subarray(idx + 4)
+          sock.write(encodeMaskedClientText(JSON.stringify({ type: 'open', streamId: 's-ev', endpoint: '$events', payload: { args: {} } })))
+          sock.write(encodeMaskedClientText(JSON.stringify({ type: 'open', streamId: 's-fol', endpoint: 'session/follow', payload: { args: { request: { sessionId: 'demo-1' } } } })))
+        }
+        for (;;) {
+          const dec = tryDecodeClientFrame(buf)
+          if (!dec) break
+          buf = dec.rest
+          if (dec.opcode === 0x1) {
+            received.push(JSON.parse(dec.payload.toString('utf8')))
+          } else if (dec.opcode === 0x9) {
+            received.push({ opcode: 'ping' })
+          }
+        }
+      })
+      sock.on('error', (err) => { clearTimeout(timer); reject(err) })
+    })
+
+    assert.equal(frames.some((f) => f.streamId === 's-fol' && f.value?.type === 'heartbeat'), false, 'relayed session/follow must NOT emit JSON heartbeat frames')
+    assert.equal(frames.some((f) => f.opcode === 'ping'), false, 'relayed mux socket must skip redundant local WS ping frames')
+    assert.ok(frames.some((f) => f.streamId === 's-ev' && f.value?.type === 'emit' && f.value?.event === 'bridge/keepalive'), 'relayed $events must still emit relaxed keepalive every 8 ticks')
+  } finally {
+    await srv.close()
+    store.close()
+    await rm(stateDir, { recursive: true, force: true })
+  }
+})
+
 test('trimRecordsForWsSnapshot caps oversized snapshots below 1 MiB and keeps newest records', () => {
   const bigRecords = Array.from({ length: 40 }, (_, i) => ({
     event: { seq: i + 1, type: 'assistant/message', data: { message: { role: 'assistant', content: `msg-${i}-` + 'x'.repeat(30_000) } } }

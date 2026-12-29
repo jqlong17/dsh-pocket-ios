@@ -33,14 +33,18 @@ extension ConnectionModel {
             }
             liveConnection = .connecting
             let isRelay = DSHRelayURL.isRelayAddress(connection.serverAddress)
+            if isRelay && !isAppActive {
+                try? await Task.sleep(for: .seconds(2))
+                continue
+            }
             let relaySocket: DSHWebSocketConnection? = isRelay
                 ? try? await RelayConnectionManager.shared.session(for: connection.serverAddress)?.openWebSocket(path: "/api/remote.mux")
                 : nil
             if isRelay && relaySocket == nil {
                 liveConnection = .reconnecting(attempt: retryCount)
                 retryCount += 1
-                try? await Task.sleep(for: retryDelay)
-                retryDelay = LiveStreamPolicy.nextReconnectDelay(after: retryDelay)
+                let delay = DSHRelayRetryPolicy.nextReconnectDelay(attempt: retryCount - 1)
+                try? await Task.sleep(for: .seconds(delay))
                 continue
             }
             let directSocket: URLSessionWebSocketTask? = relaySocket == nil ? URLSession.shared.webSocketTask(with: socketURL) : nil
@@ -127,7 +131,12 @@ extension ConnectionModel {
                     handleAuthExpired()
                     return
                 }
-                do { try await Task.sleep(for: retryDelay) } catch { break }
+                do {
+                    let sleepDuration: Duration = isRelay
+                        ? .seconds(DSHRelayRetryPolicy.nextReconnectDelay(attempt: retryCount))
+                        : retryDelay
+                    try await Task.sleep(for: sleepDuration)
+                } catch { break }
                 retryDelay = LiveStreamPolicy.nextReconnectDelay(after: retryDelay)
                 retryCount += 1
             }

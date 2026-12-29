@@ -14,18 +14,26 @@ import {
   RELAY_MAX_PLAINTEXT_CHUNK_BYTES,
   RELAY_TAG_BYTES,
   RELAY_KEEPALIVE_MS,
+  RELAY_RECONNECT_STEPS_MS,
+  RELAY_RETRY_AFTER_MIN_MS,
+  RELAY_RETRY_AFTER_MAX_MS,
   RELAY_STREAM_FLUSH_MS,
   RELAY_STREAM_MAX_BATCH_BYTES,
   FrameReassembler,
   StreamFrameCoalescer,
+  buildRelayHealthURL,
   buildRelayPairingURI,
   buildRelayWebSocketURL,
+  computeReconnectDelayMs,
   decodeEncryptedFrame,
   decodeRelayKey,
   encodeEncryptedFrames,
+  extractRetryHintFromFailure,
   generateRelayCredentials,
   normalizeRelayBaseURL,
+  parseHealthQuotaRetryAfter,
   parseRelayPairingURI,
+  parseRetryAfterMs,
   createRelayClient,
   replaceAuthCookie,
 } from '../lib/relay.js'
@@ -864,6 +872,139 @@ test('createRelayClient transparently retries ws_open once with fresh dsh-auth a
       false,
       'must not emit ws_err when retry succeeds',
     )
+  } finally {
+    client.stop()
+  }
+})
+
+test('RELAY_KEEPALIVE_MS is relaxed to 45s-60s and Retry-After / jittered backoff curve match spec', () => {
+  assert.ok(RELAY_KEEPALIVE_MS >= 45_000 && RELAY_KEEPALIVE_MS <= 60_000)
+  assert.equal(RELAY_KEEPALIVE_MS, 60_000)
+  assert.deepEqual(RELAY_RECONNECT_STEPS_MS, [5_000, 15_000, 45_000, 120_000, 300_000, 600_000])
+
+  const fixedNow = Date.parse('2026-12-29T00:00:00.000Z')
+  assert.equal(parseRetryAfterMs('5', fixedNow), RELAY_RETRY_AFTER_MIN_MS)
+  assert.equal(parseRetryAfterMs('120', fixedNow), 120_000)
+  assert.equal(parseRetryAfterMs('1800', fixedNow), RELAY_RETRY_AFTER_MAX_MS)
+  assert.equal(parseRetryAfterMs('Tue, 29 Dec 2026 00:01:30 GMT', fixedNow), 90_000)
+  assert.equal(parseRetryAfterMs('Mon, 28 Dec 2026 23:59:00 GMT', fixedNow), null)
+  assert.equal(parseRetryAfterMs('not-a-date', fixedNow), null)
+  assert.equal(parseRetryAfterMs('', fixedNow), null)
+
+  // Exact neutral-jitter step progression: 5s -> 15s -> 45s -> 2m -> 5m -> 10m cap
+  const steps = [0, 1, 2, 3, 4, 5, 10].map((a) => computeReconnectDelayMs(a, { random: () => 0.5 }))
+  assert.deepEqual(steps, [5_000, 15_000, 45_000, 120_000, 300_000, 600_000, 600_000])
+
+  // Jitter bounds ±20%, capped at 10m when no Retry-After is present
+  assert.equal(computeReconnectDelayMs(0, { random: () => 0 }), 4_000)
+  assert.equal(computeReconnectDelayMs(0, { random: () => 1 }), 6_000)
+  assert.equal(computeReconnectDelayMs(5, { random: () => 0 }), 480_000)
+  assert.equal(computeReconnectDelayMs(5, { random: () => 1 }), 600_000)
+
+  // Retry-After override clamped to 30s..900s
+  assert.equal(computeReconnectDelayMs(0, { retryAfterMs: 5_000, random: () => 0.5 }), 30_000)
+  assert.equal(computeReconnectDelayMs(0, { retryAfterMs: 240_000, random: () => 0.5 }), 240_000)
+  assert.equal(computeReconnectDelayMs(0, { retryAfterMs: 3_600_000, random: () => 0.5 }), 900_000)
+  assert.equal(computeReconnectDelayMs(4, { retryAfterMs: 45_000, random: () => 0.5 }), 300_000)
+
+  // Close code floors
+  assert.equal(computeReconnectDelayMs(0, { closeCode: 4429, random: () => 0.5 }), 30_000)
+  assert.equal(computeReconnectDelayMs(0, { closeCode: 4001, random: () => 0.5 }), 60_000)
+
+  // Health & failure extraction helpers
+  assert.equal(buildRelayHealthURL('wss://relay.pobbot.com'), 'https://relay.pobbot.com/health')
+  assert.equal(buildRelayHealthURL('ws://127.0.0.1:8787/'), 'http://127.0.0.1:8787/health')
+  assert.equal(
+    extractRetryHintFromFailure({ headers: { 'Retry-After': '180' } }),
+    180_000,
+  )
+  assert.equal(extractRetryHintFromFailure({ statusCode: 503 }), 30_000)
+  assert.equal(extractRetryHintFromFailure({ message: 'relay_quota_exceeded' }), 30_000)
+  assert.equal(
+    parseHealthQuotaRetryAfter(200, new Map([['retry-after', '210']]), { ok: true, degraded: true, error: 'relay_quota_exceeded', retry_after: 210 }),
+    210_000,
+  )
+  assert.equal(
+    parseHealthQuotaRetryAfter(200, null, { ok: true, degraded: true, error: 'relay_quota_exceeded', retry_after: 15 }),
+    30_000,
+  )
+  assert.equal(parseHealthQuotaRetryAfter(200, null, { ok: true }), null)
+})
+
+test('createRelayClient sends plain-text ping, ignores pong silently, guards single reconnect timer, and extends on quota /health', async () => {
+  const creds = generateRelayCredentials({ relayUrl: 'ws://127.0.0.1:9999' })
+  const sent = []
+  const logs = []
+  const sockets = []
+
+  class MockWS {
+    constructor() {
+      this.readyState = 0
+      sockets.push(this)
+    }
+    send(data) { sent.push(data) }
+    close() { this.readyState = 3 }
+  }
+
+  let healthChecks = 0
+  const client = createRelayClient({
+    relayUrl: creds.relayUrl,
+    roomId: creds.roomId,
+    token: creds.token,
+    key: creds.key,
+    localBaseUrl: 'http://127.0.0.1:3096',
+    WebSocketImpl: MockWS,
+    keepaliveMs: 20,
+    random: () => 0.5,
+    fetchImpl: async (url) => {
+      healthChecks += 1
+      assert.equal(url, 'http://127.0.0.1:9999/health')
+      return {
+        status: 200,
+        headers: { get: (k) => (k === 'retry-after' ? '180' : null) },
+        json: async () => ({ ok: true, degraded: true, error: 'relay_quota_exceeded', retry_after: 180 }),
+      }
+    },
+    log: (msg) => logs.push(msg),
+  })
+
+  try {
+    client.start()
+    const first = sockets[0]
+    first.readyState = 1
+    first.onopen?.()
+    // Plain-text pong must be ignored with zero logs/errors
+    const logCountBeforePong = logs.length
+    first.onmessage?.({ data: 'pong' })
+    assert.equal(logs.length, logCountBeforePong)
+
+    await new Promise((r) => setTimeout(r, 45))
+    assert.ok(sent.length >= 1)
+    assert.ok(sent.every((frame) => frame === 'ping'), 'keepalive must send plain-text "ping" only')
+
+    // Simulate close before any second socket exists; also verify stale onclose cannot create duplicate timer
+    const beforeClose = Date.now()
+    first.onclose?.({ code: 1006, reason: '503 Service Unavailable' })
+    const afterFirstClose = client.status()
+    assert.equal(afterFirstClose.reconnectAttempt, 1)
+    const firstDueAt = afterFirstClose.nextReconnectAt
+    assert.ok(firstDueAt && firstDueAt >= beforeClose + 29_000, 'status 503 hint must enforce >=30s backoff')
+
+    // Duplicate close event on same dead socket must be ignored (single timer invariant)
+    first.onclose?.({ code: 1006, reason: 'duplicate' })
+    assert.equal(client.status().reconnectAttempt, 1)
+    assert.equal(client.status().nextReconnectAt, firstDueAt)
+
+    // Now test pre-open failure triggering edge /health quota extension to 180s
+    client.stop()
+    client.start()
+    const second = sockets[1]
+    second.onclose?.({ code: 1006, reason: 'abnormal' })
+    await new Promise((r) => setTimeout(r, 25))
+    assert.equal(healthChecks, 1)
+    const extended = client.status()
+    assert.equal(extended.reconnectAttempt, 2, 'stop/start must not reset backoff before onopen succeeds')
+    assert.ok(extended.nextReconnectAt >= beforeClose + 170_000, 'quota /health Retry-After must extend single reconnect timer to ~180s')
   } finally {
     client.stop()
   }

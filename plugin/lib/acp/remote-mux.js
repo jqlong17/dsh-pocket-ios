@@ -114,6 +114,7 @@ export function trimRecordsForWsSnapshot(records = [], maxBytes = MAX_WS_SNAPSHO
 export function attachRemoteMux(httpServer, ctx) {
   const log = ctx.log ?? (() => {});
   const liveSockets = new Set();
+  const relayedSockets = new Set();
   const sessionFollowers = new Map(); // socket -> Map<streamId, sessionId>
   const workspaceFollowers = new Map(); // socket -> Set<streamId>
   const eventFollowers = new Map(); // socket -> Set<streamId>
@@ -168,30 +169,34 @@ export function attachRemoteMux(httpServer, ctx) {
   desktopPollTimer.unref?.();
 
   // Keepalive heartbeats:
-  // - Every 15s on session/follow so iOS's 25s active-turn watchdog never disconnects mid-thinking
-  // - Every 30s RFC6455 WS ping so Tailscale Serve / NAT tunnels stay warm
-  // - Every 60s harmless `emit` on `$events` so iOS's 180s idle timeout never disconnects
+  // - Direct sockets: every 15s on session/follow (keeps iOS 25s active-turn watchdog happy),
+  //   every 30s RFC6455 WS ping (Tailscale Serve / NAT tunnels), every 60s `$events` emit.
+  // - Relayed sockets (`x-dsh-relay-transport: 1` over loopback): skip session/follow JSON
+  //   heartbeats (relay.js maintains $0 plain-text ping/pong at 60s and iOS relay LiveStream
+  //   has no idle watchdog) and relax `$events` keepalive to 120s (still < App Store 1.4.0's 180s cap).
   let keepaliveTick = 0;
   const keepaliveMs = Number(ctx.keepaliveIntervalMs) > 0 ? Number(ctx.keepaliveIntervalMs) : 15_000;
   const keepaliveTimer = setInterval(() => {
     keepaliveTick += 1;
     const now = Date.now();
     for (const [sock, streams] of sessionFollowers.entries()) {
-      if (sock.destroyed) continue;
+      if (sock.destroyed || relayedSockets.has(sock)) continue;
       for (const streamId of streams.keys()) {
         try { sendJson(sock, { type: 'item', streamId, value: { type: 'heartbeat', time: now } }); } catch { /* ignore */ }
       }
     }
     if (keepaliveTick % 2 === 0) {
       for (const sock of liveSockets) {
-        if (!sock.destroyed) {
+        if (!sock.destroyed && !relayedSockets.has(sock)) {
           try { sock.write(WS_PING_FRAME); } catch { /* ignore */ }
         }
       }
     }
     if (keepaliveTick % 4 === 0) {
+      const sendRelayedEvents = keepaliveTick % 8 === 0;
       for (const [sock, streamIds] of eventFollowers.entries()) {
         if (sock.destroyed) continue;
+        if (relayedSockets.has(sock) && !sendRelayedEvents) continue;
         for (const streamId of streamIds) {
           try {
             sendJson(sock, {
@@ -219,6 +224,7 @@ export function attachRemoteMux(httpServer, ctx) {
       try { s.destroy(); } catch { /* ignore */ }
     }
     liveSockets.clear();
+    relayedSockets.clear();
   };
   httpServer.on('close', destroyAll);
 
@@ -249,6 +255,11 @@ export function attachRemoteMux(httpServer, ctx) {
       socket.setNoDelay?.(true);
       socket.setKeepAlive?.(true, 30_000);
       liveSockets.add(socket);
+      const remoteAddr = String(socket.remoteAddress || '');
+      const isLoopback = remoteAddr === '127.0.0.1' || remoteAddr === '::1' || remoteAddr === '::ffff:127.0.0.1';
+      if (isLoopback && req.headers['x-dsh-relay-transport'] === '1') {
+        relayedSockets.add(socket);
+      }
 
       let buf = Buffer.from(head ?? []);
       socket.on('data', (chunk) => {
@@ -338,6 +349,7 @@ export function attachRemoteMux(httpServer, ctx) {
 
       const cleanup = () => {
         liveSockets.delete(socket);
+        relayedSockets.delete(socket);
         sessionFollowers.delete(socket);
         workspaceFollowers.delete(socket);
         eventFollowers.delete(socket);

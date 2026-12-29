@@ -35,12 +35,164 @@ export const RELAY_MAX_FRAME_BYTES = 256 * 1024 // 256 KiB server hard cap
 export const RELAY_MAX_PLAINTEXT_CHUNK_BYTES = 96 * 1024 // 96 KiB -> avoids HOL blocking on slow proxies
 export const RELAY_GZIP_MIN_BYTES = 1024 // skip gzip overhead on tiny responses
 export const RELAY_GZIP_RATIO_THRESHOLD = 0.9 // only emit gzip when >= 10% smaller
-export const RELAY_KEEPALIVE_MS = 25_000
+export const RELAY_KEEPALIVE_MS = 60_000
+export const RELAY_RECONNECT_STEPS_MS = Object.freeze([5_000, 15_000, 45_000, 120_000, 300_000, 600_000])
+export const RELAY_RETRY_AFTER_MIN_MS = 30_000
+export const RELAY_RETRY_AFTER_MAX_MS = 900_000
+export const RELAY_BACKOFF_JITTER_RATIO = 0.2
+export const RELAY_CLOSE_HOST_REPLACED = 4001
+export const RELAY_CLOSE_LIMIT_EXCEEDED = 4429
+export const RELAY_HOST_REPLACED_MIN_MS = 60_000
 export const RELAY_STREAM_FLUSH_MS = 60 // 50–80ms batching window to cut DO frame count & iPhone wakeups
 export const RELAY_STREAM_MAX_BATCH_BYTES = 24 * 1024 // 24 KiB immediate-flush cap (well under 256 KiB)
 export const RELAY_ROOM_ID_RE = /^[a-zA-Z0-9_-]{16,64}$/
 export const RELAY_TOKEN_RE = /^[a-zA-Z0-9_-]{24,128}$/
 export const RELAY_KEY_BYTES = 32
+
+/** Parse HTTP Retry-After header (delay-seconds or HTTP-date) clamped safely to 30s..900s. */
+export function parseRetryAfterMs(raw, now = Date.now()) {
+  if (raw == null) return null
+  let seconds = null
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    seconds = raw
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!trimmed) return null
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      seconds = Number(trimmed)
+    } else {
+      const parsedDate = Date.parse(trimmed)
+      if (!Number.isFinite(parsedDate)) return null
+      seconds = (parsedDate - now) / 1000
+    }
+  } else {
+    return null
+  }
+  if (!Number.isFinite(seconds) || seconds <= 0) return null
+  return Math.min(RELAY_RETRY_AFTER_MAX_MS, Math.max(RELAY_RETRY_AFTER_MIN_MS, Math.ceil(seconds * 1000)))
+}
+
+/**
+ * Compute jittered exponential reconnect delay (5s -> 15s -> 45s -> 2m -> 5m -> 10m cap).
+ * Honors explicit Retry-After (clamped 30s..900s) and close-code floors (4429 / 4001).
+ */
+export function computeReconnectDelayMs(attempt = 0, {
+  retryAfterMs = null,
+  closeCode = null,
+  random = Math.random,
+} = {}) {
+  const safeAttempt = Math.max(0, Math.floor(Number(attempt) || 0))
+  const idx = Math.min(safeAttempt, RELAY_RECONNECT_STEPS_MS.length - 1)
+  const baseMs = RELAY_RECONNECT_STEPS_MS[idx]
+  const rawRand = Number(random())
+  const unit = Number.isFinite(rawRand) ? Math.min(1, Math.max(0, rawRand)) : 0.5
+  const jitterFactor = 1 + ((unit * 2) - 1) * RELAY_BACKOFF_JITTER_RATIO
+  const capMs = RELAY_RECONNECT_STEPS_MS[RELAY_RECONNECT_STEPS_MS.length - 1]
+  let delayMs = Math.min(capMs, Math.max(1_000, Math.round(baseMs * jitterFactor)))
+
+  if (closeCode === RELAY_CLOSE_LIMIT_EXCEEDED) {
+    delayMs = Math.max(delayMs, RELAY_RETRY_AFTER_MIN_MS)
+  } else if (closeCode === RELAY_CLOSE_HOST_REPLACED) {
+    delayMs = Math.max(delayMs, RELAY_HOST_REPLACED_MIN_MS)
+  }
+
+  if (retryAfterMs != null && Number.isFinite(Number(retryAfterMs)) && Number(retryAfterMs) > 0) {
+    const clampedRetryAfter = Math.min(
+      RELAY_RETRY_AFTER_MAX_MS,
+      Math.max(RELAY_RETRY_AFTER_MIN_MS, Math.ceil(Number(retryAfterMs)))
+    )
+    delayMs = Math.min(RELAY_RETRY_AFTER_MAX_MS, Math.max(delayMs, clampedRetryAfter))
+  }
+  return delayMs
+}
+
+function readHeaderValue(headers, nameLower) {
+  if (!headers) return null
+  if (typeof headers.get === 'function') {
+    const val = headers.get(nameLower)
+    return val != null ? String(val) : null
+  }
+  if (typeof headers === 'object') {
+    for (const [k, v] of Object.entries(headers)) {
+      if (k.toLowerCase() === nameLower && v != null) return String(v)
+    }
+  }
+  return null
+}
+
+/** Extract Retry-After milliseconds (or quota/5xx floor) from WS error/close/response events. */
+export function extractRetryHintFromFailure(event, now = Date.now()) {
+  if (!event || typeof event !== 'object') return null
+  const direct = parseRetryAfterMs(event.retryAfterMs != null ? event.retryAfterMs / 1000 : event.retryAfter, now)
+  if (direct != null) return direct
+
+  const fromHeaders = parseRetryAfterMs(
+    readHeaderValue(event.headers, 'retry-after') ?? readHeaderValue(event.response?.headers, 'retry-after'),
+    now
+  )
+  if (fromHeaders != null) return fromHeaders
+
+  const status = Number(event.statusCode ?? event.status ?? event.response?.status ?? 0)
+  if (status === 429 || status === 500 || status === 503) {
+    return RELAY_RETRY_AFTER_MIN_MS
+  }
+
+  const text = `${event.error?.message ?? ''} ${event.message ?? ''} ${event.reason ?? ''}`.toLowerCase()
+  if (text.includes('relay_quota_exceeded') || /\b(429|500|503|1101)\b/.test(text)) {
+    return RELAY_RETRY_AFTER_MIN_MS
+  }
+  return null
+}
+
+/** Build edge-only HTTP `/health` URL (never `?deep=1`, so checking it costs 0 DO requests). */
+export function buildRelayHealthURL(relayUrl = DEFAULT_RELAY_URL) {
+  const base = normalizeRelayBaseURL(relayUrl)
+  if (!base) return null
+  const u = new URL(base)
+  u.protocol = u.protocol === 'wss:' ? 'https:' : 'http:'
+  u.pathname = '/health'
+  u.search = ''
+  u.hash = ''
+  return u.toString()
+}
+
+/** Parse Retry-After from an edge `/health` response (handles HTTP 200 degraded quota JSON). */
+export function parseHealthQuotaRetryAfter(status, headers, body, now = Date.now()) {
+  const fromHeader = parseRetryAfterMs(readHeaderValue(headers, 'retry-after'), now)
+  if (fromHeader != null) return fromHeader
+  if (body && typeof body === 'object') {
+    if (body.error === 'relay_quota_exceeded' || body.degraded === true) {
+      return parseRetryAfterMs(body.retry_after, now) ?? RELAY_RETRY_AFTER_MIN_MS
+    }
+  }
+  if (status === 429 || status === 500 || status === 503) {
+    return RELAY_RETRY_AFTER_MIN_MS
+  }
+  return null
+}
+
+async function probeRelayHealthRetryAfter(relayUrl, fetchImpl, timeoutMs = 4_000) {
+  if (typeof fetchImpl !== 'function') return null
+  const healthUrl = buildRelayHealthURL(relayUrl)
+  if (!healthUrl) return null
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  timer.unref?.()
+  try {
+    const res = await fetchImpl(healthUrl, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: { accept: 'application/json' },
+    })
+    let body = null
+    try { body = await res.json() } catch { /* ignore non-JSON */ }
+    return parseHealthQuotaRetryAfter(Number(res?.status ?? 0), res?.headers, body)
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 let nextMsgId = 1
 
@@ -548,6 +700,9 @@ export function createRelayClient({
   keepaliveMs = RELAY_KEEPALIVE_MS,
   streamFlushMs = RELAY_STREAM_FLUSH_MS,
   streamMaxBatchBytes = RELAY_STREAM_MAX_BATCH_BYTES,
+  random = Math.random,
+  fetchImpl = globalThis.fetch,
+  enableHealthProbe = true,
   log = () => {},
   onStateChange = () => {},
   onPeerState = () => {},
@@ -558,9 +713,11 @@ export function createRelayClient({
 
   let stopped = true
   let ws = null
+  let activeConnectSeq = 0
   let keepaliveTimer = null
   let connectTimer = null
   let reconnectTimer = null
+  let reconnectDueAt = 0
   let reconnectAttempt = 0
   let state = 'idle' // idle | connecting | connected | error
   let lastError = null
@@ -603,6 +760,7 @@ export function createRelayClient({
     if (keepaliveTimer) { clearInterval(keepaliveTimer); keepaliveTimer = null }
     if (connectTimer) { clearTimeout(connectTimer); connectTimer = null }
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null }
+    reconnectDueAt = 0
   }
 
   function closeAllLocalSockets() {
@@ -696,7 +854,7 @@ export function createRelayClient({
       const prev = localSockets.get(streamId)
       if (prev) { try { prev.close() } catch {} }
       const rawHeaders = msg.headers && typeof msg.headers === 'object' ? msg.headers : null
-      let wsHeaders = {}
+      let wsHeaders = { 'x-dsh-relay-transport': '1' }
       if (rawHeaders) {
         for (const [k, v] of Object.entries(rawHeaders)) {
           if (v == null) continue
@@ -818,15 +976,43 @@ export function createRelayClient({
     }
   }
 
-  function scheduleReconnect() {
-    if (stopped) return
-    const delayMs = Math.min(30_000, 1_000 * (2 ** Math.min(reconnectAttempt, 5)))
-    reconnectAttempt += 1
+  function armReconnectTimer(delayMs, now = Date.now()) {
+    const dueAt = now + delayMs
+    if (reconnectTimer && reconnectDueAt >= dueAt) return
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null }
+    reconnectDueAt = dueAt
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null
+      reconnectDueAt = 0
       connect()
     }, delayMs)
     reconnectTimer.unref?.()
+  }
+
+  function scheduleReconnect({ retryAfterMs = null, closeCode = null, healthProbe = false } = {}) {
+    if (stopped) return
+    const attemptForDelay = reconnectAttempt
+    const startedAt = Date.now()
+    const delayMs = computeReconnectDelayMs(attemptForDelay, { retryAfterMs, closeCode, random })
+    reconnectAttempt += 1
+    armReconnectTimer(delayMs, startedAt)
+
+    if (healthProbe && retryAfterMs == null && enableHealthProbe && typeof fetchImpl === 'function') {
+      const probeSeq = activeConnectSeq
+      void probeRelayHealthRetryAfter(relayUrl, fetchImpl).then((probeRetryAfterMs) => {
+        if (stopped || probeSeq !== activeConnectSeq || probeRetryAfterMs == null) return
+        const extendedDelayMs = computeReconnectDelayMs(attemptForDelay, {
+          retryAfterMs: probeRetryAfterMs,
+          closeCode,
+          random,
+        })
+        if (startedAt + extendedDelayMs > reconnectDueAt) {
+          const remainingMs = Math.max(1_000, startedAt + extendedDelayMs - Date.now())
+          log(`relay quota/backoff detected, extending reconnect to ${Math.ceil(remainingMs / 1000)}s`)
+          armReconnectTimer(remainingMs, Date.now())
+        }
+      })
+    }
   }
 
   function connect() {
@@ -835,47 +1021,60 @@ export function createRelayClient({
       setState('error', 'WebSocket is not available in this Node.js runtime (requires Node >= 22)')
       return
     }
+    const seq = ++activeConnectSeq
     clearTimers()
+    if (ws) {
+      const stale = ws
+      ws = null
+      try { stale.close() } catch {}
+    }
     setState('connecting', null)
+    let currentWs
     try {
-      ws = new WebSocketImpl(wsUrl)
+      currentWs = new WebSocketImpl(wsUrl)
+      ws = currentWs
     } catch (err) {
       setState('error', String(err?.message ?? err))
-      scheduleReconnect()
+      scheduleReconnect({ retryAfterMs: extractRetryHintFromFailure(err), healthProbe: true })
       return
     }
-    ws.binaryType = 'arraybuffer'
-    const currentWs = ws
+    currentWs.binaryType = 'arraybuffer'
+    let opened = false
+    let lastUpgradeRetryHint = null
     connectTimer = setTimeout(() => {
-      if (ws === currentWs && currentWs.readyState !== 1) {
+      if (stopped || seq !== activeConnectSeq || ws !== currentWs || opened) return
+      if (currentWs.readyState !== 1) {
         log('relay connect timeout (12s), retrying...')
+        ws = null
+        clearTimers()
         try { currentWs.close() } catch {}
-        if (ws === currentWs) {
-          ws = null
-          clearTimers()
-          if (!stopped) {
-            setState('error', 'connect timeout')
-            scheduleReconnect()
-          }
+        if (!stopped) {
+          setState('error', 'connect timeout')
+          scheduleReconnect({ retryAfterMs: lastUpgradeRetryHint, healthProbe: true })
         }
       }
     }, 12_000)
     connectTimer.unref?.()
 
-    ws.onopen = () => {
+    currentWs.onopen = () => {
+      if (stopped || seq !== activeConnectSeq || ws !== currentWs) return
+      opened = true
       if (connectTimer) { clearTimeout(connectTimer); connectTimer = null }
       reconnectAttempt = 0
+      reconnectDueAt = 0
       setState('connected', null)
       log(`relay connected: ${relayUrl}/r/${RELAY_APP_NAMESPACE}/${roomId}`)
+      if (keepaliveTimer) { clearInterval(keepaliveTimer); keepaliveTimer = null }
       keepaliveTimer = setInterval(() => {
-        if (ws && ws.readyState === 1) {
-          try { ws.send('ping') } catch {}
+        if (ws === currentWs && currentWs.readyState === 1) {
+          try { currentWs.send('ping') } catch {}
         }
       }, keepaliveMs)
       keepaliveTimer.unref?.()
     }
 
-    ws.onmessage = (event) => {
+    currentWs.onmessage = (event) => {
+      if (stopped || seq !== activeConnectSeq || ws !== currentWs) return
       const data = event.data
       if (typeof data === 'string') {
         if (data === 'pong') return
@@ -899,20 +1098,31 @@ export function createRelayClient({
       }
     }
 
-    ws.onerror = (err) => {
+    currentWs.onerror = (err) => {
+      if (stopped || seq !== activeConnectSeq || ws !== currentWs) return
+      const hint = extractRetryHintFromFailure(err)
+      if (hint != null) {
+        lastUpgradeRetryHint = lastUpgradeRetryHint == null ? hint : Math.max(lastUpgradeRetryHint, hint)
+      }
       log(`relay socket error: ${err?.message ?? 'error'}`)
     }
 
-    ws.onclose = (ev) => {
+    currentWs.onclose = (ev) => {
+      if (seq !== activeConnectSeq || ws !== currentWs) return
       clearTimers()
       closeAllLocalSockets()
       reassembler.clear()
       clientOnline = false
       clientCount = 0
       ws = null
+      const hint = extractRetryHintFromFailure(ev) ?? lastUpgradeRetryHint
       if (!stopped) {
         setState('error', ev?.reason || `closed (${ev?.code ?? 0})`)
-        scheduleReconnect()
+        scheduleReconnect({
+          retryAfterMs: hint,
+          closeCode: Number(ev?.code ?? 0) || null,
+          healthProbe: !opened,
+        })
       } else {
         setState('idle', null)
       }
@@ -927,12 +1137,14 @@ export function createRelayClient({
     },
     stop() {
       stopped = true
+      activeConnectSeq += 1
       clearTimers()
       closeAllLocalSockets()
       reassembler.clear()
       if (ws) {
-        try { ws.close(1000, 'host_stop') } catch {}
+        const closing = ws
         ws = null
+        try { closing.close(1000, 'host_stop') } catch {}
       }
       clientOnline = false
       clientCount = 0
@@ -946,6 +1158,8 @@ export function createRelayClient({
         roomId,
         clientOnline,
         clientCount,
+        reconnectAttempt,
+        nextReconnectAt: reconnectDueAt || null,
       }
     },
     sendEncrypted,

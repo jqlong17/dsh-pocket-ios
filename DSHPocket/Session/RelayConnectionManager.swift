@@ -10,6 +10,7 @@ final class RelayConnectionManager: @unchecked Sendable {
     private static let service = "com.ruska.dsh-pocket-ios.relay"
     private let lock = NSLock()
     private var sessions: [String: DSHRelaySession] = [:]
+    private var isPaused = false
 
     private init() {}
 
@@ -81,8 +82,12 @@ final class RelayConnectionManager: @unchecked Sendable {
         }
         lock.lock()
         sessions[canonicalAddress] = session
+        let shouldPause = isPaused
         lock.unlock()
-        Task { await session.start() }
+        Task {
+            if shouldPause { await session.pause() }
+            else { await session.start() }
+        }
         return session
     }
 
@@ -92,6 +97,7 @@ final class RelayConnectionManager: @unchecked Sendable {
         let key = config.canonicalAddress
         lock.lock()
         let existing = sessions.removeValue(forKey: key)
+        let shouldPause = isPaused
         lock.unlock()
         if let existing {
             Task { await existing.stop() }
@@ -100,12 +106,38 @@ final class RelayConnectionManager: @unchecked Sendable {
         lock.lock()
         sessions[key] = session
         lock.unlock()
-        Task { await session.start() }
+        Task {
+            if shouldPause { await session.pause() }
+            else { await session.start() }
+        }
         return session
+    }
+
+    /// Pauses all active relay sessions while the app is backgrounded (zero background pings/reconnects).
+    func pauseAll() {
+        lock.lock()
+        isPaused = true
+        let active = Array(sessions.values)
+        lock.unlock()
+        Task {
+            for s in active { await s.pause() }
+        }
+    }
+
+    /// Resumes all active relay sessions upon returning to foreground, preserving any active backoff cooldowns.
+    func resumeAll() {
+        lock.lock()
+        isPaused = false
+        let active = Array(sessions.values)
+        lock.unlock()
+        Task {
+            for s in active { await s.resume() }
+        }
     }
 
     func stopAll() {
         lock.lock()
+        isPaused = false
         let active = Array(sessions.values)
         sessions.removeAll()
         lock.unlock()
